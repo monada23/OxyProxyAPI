@@ -1,0 +1,200 @@
+{
+  "codex": [
+    {
+      "id": "gpt-image-1.5",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 1.5",
+      "version": "gpt-image-1.5"
+    },
+    {
+      "id": "gpt-image-2",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 2",
+      "version": "gpt-image-2"
+    },
+    {
+      "id": "gpt-image-2.5-flare",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 2.5 Flare",
+      "version": "gpt-image-2.5-flare"
+    },
+    {
+      "id": "gpt-image-2.5-sunburst",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 2.5 Sunburst",
+      "version": "gpt-image-2.5-sunburst"
+    },
+    {
+      "id": "gpt-image-2.5",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 2.5",
+      "version": "gpt-image-2.5"
+    },
+    {
+      "id": "gpt-image-2.6-flare",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 2.6 Flare",
+      "version": "gpt-image-2.6-flare"
+    },
+    {
+      "id": "gpt-image-2.6-sunburst",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 2.6 Sunburst",
+      "version": "gpt-image-2.6-sunburst"
+    },
+    {
+      "id": "gpt-image-2.6",
+      "object": "model",
+      "created": 1704067200,
+      "owned_by": "openai",
+      "type": "openai",
+      "display_name": "GPT Image 2.6",
+      "version": "gpt-image-2.6"
+    }
+  ],
+  "devin": [
+    {
+      "id": "swe-1-6-slow",
+      "object": "model",
+      "created": 0,
+      "owned_by": "cognition",
+      "type": "devin",
+      "display_name": "SWE-1.6 Slow",
+      "inputTokenLimit": 200000,
+      "outputTokenLimit": 64000,
+      "supportedGenerationMethods": [
+        "generateContent",
+        "countTokens"
+      ],
+      "context_length": 200000,
+      "max_completion_tokens": 64000,
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "text"
+      ]
+    }
+  ],
+  "xai": [
+    {
+      "id": "grok-imagine-image",
+      "object": "model",
+      "created": 1735689600,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Imagine Image",
+      "name": "grok-imagine-image",
+      "description": "xAI Grok image generation model."
+    },
+    {
+      "id": "grok-imagine-image-quality",
+      "object": "model",
+      "created": 1735689600,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Imagine Image Quality",
+      "name": "grok-imagine-image-quality",
+      "description": "xAI Grok higher-fidelity image generation model."
+    },
+    {
+      "id": "grok-imagine-image-2.0",
+      "object": "model",
+      "created": 1786060800,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Imagine Image 2.0",
+      "name": "grok-imagine-image-2.0",
+      "description": "xAI Grok image generation model."
+    },
+    {
+      "id": "grok-imagine-video",
+      "object": "model",
+      "created": 1735689600,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Imagine Video",
+      "name": "grok-imagine-video",
+      "description": "xAI Grok video generation model."
+    },
+    {
+      "id": "grok-imagine-video-1.5",
+      "object": "model",
+      "created": 1735689600,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Imagine Video 1.5",
+      "name": "grok-imagine-video-1.5",
+      "description": "xAI Grok video generation model."
+    },
+    {
+      "id": "grok-imagine-video-1.5-preview",
+      "object": "model",
+      "created": 1735689600,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Imagine Video 1.5 Preview",
+      "name": "grok-imagine-video-1.5-preview",
+      "description": "Compatibility alias for the xAI Grok video generation model."
+    },
+    {
+      "id": "grok-imagine-video-1.5-lite",
+      "object": "model",
+      "created": 1787702400,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Imagine Video 1.5 Lite",
+      "name": "grok-imagine-video-1.5-lite",
+      "description": "xAI Grok Imagine Video 1.5 Lite supports text-to-video and image-to-video generation. Output pricing per second: $0.02 at 480p, $0.03 at 720p, and $0.14 at 1080p.",
+      "supportedInputModalities": [
+        "text",
+        "image"
+      ],
+      "supportedOutputModalities": [
+        "video"
+      ]
+    },
+    {
+      "id": "grok-tts",
+      "object": "model",
+      "created": 1773619200,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok TTS",
+      "name": "grok-tts",
+      "description": "xAI Grok unary text-to-speech model."
+    },
+    {
+      "id": "grok-voice-tts-1.0",
+      "object": "model",
+      "created": 1773619200,
+      "owned_by": "xai",
+      "type": "xai",
+      "display_name": "Grok Voice TTS 1.0",
+      "name": "grok-voice-tts-1.0",
+      "description": "xAI Grok unary text-to-speech model."
+    }
+  ]
+}

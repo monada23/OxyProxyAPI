@@ -1,0 +1,163 @@
+{
+  "canonical": [
+    {
+      "name": "messages",
+      "format": "openai",
+      "body": "{\"messages\":[{\"role\":\"system\",\"content\":\"Now 2026-12-03T01:02:03Z id 12345678-1234-1234-8234-123456789012\"},{\"role\":\"user\",\"content\":\"hello \u003cthink\u003ehidden\u003c/think\u003e world\"},{\"role\":\"assistant\",\"content\":\"answer\"}]}",
+      "fingerprints": [
+        "02ea81fcf54014c881bc76190498b0dac32ebe15c7fac03a77120bd8cbc9d4a1",
+        "6c411d3feac408db8d7068c4b92693aea4c63e40d3232ef82bf8eb7f9d49d295",
+        "188f5c387d85ea972369e937d2f5b95a42a14a6e1bff543700f82e134a01211f"
+      ]
+    },
+    {
+      "name": "gemini_tool",
+      "format": "gemini",
+      "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"system\"}]},\"contents\":[{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"f\",\"args\":{\"x\":1}},\"thoughtSignature\":\"volatile\"},{\"text\":\"ok\",\"thought\":true}]}]}",
+      "fingerprints": [
+        "7ba198a0339f15c83961d668f55b6b3149ea56a0084ffcd24135334f3262e3a4",
+        "b5dda82f1cd7c71ae751b64614e2f0b3238b7439204cf5bb33998528e0249ba8"
+      ]
+    },
+    {
+      "name": "responses",
+      "format": "openai-response",
+      "body": "{\"instructions\":\"system\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"hello\"}]},{\"type\":\"reasoning\",\"summary\":\"omit\"},{\"type\":\"function_call_output\",\"call_id\":\"c\",\"output\":\"done\"}]}",
+      "fingerprints": [
+        "7ba198a0339f15c83961d668f55b6b3149ea56a0084ffcd24135334f3262e3a4",
+        "42cff400576eff575c54b7a9184906a8f620ca8d6f6c29702da9fb5c8ab09b6f",
+        "150f0426877c203112aefc695fa01f643f3ab4bdb2ebb90d01a07a0b6357082a"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "claude_header",
+      "headers": {
+        "Session-Id": "ignored",
+        "X-Claude-Code-Session-Id": "s"
+      },
+      "body": "{\"metadata\":{\"agent_id\":\"worker\",\"parent_agent_id\":\"boss\"}}",
+      "info": {
+        "session_id": "claude:s:agent:worker",
+        "parent_session_id": "claude:s:agent:boss",
+        "agent_name": "worker",
+        "client_type": "claude"
+      }
+    },
+    {
+      "name": "claude_metadata",
+      "headers": {
+        "Session-Id": "ignored"
+      },
+      "body": "{\"metadata\":{\"user_id\":\"{\\\"session_id\\\":\\\"s\\\",\\\"parent_session_id\\\":\\\"p\\\"}\"}}",
+      "info": {
+        "session_id": "claude:s",
+        "parent_session_id": "claude:p",
+        "agent_name": "subagent",
+        "client_type": "claude"
+      }
+    },
+    {
+      "name": "codex_subagent",
+      "headers": {
+        "Session-Id": "root",
+        "Thread-Id": "child",
+        "X-Codex-Turn-Metadata": "{\"agent_name\":\"/root/search\",\"subagent_kind\":\"thread_spawn\"}"
+      },
+      "body": "{}",
+      "info": {
+        "session_id": "codex:root:agent:search",
+        "parent_session_id": "codex:root",
+        "agent_name": "search",
+        "client_type": "codex",
+        "is_subagent": true
+      }
+    },
+    {
+      "name": "codex_fork",
+      "headers": {
+        "Session-Id": "root",
+        "Thread-Id": "child",
+        "X-Codex-Turn-Metadata": "{\"forked_from_thread_id\":\"root\"}"
+      },
+      "body": "{}",
+      "info": {
+        "session_id": "codex:child",
+        "parent_session_id": "codex:root",
+        "agent_name": "main",
+        "client_type": "codex",
+        "is_fork": true
+      }
+    },
+    {
+      "name": "agy_native_alias",
+      "headers": {},
+      "body": "{\"labels\":{\"cascade_id\":\"abc\"},\"sessionId\":\"-1792535898324117685\"}",
+      "info": {
+        "session_id": "session:abc",
+        "alias_session_ids": [
+          "session:-1792535898324117685"
+        ],
+        "agent_name": "main",
+        "client_type": "generic"
+      }
+    },
+    {
+      "name": "header_alias",
+      "headers": {
+        "X-Session-Id": "override"
+      },
+      "body": "{\"labels\":{\"cascade_id\":\"body\"},\"sessionId\":\"unsafe\"}",
+      "info": {
+        "session_id": "header:override",
+        "alias_session_ids": [
+          "session:body",
+          "header:body"
+        ],
+        "agent_name": "main",
+        "client_type": "generic"
+      }
+    },
+    {
+      "name": "escaped_agent",
+      "headers": {},
+      "body": "{\"session_id\":\"foo:agent:bar\",\"metadata\":{\"agent_id\":\"child\"}}",
+      "info": {
+        "session_id": "session:foo:agent~;bar:agent:child",
+        "parent_session_id": "session:foo:agent~;bar",
+        "agent_name": "child",
+        "client_type": "generic",
+        "is_subagent": true
+      }
+    },
+    {
+      "name": "duplicate_labels",
+      "headers": {},
+      "body": "{\"labels\":{},\"labels\":{\"cascade_id\":\"smuggled\"},\"session_id\":\"real\"}",
+      "info": {
+        "session_id": "session:real",
+        "agent_name": "main",
+        "client_type": "generic"
+      }
+    },
+    {
+      "name": "pck_conversation",
+      "headers": {},
+      "body": "{\"prompt_cache_key\":\"cache\",\"conversation\":{\"id\":\"conversation\"}}",
+      "info": {
+        "session_id": "pck:cache",
+        "agent_name": "main",
+        "client_type": "generic"
+      }
+    }
+  ],
+  "extension_session": "lcp:v1:929e1543c21f06846ebb582499c32449b7ed2ff6f5c8899ffc1e658ac29dd7eb",
+  "fork": {
+    "is_fork": true,
+    "parent_session_id": "lcp:v1:929e1543c21f06846ebb582499c32449b7ed2ff6f5c8899ffc1e658ac29dd7eb",
+    "prefix_length": 2,
+    "session_id": "lcp:v1:fb498550f852dd4b2c3b34d6448f29d99bf0fd6ad1b02decd9f5fe32c6350428"
+  },
+  "root_session": "lcp:v1:929e1543c21f06846ebb582499c32449b7ed2ff6f5c8899ffc1e658ac29dd7eb"
+}

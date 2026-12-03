@@ -1,0 +1,97 @@
+{
+  "cooldown_sibling_after_6m": [
+    false,
+    true
+  ],
+  "quota_backoff_levels": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    11,
+    11,
+    11
+  ],
+  "quota_backoff_seconds": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    128,
+    256,
+    512,
+    1024,
+    1800,
+    1800,
+    1800
+  ],
+  "retry_round_counts": {
+    "retry-round-a": 4,
+    "retry-round-b": 3,
+    "retry-round-c": 3
+  },
+  "retry_round_sequence": [
+    "retry-round-a",
+    "retry-round-b",
+    "retry-round-c",
+    "retry-round-a",
+    "retry-round-b",
+    "retry-round-c",
+    "retry-round-a",
+    "retry-round-b",
+    "retry-round-c",
+    "retry-round-a"
+  ],
+  "shrinking_rr": [
+    "a",
+    "b",
+    "c",
+    "a",
+    "b",
+    "c"
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "weighted_5_1_1": [
+    "a",
+    "a",
+    "b",
+    "a",
+    "c",
+    "a",
+    "a",
+    "a",
+    "a",
+    "b",
+    "a",
+    "c",
+    "a",
+    "a"
+  ],
+  "weighted_bound_compensation": [
+    "b",
+    "b",
+    "b",
+    "b",
+    "b",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a",
+    "a"
+  ],
+  "weighted_rollback_next": "a"
+}

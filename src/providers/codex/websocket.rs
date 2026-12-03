@@ -1,0 +1,58 @@
+use super::*;
+use std::{collections::VecDeque,sync::atomic::{AtomicBool,Ordering}};
+use futures_util::{SinkExt,StreamExt,stream};
+use http::HeaderValue;
+use serde_json::json;
+use tokio::sync::{mpsc,oneshot};
+use wreq::ws::{WebSocket,message::Message};
+use crate::{transport::WebSocketUpgrade,translate::codex::{self,StreamState}};
+use super::streaming::{OutputItems,response_pair,translate_event,frame_output};
+struct Control{payload:Bytes,ack:oneshot::Sender<Result<(),String>>}
+struct Connection{socket:Option<WebSocket>,controls:mpsc::Receiver<Control>,headers:HeaderMap,previous_response_id:String,active_response_id:String,terminal_ids:std::collections::HashSet<String>}
+pub(super) struct Session{credential_id:Arc<str>,credential_version:u64,url:String,proxy:ProxyConfig,connection:Arc<AsyncMutex<Connection>>,controls:mpsc::Sender<Control>,cancel:CancellationToken,active:AtomicBool}
+struct Turn{session:Arc<Session>,connection:tokio::sync::OwnedMutexGuard<Connection>,terminal:bool}
+impl Drop for Turn{fn drop(&mut self){self.session.active.store(false,Ordering::Release);if !self.terminal{self.connection.socket.take();self.connection.active_response_id.clear();}}}
+impl CodexProvider{
+ pub fn close_execution_session(&self,id:&str){if let Some(session)=self.sessions.lock().unwrap_or_else(|e|e.into_inner()).remove(id){session.cancel.cancel()}}
+ pub fn close_auth_execution_sessions(&self,id:&str){self.sessions.lock().unwrap_or_else(|e|e.into_inner()).retain(|_,session|{if session.credential_id.as_ref()==id{session.cancel.cancel();false}else{true}})}
+ pub async fn interrupt_execution_session(&self,id:&str,payload:Bytes,cancel:CancellationToken)->Result<(),ExecutionError>{
+  let value:Value=serde_json::from_slice(&payload).map_err(|e|request_error(StatusCode::BAD_REQUEST,e.to_string()))?;if value.get("type").and_then(Value::as_str)!=Some("response.interrupt"){return Err(request_error(StatusCode::BAD_REQUEST,"expected response.interrupt control frame"))}
+  let session=self.sessions.lock().unwrap_or_else(|e|e.into_inner()).get(id).cloned().ok_or_else(||request_error(StatusCode::CONFLICT,"no active upstream websocket"))?;if !session.active.load(Ordering::Acquire){return Err(request_error(StatusCode::CONFLICT,"no active upstream websocket"))}
+  let(tx,rx)=oneshot::channel();tokio::select!{_ = cancel.cancelled()=>return Err(cancelled()),_ = session.cancel.cancelled()=>return Err(request_error(StatusCode::CONFLICT,"no active upstream websocket")),r=session.controls.send(Control{payload,ack:tx})=>r.map_err(|_|request_error(StatusCode::CONFLICT,"no active upstream websocket"))?};tokio::select!{_ = cancel.cancelled()=>Err(cancelled()),r=rx=>r.map_err(|_|request_error(StatusCode::CONFLICT,"upstream websocket closed"))?.map_err(|e|request_error(StatusCode::BAD_GATEWAY,e))}
+ }
+ pub(super) async fn execute_websocket(&self,mut prepared:PreparedExecution,credential:Arc<CredentialSnapshot>,context:Arc<RequestContext>,cancel:CancellationToken)->Result<ExecutionResponse,ExecutionError>{
+  let mut url=prepared.request.url.clone();let scheme=match url.scheme(){"http"=>"ws","https"=>"wss",scheme=>return Err(request_error(StatusCode::BAD_REQUEST,format!("unsupported websocket scheme {scheme}")))};url.set_scheme(scheme).map_err(|_|request_error(StatusCode::BAD_REQUEST,"invalid websocket URL"))?;let url=url.to_string();let proxy=proxy(&prepared.request,&credential);let retained=context.session_id.is_some();let id=context.session_id.clone().unwrap_or_else(||Arc::from(context.request_id.to_string()));
+  let session={let mut sessions=self.sessions.lock().unwrap_or_else(|e|e.into_inner());if let Some(old)=sessions.get(&id){if old.credential_id!=credential.id||old.credential_version!=credential.credential_version||old.url!=url||old.proxy!=proxy||old.cancel.is_cancelled(){old.cancel.cancel();sessions.remove(&id);}}
+   sessions.entry(id.clone()).or_insert_with(||{let(tx,rx)=mpsc::channel(16);Arc::new(Session{credential_id:credential.id.clone(),credential_version:credential.credential_version,url:url.clone(),proxy:proxy.clone(),connection:Arc::new(AsyncMutex::new(Connection{socket:None,controls:rx,headers:HeaderMap::new(),previous_response_id:String::new(),active_response_id:String::new(),terminal_ids:Default::default()})),controls:tx,cancel:CancellationToken::new(),active:AtomicBool::new(false)})}).clone()};
+  let mut connection=tokio::select!{_ = cancel.cancelled()=>return Err(cancelled()),_ = session.cancel.cancelled()=>return Err(cancelled()),c=session.connection.clone().lock_owned()=>c};
+  if connection.socket.is_none(){let mut handshake=prepared.request.clone();handshake.method=Method::GET;handshake.url=url::Url::parse(&url).map_err(|e|request_error(StatusCode::BAD_REQUEST,e.to_string()))?;handshake.body=Bytes::new();handshake.headers.remove(http::header::CONTENT_TYPE);handshake.headers.remove(http::header::CONTENT_LENGTH);handshake.headers.remove(http::header::CONTENT_ENCODING);handshake.headers.insert("openai-beta",HeaderValue::from_static(CODEX_WS_BETA));let request=crate::transport::request_from_prepared(&handshake,TransportProfile::Chrome133,proxy,ConnectionPool::Credential(credential.id.clone()),vec![]);match self.transport.websocket(request,cancel.clone()).await.map_err(transport_error)?{
+   WebSocketUpgrade::Connected{socket,headers}=>{connection.socket=Some(socket);connection.headers=headers;connection.previous_response_id.clear();connection.terminal_ids.clear();},
+   WebSocketUpgrade::Rejected(response)=>{if response.status==StatusCode::UPGRADE_REQUIRED&&prepared.metadata.get("required_upstream_websocket")!=Some(&Value::Bool(true)){let fallback=match prepared.state.as_ref(){Some(crate::providers::PreparedState::Codex(state))=>Some(state.http_request.clone()),_=>None};if let Some(fallback)=fallback{drop(connection);self.close_execution_session(&id);drop(response);prepared.translated_payload=fallback.body.clone();prepared.request=fallback;return self.execute_http(prepared,credential,cancel).await}}let body=collect(response.body,&cancel).await?;return Err(upstream_error(response.status,response.headers,body))}
+  }}
+  let request:Value=serde_json::from_slice(&prepared.translated_payload).map_err(|e|request_error(StatusCode::BAD_REQUEST,e.to_string()))?;if let Some(previous)=request.get("previous_response_id").and_then(Value::as_str).filter(|s|!s.is_empty()){if previous!=connection.previous_response_id{return Err(request_error(StatusCode::CONFLICT,"upstream websocket replay requires full context"))}}
+  let payload=std::str::from_utf8(&prepared.request.body).map_err(|e|request_error(StatusCode::BAD_REQUEST,e.to_string()))?;
+  let socket=connection.socket.as_mut().ok_or_else(||request_error(StatusCode::BAD_GATEWAY,"upstream websocket is disconnected"))?;tokio::select!{_ = cancel.cancelled()=>return Err(cancelled()),r=socket.send(Message::text(payload))=>r.map_err(|e|request_error(StatusCode::BAD_GATEWAY,e.to_string()))?}
+  session.active.store(true,Ordering::Release);if let Some(observer)=prepared.observation.as_ref(){observer.mark_accepted()}
+  let headers=connection.headers.clone();let streaming=prepared.stream;let pair=response_pair(&prepared);let turn=Turn{session:session.clone(),connection,terminal:false};
+  let output=stream::unfold((turn,StreamState::default(),OutputItems::default(),VecDeque::<Bytes>::new(),prepared,request,cancel,false,retained),move|(mut turn,mut translator,mut items,mut queue,prepared,request,cancel,mut done,retained)|async move{
+   loop{if let Some(bytes)=queue.pop_front(){return Some((Ok::<Bytes,std::io::Error>(bytes),(turn,translator,items,queue,prepared,request,cancel,done,retained)))}if done{return None}
+    enum Incoming{Cancel,Control(Option<Control>),Message(Option<Result<Message,wreq::Error>>)}
+    let incoming={let connection=&mut *turn.connection;let Some(socket)=connection.socket.as_mut()else{return None};tokio::select!{biased;_ = cancel.cancelled()=>Incoming::Cancel,_ = turn.session.cancel.cancelled()=>Incoming::Cancel,control=connection.controls.recv()=>Incoming::Control(control),message=socket.next()=>Incoming::Message(message)}};
+    match incoming{
+     Incoming::Cancel=>{turn.connection.socket.take();return None},
+     Incoming::Control(Some(control))=>{let value=serde_json::from_slice::<Value>(&control.payload).unwrap_or(Value::Null);let target=value.get("response_id").and_then(Value::as_str).unwrap_or("");if !target.is_empty()&&(turn.connection.terminal_ids.contains(target)||target!=turn.connection.active_response_id){let _=control.ack.send(Err("no matching active upstream response".into()));continue}let result=if let Some(socket)=turn.connection.socket.as_mut(){match std::str::from_utf8(&control.payload){Ok(payload)=>socket.send(Message::text(payload)).await.map_err(|e|e.to_string()),Err(e)=>Err(e.to_string())}}else{Err("upstream websocket closed".into())};let failed=result.is_err();let _=control.ack.send(result);if failed{turn.connection.socket.take();return None}},
+     Incoming::Control(None)=>{},Incoming::Message(None)=>{turn.connection.socket.take();return None},
+     Incoming::Message(Some(Err(error)))=>{turn.connection.socket.take();return Some((Err(std::io::Error::other(error.to_string())),(turn,translator,items,queue,prepared,request,cancel,true,retained)))},
+     Incoming::Message(Some(Ok(message)))=>{match message{Message::Ping(payload)=>{if let Some(socket)=turn.connection.socket.as_mut(){if socket.send(Message::Pong(payload)).await.is_err(){turn.connection.socket.take();return None}}continue},Message::Pong(_)=>continue,Message::Close(_)=>{turn.connection.socket.take();return None},_=>{}}
+      let payload=message.into_data();let Ok(mut value)=serde_json::from_slice::<Value>(&payload)else{continue};let ty=value.get("type").and_then(Value::as_str).unwrap_or("").to_owned();if ty=="response.created"{turn.connection.active_response_id=value.pointer("/response/id").and_then(Value::as_str).unwrap_or("").to_owned()}
+      items.observe(&value,&request,prepared.observation.as_ref());let terminal=matches!(ty.as_str(),"response.completed"|"response.incomplete"|"response.failed");if terminal{items.fill_terminal_output(&mut value);let id=value.pointer("/response/id").and_then(Value::as_str).unwrap_or("").to_owned();if !id.is_empty(){turn.connection.terminal_ids.insert(id.clone());turn.connection.previous_response_id=id;}turn.connection.active_response_id.clear();turn.terminal=true;turn.session.active.store(false,Ordering::Release);if !retained{turn.connection.socket.take();}done=true;}
+      if prepared.stream{let mut frame=Vec::with_capacity(payload.len()+6);frame.extend_from_slice(b"data: ");frame.extend_from_slice(&payload);queue.extend(translate_event(&prepared,pair,&mut translator,frame.into()).into_iter().filter(|v|!v.is_empty()).map(|v|frame_output(pair,v)));}else if terminal{let raw:Bytes=serde_json::to_vec(&value).unwrap_or_default().into();let result=if let Some(pair)=pair{codex::translate_nonstream(pair,&prepared.upstream_model,prepared.original_payload.clone(),prepared.translated_payload.clone(),raw)}else{serde_json::to_vec(value.get("response").unwrap_or(&value)).unwrap_or_default().into()};queue.push_back(result);}
+     }
+    }
+   }
+  });
+  if !retained{self.sessions.lock().unwrap_or_else(|e|e.into_inner()).remove(&id);}
+  let mut headers=headers;headers.remove(http::header::UPGRADE);headers.remove(http::header::CONNECTION);headers.remove("sec-websocket-accept");headers.insert(http::header::CONTENT_TYPE,HeaderValue::from_static(if streaming{"text/event-stream"}else{"application/json"}));
+  Ok(ExecutionResponse{status:StatusCode::OK,headers,body:Body::from_stream(output),incomplete:false,metadata:BTreeMap::new()})
+ }
+}

@@ -1,0 +1,1293 @@
+{
+  "cases": [
+    {
+      "body": {
+        "instructions": "",
+        "stream": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "store": false,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-text"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "unknown": {
+          "n": 123456789012345678901234567890
+        },
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": "",
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-response-text"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "gemini-text"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "max_output_tokens": 1024,
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "claude-text"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "store": false,
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "interactions-text"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "sys"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "name": "f",
+            "call_id": "call_fixed",
+            "arguments": "{}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_fixed",
+            "output": "ok"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "orphan",
+            "output": "lost"
+          }
+        ],
+        "tools": [
+          {
+            "type": "web_search"
+          },
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ],
+        "tool_choice": {
+          "type": "web_search"
+        },
+        "include": [
+          "reasoning.encrypted_content",
+          "web_search_call.action.sources",
+          "web_search_call.results",
+          "output.encrypted_content"
+        ],
+        "service_tier": "priority",
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "max_output_tokens": 16,
+        "instructions": ""
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "responses-normalization"
+    },
+    {
+      "body": {
+        "instructions": "",
+        "stream": true,
+        "max_output_tokens": 16,
+        "reasoning": {
+          "effort": "high",
+          "summary": "auto"
+        },
+        "service_tier": "priority",
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "function_call",
+            "call_id": "call_fixed",
+            "name": "calculate",
+            "arguments": "{\"n\":9007199254740993}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_fixed",
+            "output": "42"
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "see"
+              },
+              {
+                "type": "input_image",
+                "image_url": "data:image/png;base64,AAAA"
+              }
+            ]
+          }
+        ],
+        "text": {
+          "format": {
+            "type": "json_schema",
+            "name": "result",
+            "strict": true,
+            "schema": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "const": 123456789012345678901234567890
+                }
+              }
+            }
+          }
+        },
+        "tools": [
+          {
+            "type": "function",
+            "name": "calculate",
+            "description": "math",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              }
+            },
+            "strict": false
+          },
+          {
+            "type": "web_search"
+          },
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ],
+        "tool_choice": {
+          "type": "function",
+          "name": "calculate"
+        },
+        "store": false
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "chat-tools"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "sys"
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "before"
+              }
+            ],
+            "phase": "commentary"
+          },
+          {
+            "type": "function_call",
+            "call_id": "toolu_fixed",
+            "name": "f",
+            "arguments": "{\n                \"n\": 9007199254740993\n              }"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "toolu_fixed",
+            "output": [
+              {
+                "type": "input_text",
+                "text": "ok"
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "next"
+              }
+            ]
+          }
+        ],
+        "max_output_tokens": 16,
+        "tool_choice": "auto",
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "name": "f",
+            "description": "f",
+            "type": "function",
+            "parameters": {
+              "properties": {},
+              "type": "object"
+            },
+            "strict": false
+          },
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "claude-tools"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "sys"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "name": "f",
+            "arguments": "{\n                  \"n\": 9007199254740993\n                }",
+            "call_id": "call_fixed"
+          },
+          {
+            "type": "function_call_output",
+            "output": "{\n                  \"v\": 3\n                }",
+            "call_id": "call_fixed"
+          }
+        ],
+        "tool_choice": "auto",
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "description": "f",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "strict": false
+          },
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ],
+        "parallel_tool_calls": true,
+        "max_output_tokens": 16,
+        "reasoning": {
+          "effort": "low"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "gemini-tools"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "store": false,
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "sys"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "name": "f",
+            "call_id": "call_fixed",
+            "arguments": "{\n            \"n\": 9007199254740993\n          }"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_fixed",
+            "output": "{\n            \"v\": 3\n          }"
+          }
+        ],
+        "max_output_tokens": 16,
+        "tools": [
+          {
+            "description": "f",
+            "name": "f",
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            },
+            "strict": false,
+            "type": "function"
+          },
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ],
+        "tool_choice": "auto",
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "interactions-tools"
+    },
+    {
+      "body": {
+        "instructions": "",
+        "stream": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "store": false,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-tool-stream"
+    },
+    {
+      "body": {
+        "instructions": "",
+        "stream": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "store": false,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-incomplete"
+    },
+    {
+      "body": {
+        "instructions": "",
+        "stream": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "store": false,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-reasoning"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "unknown": {
+          "n": 123456789012345678901234567890
+        },
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": "",
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-response-tool-stream"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "unknown": {
+          "n": 123456789012345678901234567890
+        },
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": "",
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-response-incomplete"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "unknown": {
+          "n": 123456789012345678901234567890
+        },
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": "",
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "openai-response-reasoning"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "gemini-tool-stream"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "gemini-incomplete"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "gemini-reasoning"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "max_output_tokens": 1024,
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "claude-tool-stream"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "max_output_tokens": 1024,
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "claude-incomplete"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "input": [
+          {
+            "type": "message",
+            "role": "developer",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Be precise."
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "max_output_tokens": 1024,
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "stream": true,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "claude-reasoning"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "store": false,
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "interactions-tool-stream"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "store": false,
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "interactions-incomplete"
+    },
+    {
+      "body": {
+        "model": "gpt-5.4",
+        "instructions": "",
+        "store": false,
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "你好 \u003c|endoftext|\u003e 👩🏽‍💻"
+              }
+            ]
+          }
+        ],
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "tools": [
+          {
+            "type": "image_generation",
+            "output_format": "png"
+          }
+        ]
+      },
+      "headers": {
+        "Accept": "text/event-stream",
+        "Authorization": "Bearer fixture-key",
+        "Connection": "Keep-Alive",
+        "Content-Type": "application/json",
+        "Originator": "codex-tui",
+        "User-Agent": "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)"
+      },
+      "name": "interactions-reasoning"
+    }
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

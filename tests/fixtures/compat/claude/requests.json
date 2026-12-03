@@ -1,0 +1,570 @@
+{
+  "requests": [
+    {
+      "name": "chat_basic",
+      "source": "openai",
+      "model": "claude-test",
+      "input": {
+        "model": "claude-test",
+        "user": "oracle-user",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Rules"
+          },
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "max_completion_tokens": 256,
+        "stop": [
+          "END"
+        ],
+        "top_p": 0.9
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "top_p": 0.9,
+        "stop_sequences": [
+          "END"
+        ],
+        "stream": true,
+        "system": [
+          {
+            "type": "text",
+            "text": "Rules"
+          }
+        ]
+      }
+    },
+    {
+      "name": "chat_tools_cache",
+      "source": "openai",
+      "model": "claude-test",
+      "input": {
+        "user": "oracle-user",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather?",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call_123",
+                "type": "function",
+                "function": {
+                  "name": "weather.now",
+                  "arguments": "{\"city\":\"Tokyo\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call_123",
+            "content": "Sunny"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "weather.now",
+              "description": "Weather",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "tool_choice": "required",
+        "parallel_tool_calls": false
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 32000,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather?",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "call_123",
+                "name": "weather_now",
+                "input": {
+                  "city": "Tokyo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_123",
+                "content": "Sunny"
+              }
+            ]
+          }
+        ],
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "stream": true,
+        "tools": [
+          {
+            "name": "weather_now",
+            "description": "Weather",
+            "input_schema": {
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "tool_choice": {
+          "type": "any",
+          "disable_parallel_tool_use": true
+        }
+      }
+    },
+    {
+      "name": "responses_basic",
+      "source": "openai-response",
+      "model": "claude-test",
+      "input": {
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "instructions": "Rules",
+        "input": "Hello",
+        "max_output_tokens": 256
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "stream": true,
+        "system": [
+          {
+            "type": "text",
+            "text": "Rules"
+          }
+        ]
+      }
+    },
+    {
+      "name": "responses_tools",
+      "source": "openai-response",
+      "model": "claude-test",
+      "input": {
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "lookup",
+            "arguments": "{}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_1",
+            "output": "done"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "lookup",
+            "description": "Lookup",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 32000,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {}
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_1",
+                "content": "done"
+              }
+            ]
+          }
+        ],
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "stream": true,
+        "tools": [
+          {
+            "name": "lookup",
+            "description": "Lookup",
+            "input_schema": {
+              "properties": {},
+              "type": "object"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "gemini_basic",
+      "source": "gemini",
+      "model": "claude-test",
+      "input": {
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Rules"
+            }
+          ]
+        },
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 256,
+          "topP": 0.9,
+          "topK": 20
+        }
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Rules"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "top_p": 0.9,
+        "top_k": 20,
+        "stream": true
+      }
+    },
+    {
+      "name": "gemini_tools",
+      "source": "gemini",
+      "model": "claude-test",
+      "input": {
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "contents": [
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "lookup",
+                  "args": {
+                    "a": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "lookup",
+                  "response": {
+                    "result": "ok"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "lookup",
+                "parameters": {
+                  "type": "OBJECT",
+                  "properties": {
+                    "a": {
+                      "type": "INTEGER"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 32000,
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "toolu_gemini_0000000000000001",
+                "name": "lookup",
+                "input": {
+                  "a": 1
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_gemini_0000000000000001",
+                "content": "ok"
+              }
+            ]
+          }
+        ],
+        "metadata": {
+          "user_id": "oracle-user"
+        },
+        "tools": [
+          {
+            "description": "",
+            "input_schema": {
+              "$schema": "http://json-schema.org/draft-07/schema#",
+              "additionalProperties": false,
+              "properties": {
+                "a": {
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "name": "lookup"
+          }
+        ],
+        "stream": true
+      }
+    },
+    {
+      "name": "interactions_basic",
+      "source": "interactions",
+      "model": "claude-test",
+      "input": {
+        "system_instruction": "Rules",
+        "input": "Hello",
+        "generation_config": {
+          "max_output_tokens": 256
+        }
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 256,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "stream": true,
+        "system": "Rules"
+      }
+    },
+    {
+      "name": "interactions_tools",
+      "source": "interactions",
+      "model": "claude-test",
+      "input": {
+        "input": [
+          {
+            "type": "function_call",
+            "id": "call_1",
+            "name": "lookup",
+            "arguments": {
+              "a": 1
+            }
+          },
+          {
+            "type": "function_result",
+            "call_id": "call_1",
+            "result": "ok"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "lookup",
+            "description": "Lookup",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      },
+      "output": {
+        "model": "claude-test",
+        "max_tokens": 32000,
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "call_1",
+                "name": "lookup",
+                "input": {
+                  "a": 1
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_1",
+                "content": "\"ok\""
+              }
+            ]
+          }
+        ],
+        "stream": true,
+        "tools": [
+          {
+            "name": "lookup",
+            "input_schema": {
+              "properties": {},
+              "type": "object"
+            },
+            "description": "Lookup"
+          }
+        ]
+      }
+    }
+  ],
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

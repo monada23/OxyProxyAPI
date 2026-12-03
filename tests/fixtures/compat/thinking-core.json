@@ -1,0 +1,1323 @@
+{
+  "fields": [
+    {
+      "collapsed": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "output_config": {
+          "effort": "high"
+        }
+      },
+      "config": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      },
+      "format": "claude",
+      "input": {
+        "thinking": {
+          "type": "enabled"
+        },
+        "output_config": {
+          "effort": "high"
+        }
+      },
+      "usage": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      }
+    },
+    {
+      "collapsed": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "MaX"
+        },
+        "messages": [
+          {
+            "role": "system",
+            "output_config": {
+              "effort": "low"
+            }
+          }
+        ]
+      },
+      "config": {
+        "budget": 0,
+        "level": "max",
+        "mode": "level"
+      },
+      "format": "claude",
+      "input": {
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "MaX"
+        },
+        "messages": [
+          {
+            "role": "system",
+            "output_config": {
+              "effort": "low"
+            }
+          }
+        ]
+      },
+      "usage": {
+        "budget": 0,
+        "level": "low",
+        "mode": "level"
+      }
+    },
+    {
+      "collapsed": {
+        "thinking": {
+          "type": "between_tools"
+        },
+        "output_config": {
+          "effort": "high"
+        }
+      },
+      "config": {
+        "budget": 0,
+        "level": "",
+        "mode": "budget"
+      },
+      "format": "claude",
+      "input": {
+        "thinking": {
+          "type": "between_tools"
+        },
+        "output_config": {
+          "effort": "high"
+        }
+      },
+      "usage": {
+        "budget": 0,
+        "level": "",
+        "mode": "none"
+      }
+    },
+    {
+      "collapsed": {
+        "reasoning_effort": null,
+        "generationConfig": {
+          "thinkingConfig": {
+            "thinkingLevel": "high",
+            "thinkingBudget": 1024
+          }
+        }
+      },
+      "config": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      },
+      "format": "openai",
+      "input": {
+        "reasoning_effort": null,
+        "generationConfig": {
+          "thinkingConfig": {
+            "thinkingLevel": "high",
+            "thinkingBudget": 1024
+          }
+        }
+      },
+      "usage": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      }
+    },
+    {
+      "collapsed": {
+        "extra_body": {
+          "extra_body": {
+            "google": {
+              "thinking_config": {
+                "thinking_budget": 8192
+              }
+            }
+          }
+        }
+      },
+      "config": {
+        "budget": 8192,
+        "level": "",
+        "mode": "budget"
+      },
+      "format": "openai",
+      "input": {
+        "extra_body": {
+          "extra_body": {
+            "google": {
+              "thinking_config": {
+                "thinking_budget": 8192
+              }
+            }
+          }
+        }
+      },
+      "usage": {
+        "budget": 8192,
+        "level": "",
+        "mode": "budget"
+      }
+    },
+    {
+      "collapsed": {
+        "generationConfig": {
+          "thinkingConfig": {
+            "thinkingLevel": null
+          }
+        },
+        "generation_config": {
+          "thinking_config": {
+            "thinking_budget": 0,
+            "thinking_level": "VendorEffort"
+          }
+        }
+      },
+      "config": {
+        "budget": 0,
+        "level": "VendorEffort",
+        "mode": "level"
+      },
+      "format": "gemini",
+      "input": {
+        "generationConfig": {
+          "thinkingConfig": {
+            "thinkingLevel": null
+          }
+        },
+        "generation_config": {
+          "thinking_config": {
+            "thinking_budget": 0,
+            "thinking_level": "VendorEffort"
+          }
+        }
+      },
+      "usage": {
+        "budget": 0,
+        "level": "VendorEffort",
+        "mode": "level"
+      }
+    },
+    {
+      "collapsed": {
+        "request": {
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingBudget": -1
+            }
+          }
+        }
+      },
+      "config": {
+        "budget": -1,
+        "level": "",
+        "mode": "auto"
+      },
+      "format": "antigravity",
+      "input": {
+        "request": {
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingBudget": -1
+            }
+          }
+        }
+      },
+      "usage": {
+        "budget": -1,
+        "level": "",
+        "mode": "auto"
+      }
+    },
+    {
+      "collapsed": {
+        "generation_config": {
+          "thinking_config": {
+            "thinkingBudget": " 8192 "
+          }
+        }
+      },
+      "config": {
+        "budget": 8192,
+        "level": "",
+        "mode": "budget"
+      },
+      "format": "interactions",
+      "input": {
+        "generation_config": {
+          "thinking_config": {
+            "thinkingBudget": " 8192 "
+          }
+        }
+      },
+      "usage": {
+        "budget": 8192,
+        "level": "",
+        "mode": "budget"
+      }
+    },
+    {
+      "collapsed": {
+        "thinking": {
+          "type": "enabled",
+          "effort": "max"
+        },
+        "reasoning_effort": "low"
+      },
+      "config": {
+        "budget": 0,
+        "level": "max",
+        "mode": "level"
+      },
+      "format": "kimi",
+      "input": {
+        "thinking": {
+          "type": "enabled",
+          "effort": "max"
+        },
+        "reasoning_effort": "low"
+      },
+      "usage": {
+        "budget": 0,
+        "level": "max",
+        "mode": "level"
+      }
+    },
+    {
+      "collapsed": {
+        "reasoning": {
+          "effort": "high"
+        },
+        "input": [
+          {
+            "type": "message",
+            "content": "hello"
+          }
+        ]
+      },
+      "config": {
+        "budget": 0,
+        "level": "low",
+        "mode": "level"
+      },
+      "format": "codex",
+      "input": {
+        "reasoning": {
+          "effort": "low"
+        },
+        "input": [
+          {
+            "type": "configuration_update",
+            "reasoning": {
+              "effort": "high"
+            }
+          },
+          {
+            "type": "message",
+            "content": "hello"
+          },
+          {
+            "type": "configuration_update",
+            "reasoning": {
+              "effort": " "
+            }
+          }
+        ]
+      },
+      "usage": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      }
+    }
+  ],
+  "suffixes": [
+    {
+      "config": {
+        "budget": 0,
+        "level": "",
+        "mode": "budget"
+      },
+      "has_suffix": false,
+      "input": "plain",
+      "model": "plain",
+      "suffix": ""
+    },
+    {
+      "config": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      },
+      "has_suffix": true,
+      "input": "model(high)",
+      "model": "model",
+      "suffix": "high"
+    },
+    {
+      "config": {
+        "budget": 8192,
+        "level": "",
+        "mode": "budget"
+      },
+      "has_suffix": true,
+      "input": "model(08192)",
+      "model": "model",
+      "suffix": "08192"
+    },
+    {
+      "config": {
+        "budget": 0,
+        "level": "",
+        "mode": "none"
+      },
+      "has_suffix": true,
+      "input": "model(0)",
+      "model": "model",
+      "suffix": "0"
+    },
+    {
+      "config": {
+        "budget": 0,
+        "level": "",
+        "mode": "none"
+      },
+      "has_suffix": true,
+      "input": "model(none)",
+      "model": "model",
+      "suffix": "none"
+    },
+    {
+      "config": {
+        "budget": -1,
+        "level": "",
+        "mode": "auto"
+      },
+      "has_suffix": true,
+      "input": "model(auto)",
+      "model": "model",
+      "suffix": "auto"
+    },
+    {
+      "config": {
+        "budget": -1,
+        "level": "",
+        "mode": "auto"
+      },
+      "has_suffix": true,
+      "input": "model(-1)",
+      "model": "model",
+      "suffix": "-1"
+    },
+    {
+      "config": {
+        "budget": 1024,
+        "level": "",
+        "mode": "budget"
+      },
+      "has_suffix": true,
+      "input": "model(+1024)",
+      "model": "model",
+      "suffix": "+1024"
+    },
+    {
+      "config": {
+        "budget": 0,
+        "level": "low",
+        "mode": "level"
+      },
+      "has_suffix": true,
+      "input": "outer(inner)(LOW)",
+      "model": "outer(inner)",
+      "suffix": "LOW"
+    }
+  ],
+  "summaries": [
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "",
+        "mode": "unspecified"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "openai",
+      "input": {
+        "reasoning_effort": "high"
+      },
+      "output": {
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "",
+        "mode": "unspecified"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "openai",
+      "input": {
+        "reasoning_effort": "high"
+      },
+      "output": {
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "openai",
+      "input": {
+        "reasoning": {
+          "exclude": false
+        },
+        "include_reasoning": false
+      },
+      "output": {
+        "reasoning": {
+          "exclude": false
+        },
+        "include_reasoning": true
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "openai",
+      "input": {
+        "reasoning": {
+          "exclude": false
+        },
+        "include_reasoning": false
+      },
+      "output": {
+        "reasoning": {
+          "exclude": true
+        },
+        "include_reasoning": false
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "openai",
+      "input": {
+        "extra_body": {
+          "google": {
+            "thinking_config": {
+              "include_thoughts": true
+            }
+          }
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      },
+      "output": {
+        "extra_body": {
+          "google": {
+            "thinking_config": {
+              "include_thoughts": true
+            }
+          }
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "openai",
+      "input": {
+        "extra_body": {
+          "google": {
+            "thinking_config": {
+              "include_thoughts": true
+            }
+          }
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      },
+      "output": {
+        "extra_body": {
+          "google": {
+            "thinking_config": {
+              "include_thoughts": true
+            }
+          }
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "format": "codex",
+      "input": {
+        "reasoning": {
+          "summary": "detailed",
+          "effort": "high"
+        }
+      },
+      "output": {
+        "reasoning": {
+          "summary": "detailed",
+          "effort": "high"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "format": "codex",
+      "input": {
+        "reasoning": {
+          "summary": "detailed",
+          "effort": "high"
+        }
+      },
+      "output": {
+        "reasoning": {
+          "effort": "high"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "concise",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "concise",
+        "mode": "enabled"
+      },
+      "format": "openai-response",
+      "input": {
+        "reasoning": {
+          "generate_summary": "concise"
+        }
+      },
+      "output": {
+        "reasoning": {
+          "summary": "detailed"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "concise",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "concise",
+        "mode": "enabled"
+      },
+      "format": "openai-response",
+      "input": {
+        "reasoning": {
+          "generate_summary": "concise"
+        }
+      },
+      "output": {}
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "claude",
+      "input": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "updates"
+        }
+      },
+      "output": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "updates"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "claude",
+      "input": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "updates"
+        }
+      },
+      "output": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "omitted"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "extract": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "format": "claude",
+      "input": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "omitted"
+        }
+      },
+      "output": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "summarized"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "extract": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "format": "claude",
+      "input": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "omitted"
+        }
+      },
+      "output": {
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 1024,
+          "display": "omitted"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "gemini",
+      "input": {
+        "generation_config": {
+          "thinking_config": {
+            "include_thoughts": true,
+            "thinking_budget": 8192
+          }
+        }
+      },
+      "output": {
+        "generation_config": {
+          "thinking_config": {
+            "thinking_budget": 8192
+          }
+        },
+        "generationConfig": {
+          "thinkingConfig": {
+            "includeThoughts": true
+          }
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "gemini",
+      "input": {
+        "generation_config": {
+          "thinking_config": {
+            "include_thoughts": true,
+            "thinking_budget": 8192
+          }
+        }
+      },
+      "output": {
+        "generation_config": {
+          "thinking_config": {
+            "thinking_budget": 8192
+          }
+        },
+        "generationConfig": {
+          "thinkingConfig": {
+            "includeThoughts": false
+          }
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "extract": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "format": "antigravity",
+      "input": {
+        "request": {
+          "generation_config": {
+            "thinking_config": {
+              "include_thoughts": false
+            }
+          }
+        }
+      },
+      "output": {
+        "request": {
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "extract": {
+        "detail": "",
+        "mode": "disabled"
+      },
+      "format": "antigravity",
+      "input": {
+        "request": {
+          "generation_config": {
+            "thinking_config": {
+              "include_thoughts": false
+            }
+          }
+        }
+      },
+      "output": {
+        "request": {
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "enabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "interactions",
+      "input": {
+        "generation_config": {
+          "thinkingSummaries": "auto"
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      },
+      "output": {
+        "generation_config": {
+          "thinking_summaries": "auto"
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      }
+    },
+    {
+      "config": {
+        "detail": "detailed",
+        "mode": "disabled"
+      },
+      "explicit": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "extract": {
+        "detail": "auto",
+        "mode": "enabled"
+      },
+      "format": "interactions",
+      "input": {
+        "generation_config": {
+          "thinkingSummaries": "auto"
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      },
+      "output": {
+        "generation_config": {
+          "thinking_summaries": "none"
+        },
+        "reasoning": {
+          "summary": "none"
+        }
+      }
+    }
+  ],
+  "validation": [
+    {
+      "config": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      },
+      "from": "openai",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "claude",
+        "thinking": {
+          "min": 1024,
+          "max": 32000,
+          "zero_allowed": true,
+          "dynamic_allowed": true
+        }
+      },
+      "output": {
+        "budget": 24576,
+        "level": "",
+        "mode": "budget"
+      },
+      "to": "claude",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": 32000,
+        "level": "",
+        "mode": "budget"
+      },
+      "from": "claude",
+      "from_suffix": true,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "claude",
+        "thinking": {
+          "min": 1024,
+          "max": 16000
+        }
+      },
+      "output": {
+        "budget": 16000,
+        "level": "",
+        "mode": "budget"
+      },
+      "to": "claude",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": 8192,
+        "level": "",
+        "mode": "budget"
+      },
+      "from": "claude",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "codex",
+        "thinking": {
+          "levels": [
+            "low",
+            "high"
+          ]
+        }
+      },
+      "output": {
+        "budget": 0,
+        "level": "low",
+        "mode": "level"
+      },
+      "to": "codex",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": -1,
+        "level": "",
+        "mode": "auto"
+      },
+      "from": "openai",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "codex",
+        "thinking": {
+          "levels": [
+            "low",
+            "high"
+          ]
+        }
+      },
+      "output": {
+        "budget": 0,
+        "level": "low",
+        "mode": "level"
+      },
+      "to": "codex",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": 0,
+        "level": "",
+        "mode": "none"
+      },
+      "from": "claude",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "claude",
+        "thinking": {
+          "levels": [
+            "low",
+            "high"
+          ]
+        }
+      },
+      "output": {
+        "budget": 0,
+        "level": "low",
+        "mode": "level"
+      },
+      "to": "claude",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": 32768,
+        "level": "",
+        "mode": "budget"
+      },
+      "from": "openai",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "claude",
+        "thinking": {
+          "min": 1024,
+          "max": 32000,
+          "levels": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ]
+        }
+      },
+      "output": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      },
+      "to": "claude",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": 0,
+        "level": "max",
+        "mode": "level"
+      },
+      "from": "claude",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "kimi",
+        "thinking": {
+          "levels": [
+            "low",
+            "high"
+          ]
+        }
+      },
+      "output": {
+        "budget": 0,
+        "level": "high",
+        "mode": "level"
+      },
+      "to": "claude",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": 8192,
+        "level": "",
+        "mode": "budget"
+      },
+      "from": "gemini",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "gemini",
+        "thinking": {
+          "min": 1024,
+          "max": 32000,
+          "levels": [
+            "low",
+            "high"
+          ]
+        }
+      },
+      "output": {
+        "budget": 0,
+        "level": "low",
+        "mode": "level"
+      },
+      "to": "interactions",
+      "user_defined": false
+    },
+    {
+      "config": {
+        "budget": 0,
+        "level": "VendorCustom",
+        "mode": "level"
+      },
+      "from": "openai",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "custom",
+        "thinking": {
+          "levels": [
+            "custom"
+          ]
+        }
+      },
+      "output": {
+        "budget": 0,
+        "level": "VendorCustom",
+        "mode": "level"
+      },
+      "to": "openai",
+      "user_defined": true
+    },
+    {
+      "config": {
+        "budget": -1,
+        "level": "",
+        "mode": "auto"
+      },
+      "from": "gemini",
+      "from_suffix": false,
+      "model": {
+        "id": "test-model",
+        "object": "",
+        "created": 0,
+        "owned_by": "",
+        "type": "gemini",
+        "thinking": {
+          "min": 1024,
+          "max": 32000
+        }
+      },
+      "output": {
+        "budget": 16512,
+        "level": "",
+        "mode": "budget"
+      },
+      "to": "gemini",
+      "user_defined": false
+    }
+  ]
+}

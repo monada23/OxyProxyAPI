@@ -1,0 +1,404 @@
+[
+  {
+    "source": "openai",
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_oracle",
+          "type": "message",
+          "role": "assistant",
+          "model": "claude-test",
+          "content": [],
+          "usage": {
+            "input_tokens": 100,
+            "cache_read_input_tokens": 20,
+            "cache_creation_input_tokens": 10,
+            "output_tokens": 0
+          }
+        }
+      },
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "text",
+          "text": ""
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "text_delta",
+          "text": "Hello"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "content_block_start",
+        "index": 1,
+        "content_block": {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {}
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 1,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"city\":\"Tokyo\"}"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 1
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use",
+          "stop_sequence": null
+        },
+        "usage": {
+          "output_tokens": 40
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "outputs": [
+      [
+        "{\"id\":\"msg_oracle\",\"object\":\"chat.completion.chunk\",\"created\":1796294539,\"model\":\"claude-test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}"
+      ],
+      null,
+      [
+        "{\"id\":\"msg_oracle\",\"object\":\"chat.completion.chunk\",\"created\":1796294539,\"model\":\"claude-test\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}"
+      ],
+      null,
+      [
+        "{\"id\":\"msg_oracle\",\"object\":\"chat.completion.chunk\",\"created\":1796294539,\"model\":\"claude-test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"toolu_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}"
+      ],
+      [
+        "{\"id\":\"msg_oracle\",\"object\":\"chat.completion.chunk\",\"created\":1796294539,\"model\":\"claude-test\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\\\"Tokyo\\\"}\"}}]},\"finish_reason\":null}]}"
+      ],
+      null,
+      [
+        "{\"id\":\"msg_oracle\",\"object\":\"chat.completion.chunk\",\"created\":1796294539,\"model\":\"claude-test\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":130,\"completion_tokens\":40,\"total_tokens\":170,\"prompt_tokens_details\":{\"cached_tokens\":20,\"cached_creation_tokens\":10,\"cache_write_tokens\":10}}}"
+      ],
+      [
+        "{\"id\":\"msg_oracle\",\"object\":\"chat.completion.chunk\",\"created\":1796294539,\"model\":\"claude-test\",\"choices\":[],\"usage\":{\"prompt_tokens\":130,\"completion_tokens\":40,\"total_tokens\":170,\"prompt_tokens_details\":{\"cached_tokens\":20,\"cached_creation_tokens\":10,\"cache_write_tokens\":10}}}"
+      ]
+    ]
+  },
+  {
+    "source": "openai-response",
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_oracle",
+          "type": "message",
+          "role": "assistant",
+          "model": "claude-test",
+          "content": [],
+          "usage": {
+            "input_tokens": 100,
+            "cache_read_input_tokens": 20,
+            "cache_creation_input_tokens": 10,
+            "output_tokens": 0
+          }
+        }
+      },
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "text",
+          "text": ""
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "text_delta",
+          "text": "Hello"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "content_block_start",
+        "index": 1,
+        "content_block": {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {}
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 1,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"city\":\"Tokyo\"}"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 1
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use",
+          "stop_sequence": null
+        },
+        "usage": {
+          "output_tokens": 40
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "outputs": [
+      [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"msg_oracle\",\"object\":\"response\",\"created_at\":1796294539,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"model\":\"claude-test\"}}\n\n",
+        "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":2,\"response\":{\"id\":\"msg_oracle\",\"object\":\"response\",\"created_at\":1796294539,\"status\":\"in_progress\",\"output\":[],\"model\":\"claude-test\"}}\n\n"
+      ],
+      [
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"msg_msg_oracle_0\",\"type\":\"message\",\"status\":\"in_progress\",\"content\":[],\"role\":\"assistant\"}}\n\n",
+        "event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"sequence_number\":4,\"item_id\":\"msg_msg_oracle_0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"\"}}\n\n"
+      ],
+      [
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":5,\"item_id\":\"msg_msg_oracle_0\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hello\",\"logprobs\":[]}\n\n"
+      ],
+      null,
+      [
+        "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"sequence_number\":6,\"item_id\":\"msg_msg_oracle_0\",\"output_index\":0,\"content_index\":0,\"text\":\"Hello\",\"logprobs\":[]}\n\n",
+        "event: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"sequence_number\":7,\"item_id\":\"msg_msg_oracle_0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"Hello\"}}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":8,\"output_index\":0,\"item\":{\"id\":\"msg_msg_oracle_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"Hello\"}],\"role\":\"assistant\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":9,\"output_index\":1,\"item\":{\"id\":\"fc_toolu_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"toolu_1\",\"name\":\"lookup\"}}\n\n"
+      ],
+      [
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":10,\"item_id\":\"fc_toolu_1\",\"output_index\":1,\"delta\":\"{\\\"city\\\":\\\"Tokyo\\\"}\"}\n\n"
+      ],
+      null,
+      null,
+      [
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":11,\"item_id\":\"fc_toolu_1\",\"output_index\":1,\"arguments\":\"{\\\"city\\\":\\\"Tokyo\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":12,\"output_index\":1,\"item\":{\"id\":\"fc_toolu_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Tokyo\\\"}\",\"call_id\":\"toolu_1\",\"name\":\"lookup\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":13,\"response\":{\"id\":\"msg_oracle\",\"object\":\"response\",\"created_at\":1796294539,\"status\":\"completed\",\"background\":false,\"error\":null,\"output\":[{\"id\":\"msg_msg_oracle_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"Hello\"}],\"role\":\"assistant\"},{\"id\":\"fc_toolu_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Tokyo\\\"}\",\"call_id\":\"toolu_1\",\"name\":\"lookup\"}],\"usage\":{\"input_tokens\":130,\"input_tokens_details\":{\"cached_tokens\":20},\"output_tokens\":40,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":170}}}\n\n"
+      ]
+    ]
+  },
+  {
+    "source": "gemini",
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_oracle",
+          "type": "message",
+          "role": "assistant",
+          "model": "claude-test",
+          "content": [],
+          "usage": {
+            "input_tokens": 100,
+            "cache_read_input_tokens": 20,
+            "cache_creation_input_tokens": 10,
+            "output_tokens": 0
+          }
+        }
+      },
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "text",
+          "text": ""
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "text_delta",
+          "text": "Hello"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "content_block_start",
+        "index": 1,
+        "content_block": {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {}
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 1,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"city\":\"Tokyo\"}"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 1
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use",
+          "stop_sequence": null
+        },
+        "usage": {
+          "output_tokens": 40
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "outputs": [
+      null,
+      null,
+      [
+        "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello\"}]}}],\"usageMetadata\":{\"trafficType\":\"PROVISIONED_THROUGHPUT\"},\"modelVersion\":\"claude-test\",\"createTime\":\"2026-12-03T02:42:19-08:00\",\"responseId\":\"msg_oracle\"}"
+      ],
+      null,
+      null,
+      null,
+      [
+        "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":{\"city\":\"Tokyo\"},\"id\":\"toolu_1\"}}]}}],\"usageMetadata\":{\"trafficType\":\"PROVISIONED_THROUGHPUT\"},\"modelVersion\":\"claude-test\",\"createTime\":\"2026-12-03T02:42:19-08:00\",\"responseId\":\"msg_oracle\"}"
+      ],
+      [
+        "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"trafficType\":\"PROVISIONED_THROUGHPUT\",\"promptTokenCount\":0,\"candidatesTokenCount\":40,\"totalTokenCount\":40},\"modelVersion\":\"claude-test\",\"createTime\":\"2026-12-03T02:42:19-08:00\",\"responseId\":\"msg_oracle\"}"
+      ],
+      null
+    ]
+  },
+  {
+    "source": "interactions",
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_oracle",
+          "type": "message",
+          "role": "assistant",
+          "model": "claude-test",
+          "content": [],
+          "usage": {
+            "input_tokens": 100,
+            "cache_read_input_tokens": 20,
+            "cache_creation_input_tokens": 10,
+            "output_tokens": 0
+          }
+        }
+      },
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "text",
+          "text": ""
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "text_delta",
+          "text": "Hello"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "content_block_start",
+        "index": 1,
+        "content_block": {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {}
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 1,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"city\":\"Tokyo\"}"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 1
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use",
+          "stop_sequence": null
+        },
+        "usage": {
+          "output_tokens": 40
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "outputs": [
+      [
+        "event: interaction.created\ndata: {\"interaction\":{\"id\":\"msg_oracle\",\"status\":\"in_progress\",\"object\":\"interaction\",\"model\":\"claude-test\"},\"event_type\":\"interaction.created\"}\n\n",
+        "event: interaction.status_update\ndata: {\"interaction_id\":\"msg_oracle\",\"status\":\"in_progress\",\"event_type\":\"interaction.status_update\"}\n\n"
+      ],
+      [
+        "event: step.start\ndata: {\"index\":0,\"step\":{\"type\":\"model_output\"},\"event_type\":\"step.start\"}\n\n"
+      ],
+      [
+        "event: step.delta\ndata: {\"index\":0,\"delta\":{\"text\":\"Hello\",\"type\":\"text\"},\"event_type\":\"step.delta\"}\n\n"
+      ],
+      [
+        "event: step.stop\ndata: {\"index\":0,\"event_type\":\"step.stop\"}\n\n"
+      ],
+      [
+        "event: step.start\ndata: {\"index\":1,\"step\":{\"type\":\"function_call\",\"name\":\"lookup\",\"id\":\"toolu_1\",\"call_id\":\"toolu_1\",\"arguments\":{}},\"event_type\":\"step.start\"}\n\n"
+      ],
+      [
+        "event: step.delta\ndata: {\"index\":1,\"delta\":{\"arguments\":\"{\\\"city\\\":\\\"Tokyo\\\"}\",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n"
+      ],
+      [
+        "event: step.stop\ndata: {\"index\":1,\"event_type\":\"step.stop\"}\n\n"
+      ],
+      [
+        "event: interaction.completed\ndata: {\"interaction\":{\"id\":\"msg_oracle\",\"status\":\"requires_action\",\"usage\":{\"input_tokens\":100,\"total_input_tokens\":100,\"output_tokens\":40,\"total_output_tokens\":40,\"total_tokens\":140,\"cached_tokens\":30,\"total_cached_tokens\":30},\"created\":\"2026-12-03T10:42:19Z\",\"updated\":\"2026-12-03T10:42:19Z\",\"service_tier\":\"standard\",\"object\":\"interaction\",\"model\":\"claude-test\"},\"event_type\":\"interaction.completed\"}\n\n"
+      ],
+      null
+    ]
+  }
+]

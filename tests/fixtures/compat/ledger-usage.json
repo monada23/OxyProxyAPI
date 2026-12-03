@@ -1,0 +1,1002 @@
+{
+  "upstream_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "cases": [
+    {
+      "name": "openai-cache",
+      "provider": "openai",
+      "input": {
+        "usage": {
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "prompt_tokens_details": {
+            "cached_tokens": 20
+          }
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 160,
+        "input": {
+          "total_tokens": 120,
+          "uncached_tokens": 100,
+          "cache_read_tokens": 20,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 40,
+          "non_reasoning_tokens": 40,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "claude-independent-thinking",
+      "provider": "claude",
+      "input": {
+        "usage": {
+          "input_tokens": 100,
+          "cache_read_input_tokens": 20,
+          "cache_creation_input_tokens": 10,
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "thinking_tokens": 15
+          },
+          "server_tool_use": {
+            "web_search_requests": 2
+          }
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 170,
+        "input": {
+          "total_tokens": 130,
+          "uncached_tokens": 100,
+          "cache_read_tokens": 20,
+          "cache_write_tokens": 10
+        },
+        "output": {
+          "total_tokens": 40,
+          "non_reasoning_tokens": 25,
+          "reasoning_tokens": 15
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": {
+        "web_search_calls": 2
+      },
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "gemini-separate-reasoning",
+      "provider": "gemini",
+      "input": {
+        "usageMetadata": {
+          "promptTokenCount": 100,
+          "cachedContentTokenCount": 20,
+          "candidatesTokenCount": 30,
+          "thoughtsTokenCount": 10,
+          "totalTokenCount": 140
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 140,
+        "input": {
+          "total_tokens": 100,
+          "uncached_tokens": 80,
+          "cache_read_tokens": 20,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 40,
+          "non_reasoning_tokens": 30,
+          "reasoning_tokens": 10
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "openai-inconsistent",
+      "provider": "openai",
+      "input": {
+        "usage": {
+          "prompt_tokens": 1,
+          "completion_tokens": 1,
+          "total_tokens": 1
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "inconsistent",
+        "total_tokens": 1,
+        "input": {
+          "total_tokens": 0,
+          "uncached_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 0,
+          "non_reasoning_tokens": 0,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 1
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "codex-image-parent",
+      "provider": "codex",
+      "input": {
+        "response": {
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 4
+          },
+          "tool_usage": {
+            "image_gen": {
+              "input_tokens": 10,
+              "output_tokens": 20
+            }
+          },
+          "output": [
+            {
+              "id": "img1",
+              "type": "image_generation_call",
+              "status": "completed",
+              "size": "1024x1024"
+            }
+          ]
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 7,
+        "input": {
+          "total_tokens": 3,
+          "uncached_tokens": 3,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 4,
+          "non_reasoning_tokens": 4,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": {
+        "image_generation_calls": 1
+      },
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "xai-raw-cost",
+      "provider": "openai",
+      "input": {
+        "usage": {
+          "prompt_tokens": 2,
+          "completion_tokens": 1,
+          "total_tokens": 3,
+          "cost_in_usd_ticks": 101
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 3,
+        "input": {
+          "total_tokens": 2,
+          "uncached_tokens": 2,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 1,
+          "non_reasoning_tokens": 1,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": {
+        "cost_in_usd_ticks": 101
+      },
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "interactions",
+      "provider": "interactions",
+      "input": {
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 30,
+          "reasoning_tokens": 10,
+          "total_tokens": 140,
+          "cache_read_tokens": 20
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 140,
+        "input": {
+          "total_tokens": 100,
+          "uncached_tokens": 80,
+          "cache_read_tokens": 20,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 40,
+          "non_reasoning_tokens": 30,
+          "reasoning_tokens": 10
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "openai-nested-submodal",
+      "provider": "openai",
+      "input": {
+        "usage": {
+          "prompt_tokens": 120,
+          "completion_tokens": 40,
+          "total_tokens": 160,
+          "input_tokens_details": {
+            "cached_tokens": 20,
+            "text_tokens": 70,
+            "prompt_image_tokens": 30,
+            "audio_tokens": 20,
+            "cached_tokens_details": {
+              "text_tokens": 11,
+              "image_tokens": 6,
+              "audio_tokens": 3
+            }
+          },
+          "output_tokens_details": {
+            "text_tokens": 25,
+            "image_tokens": 10,
+            "audio_tokens": 5,
+            "accepted_prediction_tokens": 4,
+            "rejected_prediction_tokens": 2
+          },
+          "attribution": {
+            "tier": "priority"
+          }
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 160,
+        "input": {
+          "total_tokens": 120,
+          "uncached_tokens": 100,
+          "cache_read_tokens": 20,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 40,
+          "non_reasoning_tokens": 40,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": 4,
+        "audio_input_tokens": 20,
+        "audio_output_tokens": 5,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": 3,
+        "cached_image_tokens": 6,
+        "cached_text_tokens": 11,
+        "file_input_tokens": null,
+        "image_input_tokens": 30,
+        "image_output_tokens": 10,
+        "iterations": null,
+        "rejected_prediction_tokens": 2,
+        "text_input_tokens": 70,
+        "text_output_tokens": 25,
+        "upstream_service_tier": "priority",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "openai-submodal-precedence-zero",
+      "provider": "openai",
+      "input": {
+        "usage": {
+          "input_tokens": 20,
+          "output_tokens": 5,
+          "input_tokens_details": {
+            "cached_prompt_text_tokens": 0,
+            "cached_tokens_details": {
+              "text_tokens": 9,
+              "image_tokens": 2
+            },
+            "text_tokens": 7
+          },
+          "prompt_tokens_details": {
+            "cached_text_tokens": 12,
+            "text_tokens": 99
+          }
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 25,
+        "input": {
+          "total_tokens": 20,
+          "uncached_tokens": 20,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 5,
+          "non_reasoning_tokens": 5,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": 2,
+        "cached_text_tokens": 0,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": 7,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "gemini-tool-modality",
+      "provider": "gemini",
+      "input": {
+        "usageMetadata": {
+          "promptTokenCount": 90,
+          "toolUsePromptTokenCount": 10,
+          "candidatesTokenCount": 30,
+          "thoughtsTokenCount": 10,
+          "totalTokenCount": 140,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 80
+            },
+            {
+              "modality": "IMAGE",
+              "tokenCount": 10
+            }
+          ],
+          "toolUsePromptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 10
+            }
+          ],
+          "candidatesTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 30
+            }
+          ],
+          "cachedContentTokenCount": 20,
+          "cacheTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 20
+            }
+          ]
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 140,
+        "input": {
+          "total_tokens": 100,
+          "uncached_tokens": 80,
+          "cache_read_tokens": 20,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 40,
+          "non_reasoning_tokens": 30,
+          "reasoning_tokens": 10
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": {
+        "extra": {
+          "tool_use_prompt_tokens": 10
+        }
+      },
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": 20,
+        "file_input_tokens": null,
+        "image_input_tokens": 10,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": 90,
+        "text_output_tokens": 30,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "interactions-nested-metadata",
+      "provider": "interactions",
+      "input": {
+        "interaction": {
+          "metadata": {
+            "total_usage": {
+              "input_tokens": 10,
+              "output_tokens": 3,
+              "reasoning_tokens": 2,
+              "total_tokens": 15,
+              "input_tokens_by_modality": [
+                {
+                  "modality": "AUDIO",
+                  "tokens": 10
+                }
+              ],
+              "cached_tokens_by_modality": [
+                {
+                  "modality": "TEXT",
+                  "tokens": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 15,
+        "input": {
+          "total_tokens": 10,
+          "uncached_tokens": 10,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 5,
+          "non_reasoning_tokens": 3,
+          "reasoning_tokens": 2
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": 10,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": 0,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "interactions-path-precedence",
+      "provider": "interactions",
+      "input": {
+        "metadata": {
+          "total_usage": {
+            "input_tokens": 8,
+            "output_tokens": 2,
+            "total_tokens": 10
+          }
+        },
+        "usageMetadata": {
+          "promptTokenCount": 90,
+          "candidatesTokenCount": 10,
+          "totalTokenCount": 100
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 10,
+        "input": {
+          "total_tokens": 8,
+          "uncached_tokens": 8,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 2,
+          "non_reasoning_tokens": 2,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "claude-iterations-cache",
+      "provider": "claude",
+      "input": {
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 40,
+          "cache_creation_input_tokens": 12,
+          "iterations": [
+            {
+              "type": "message",
+              "model": "claude-test",
+              "input_tokens": 50,
+              "output_tokens": 20,
+              "output_tokens_details": {
+                "thinking_tokens": 5
+              },
+              "cache_creation_input_tokens": 7,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 7
+              }
+            },
+            {
+              "type": "message",
+              "model": "claude-test",
+              "input_tokens": 50,
+              "output_tokens": 20,
+              "thinking_tokens": 3,
+              "cache_creation_input_tokens": 5,
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 5
+              }
+            }
+          ]
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 152,
+        "input": {
+          "total_tokens": 112,
+          "uncached_tokens": 100,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 12
+        },
+        "output": {
+          "total_tokens": 40,
+          "non_reasoning_tokens": 40,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": 5,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": 7,
+        "cache_details": {
+          "ephemeral_5m_input_tokens": 7,
+          "ephemeral_1h_input_tokens": 5,
+          "by_ttl": {
+            "1h": 5,
+            "5m": 7
+          }
+        },
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": [
+          {
+            "type": "message",
+            "model": "claude-test",
+            "input_tokens": 50,
+            "output_tokens": 20,
+            "thinking_tokens": 5,
+            "reasoning_tokens": 5,
+            "cache_creation_input_tokens": 7,
+            "cache_creation_5m_tokens": 7,
+            "cache_creation": {
+              "ephemeral_5m_input_tokens": 7,
+              "by_ttl": {
+                "5m": 7
+              }
+            }
+          },
+          {
+            "type": "message",
+            "model": "claude-test",
+            "input_tokens": 50,
+            "output_tokens": 20,
+            "thinking_tokens": 3,
+            "reasoning_tokens": 3,
+            "cache_creation_input_tokens": 5,
+            "cache_creation_1h_tokens": 5,
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 5,
+              "by_ttl": {
+                "1h": 5
+              }
+            }
+          }
+        ],
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "openai-tier-precedence",
+      "provider": "openai",
+      "input": {
+        "service_tier": "flex",
+        "usage": {
+          "input_tokens": 4,
+          "output_tokens": 2,
+          "attribution": {
+            "tier": "priority"
+          },
+          "service_tier": "economy"
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 6,
+        "input": {
+          "total_tokens": 4,
+          "uncached_tokens": 4,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 2,
+          "non_reasoning_tokens": 2,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "priority",
+        "video_input_tokens": null
+      }
+    },
+    {
+      "name": "codex-usage-tier-precedence",
+      "provider": "codex",
+      "input": {
+        "response": {
+          "service_tier": "fast",
+          "usage": {
+            "input_tokens": 4,
+            "output_tokens": 2,
+            "attribution": {
+              "tier": "priority"
+            }
+          }
+        }
+      },
+      "token_breakdown": {
+        "schema_version": 2,
+        "quality": "complete",
+        "total_tokens": 6,
+        "input": {
+          "total_tokens": 4,
+          "uncached_tokens": 4,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": 0
+        },
+        "output": {
+          "total_tokens": 2,
+          "non_reasoning_tokens": 2,
+          "reasoning_tokens": 0
+        },
+        "unclassified_tokens": 0
+      },
+      "image_count": null,
+      "tool_usage_details": null,
+      "cost_details": null,
+      "details": {
+        "accepted_prediction_tokens": null,
+        "audio_input_tokens": null,
+        "audio_output_tokens": null,
+        "cache_creation_12h_tokens": null,
+        "cache_creation_1h_tokens": null,
+        "cache_creation_30m_tokens": null,
+        "cache_creation_5m_tokens": null,
+        "cache_details": null,
+        "cached_audio_tokens": null,
+        "cached_image_tokens": null,
+        "cached_text_tokens": null,
+        "file_input_tokens": null,
+        "image_input_tokens": null,
+        "image_output_tokens": null,
+        "iterations": null,
+        "rejected_prediction_tokens": null,
+        "text_input_tokens": null,
+        "text_output_tokens": null,
+        "upstream_service_tier": "priority",
+        "video_input_tokens": null
+      }
+    }
+  ]
+}

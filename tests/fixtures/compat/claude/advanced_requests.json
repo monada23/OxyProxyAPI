@@ -1,0 +1,289 @@
+[
+  {
+    "name": "custom_patch",
+    "input": {
+      "user": "oracle-user",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "Edit"
+        },
+        {
+          "type": "custom_tool_call",
+          "call_id": "call_patch",
+          "name": "apply_patch",
+          "input": "*** Begin Patch\n*** End Patch"
+        },
+        {
+          "type": "custom_tool_call_output",
+          "call_id": "call_patch",
+          "output": "ok"
+        }
+      ],
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch",
+          "description": "This is a FREEFORM tool, so do not wrap the patch in JSON."
+        }
+      ]
+    },
+    "output": {
+      "model": "claude-test",
+      "max_tokens": 32000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Edit"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "call_patch",
+              "name": "apply_patch",
+              "input": {
+                "input": "*** Begin Patch\n*** End Patch"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "call_patch",
+              "content": "ok"
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "user_id": "oracle-user"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "namespace_collision",
+    "input": {
+      "user": "oracle-user",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "Hi"
+        }
+      ],
+      "tools": [
+        {
+          "type": "namespace",
+          "name": "fs",
+          "tools": [
+            {
+              "type": "function",
+              "name": "read",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          ]
+        },
+        {
+          "type": "function",
+          "name": "fs.read",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        },
+        {
+          "type": "function",
+          "name": "fs_read",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ]
+    },
+    "output": {
+      "model": "claude-test",
+      "max_tokens": 32000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Hi"
+        }
+      ],
+      "metadata": {
+        "user_id": "oracle-user"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "fs__read",
+          "description": "",
+          "input_schema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "fs_read_4074bc0257",
+          "description": "",
+          "input_schema": {
+            "properties": {},
+            "type": "object"
+          }
+        },
+        {
+          "name": "fs_read",
+          "description": "",
+          "input_schema": {
+            "properties": {},
+            "type": "object"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "client_search",
+    "input": {
+      "user": "oracle-user",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "Find"
+        },
+        {
+          "type": "tool_search_call",
+          "execution": "client",
+          "call_id": "search_1",
+          "arguments": {
+            "query": "files"
+          }
+        },
+        {
+          "type": "tool_search_output",
+          "call_id": "search_1",
+          "tools": [
+            {
+              "type": "function",
+              "name": "read_file",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "type": "tool_search",
+          "execution": "client"
+        }
+      ]
+    },
+    "output": {
+      "model": "claude-test",
+      "max_tokens": 32000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Find"
+        }
+      ],
+      "metadata": {
+        "user_id": "oracle-user"
+      },
+      "stream": true
+    }
+  },
+  {
+    "name": "structured_output",
+    "input": {
+      "user": "oracle-user",
+      "input": "Hi",
+      "text": {
+        "format": {
+          "type": "json_schema",
+          "name": "result",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "a"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "output": {
+      "model": "claude-test",
+      "max_tokens": 32000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Hi"
+        }
+      ],
+      "metadata": {
+        "user_id": "oracle-user"
+      },
+      "stream": true,
+      "output_config": {
+        "format": {
+          "type": "json_schema",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "a": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "a"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  }
+]

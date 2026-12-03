@@ -1,0 +1,14 @@
+{
+  "disable-cooling": false,
+  "gemini-api-key": [
+    {
+      "api-key": "one",
+      "base-url": "https://example.invalid",
+      "connection-pool": {
+        "enabled": true,
+        "max-idle-conns-per-host": 3
+      }
+    }
+  ],
+  "request-retry": 0
+}

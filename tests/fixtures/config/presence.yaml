@@ -1,0 +1,20 @@
+config-version: 8
+server:
+  port: 8317
+access:
+  api-keys: [legacy]
+routing:
+  retry:
+    request-retry: 0
+  cooldown:
+    disable-cooling: false
+api-keys:
+  gemini:
+    - name: team
+      base-url: https://example.invalid
+      connection-pool: { enabled: true, max-idle-conns-per-host: 8 }
+      keys:
+        - api-key: one
+          connection-pool: { max-idle-conns-per-host: 3 }
+---
+opaque: byte-exact

@@ -1,0 +1,40 @@
+{
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "cases": [
+    {
+      "mode": "error",
+      "status": 201,
+      "body": "{\"usageMetadata\":{\"totalTokenCount\":10}}",
+      "stream_body": "",
+      "error": "upstream disconnected (status=502)"
+    },
+    {
+      "mode": "http_response",
+      "status": 502,
+      "body": "{\"error\":\"upstream failed\"}",
+      "stream_body": "{\"usageMetadata\":{\"totalTokenCount\":10}}",
+      "error": ""
+    },
+    {
+      "mode": "cancel",
+      "status": 201,
+      "body": "{\"usageMetadata\":{\"totalTokenCount\":10}}",
+      "stream_body": "",
+      "error": "context canceled"
+    },
+    {
+      "mode": "stream_end",
+      "status": 201,
+      "body": "{\"usageMetadata\":{\"totalTokenCount\":10}}",
+      "stream_body": "",
+      "error": ""
+    },
+    {
+      "mode": "closed",
+      "status": 201,
+      "body": "{\"usageMetadata\":{\"totalTokenCount\":10}}",
+      "stream_body": "",
+      "error": ""
+    }
+  ]
+}

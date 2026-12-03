@@ -1,0 +1,248 @@
+{
+  "requests": [
+    {
+      "input": {
+        "model": "m",
+        "prompt": [
+          "hello",
+          "",
+          "world"
+        ],
+        "logprobs": 3,
+        "top_logprobs": 2,
+        "stream": true,
+        "echo": false,
+        "stop": [
+          "end"
+        ],
+        "temperature": 0,
+        "max_tokens": 10
+      },
+      "output": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello\nworld"
+          }
+        ],
+        "max_tokens": 10,
+        "temperature": 0,
+        "stop": [
+          "end"
+        ],
+        "stream": true,
+        "logprobs": true,
+        "top_logprobs": 2,
+        "echo": false
+      }
+    },
+    {
+      "input": {
+        "model": "m",
+        "prompt": [
+          1,
+          2
+        ],
+        "logprobs": 0
+      },
+      "output": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Complete this:"
+          }
+        ],
+        "logprobs": false
+      }
+    },
+    {
+      "input": {
+        "prompt": "",
+        "unknown": {
+          "keep": true
+        },
+        "stop": null
+      },
+      "output": {
+        "model": "",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Complete this:"
+          }
+        ]
+      }
+    }
+  ],
+  "responses": [
+    {
+      "input": {
+        "id": "chat-fixed",
+        "created": 123,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "content": "hello"
+            },
+            "finish_reason": "stop",
+            "logprobs": null
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 5,
+          "completion_tokens": 2
+        }
+      },
+      "output": {
+        "id": "chat-fixed",
+        "object": "text_completion",
+        "created": 123,
+        "model": "m",
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "logprobs": null,
+            "text": "hello"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 5,
+          "completion_tokens": 2
+        }
+      }
+    },
+    {
+      "input": {
+        "choices": [
+          {
+            "index": 1,
+            "delta": {
+              "content": "piece"
+            },
+            "finish_reason": null
+          },
+          {
+            "index": 2,
+            "message": {
+              "tool_calls": []
+            }
+          }
+        ]
+      },
+      "output": {
+        "id": "",
+        "object": "text_completion",
+        "created": 0,
+        "model": "",
+        "choices": [
+          {
+            "finish_reason": null,
+            "index": 1,
+            "text": "piece"
+          },
+          {
+            "finish_reason": null,
+            "index": 2
+          }
+        ]
+      }
+    }
+  ],
+  "streams": [
+    {
+      "input": {
+        "id": "chat-fixed",
+        "created": 123,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "content": "hello"
+            },
+            "finish_reason": null,
+            "logprobs": null
+          }
+        ]
+      },
+      "output": {
+        "id": "chat-fixed",
+        "object": "text_completion",
+        "created": 123,
+        "model": "m",
+        "choices": [
+          {
+            "finish_reason": null,
+            "index": 0,
+            "logprobs": null,
+            "text": "hello"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "choices": [
+          {
+            "index": 1,
+            "delta": {},
+            "finish_reason": "stop"
+          }
+        ]
+      },
+      "output": {
+        "id": "",
+        "object": "text_completion",
+        "created": 0,
+        "model": "",
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 1,
+            "text": ""
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "choices": [],
+        "usage": {
+          "prompt_tokens": 5,
+          "completion_tokens": 2
+        }
+      },
+      "output": {
+        "id": "",
+        "object": "text_completion",
+        "created": 0,
+        "model": "",
+        "choices": [],
+        "usage": {
+          "prompt_tokens": 5,
+          "completion_tokens": 2
+        }
+      }
+    },
+    {
+      "input": {
+        "choices": [
+          {
+            "index": 0,
+            "delta": {
+              "role": "assistant"
+            },
+            "finish_reason": null
+          }
+        ],
+        "usage": null
+      },
+      "output": null
+    }
+  ]
+}

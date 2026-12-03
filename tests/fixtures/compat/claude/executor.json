@@ -1,0 +1,248 @@
+{
+  "api_key_headers": {
+    "X-Api-Key": [
+      "fixture-api-key"
+    ]
+  },
+  "transforms": [
+    {
+      "name": "cache_ttl",
+      "input": {
+        "tools": [
+          {
+            "name": "a",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "system": [
+          {
+            "type": "text",
+            "text": "rules",
+            "cache_control": {
+              "type": "ephemeral",
+              "ttl": "1h"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral",
+                  "ttl": "1h"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "output": {
+        "tools": [
+          {
+            "name": "a",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "system": [
+          {
+            "type": "text",
+            "text": "rules",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "forced_thinking",
+      "input": {
+        "model": "claude-test",
+        "thinking": {
+          "type": "enabled",
+          "budget_tokens": 4096
+        },
+        "output_config": {
+          "effort": "high",
+          "format": {
+            "type": "json_schema"
+          }
+        },
+        "tool_choice": {
+          "type": "any"
+        }
+      },
+      "output": {
+        "model": "claude-test",
+        "output_config": {
+          "format": {
+            "type": "json_schema"
+          }
+        },
+        "tool_choice": {
+          "type": "any"
+        }
+      }
+    },
+    {
+      "name": "cache_limit",
+      "input": {
+        "system": [
+          {
+            "type": "text",
+            "text": "a",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          },
+          {
+            "type": "text",
+            "text": "b",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "tools": [
+          {
+            "name": "a",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          },
+          {
+            "name": "b",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "x",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "y",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "output": {
+        "system": [
+          {
+            "type": "text",
+            "text": "a"
+          },
+          {
+            "type": "text",
+            "text": "b",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "tools": [
+          {
+            "name": "a"
+          },
+          {
+            "name": "b",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "x",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "y",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "cch",
+      "input": {
+        "model": "claude-sonnet-4-6",
+        "max_tokens": 1024,
+        "system": [
+          {
+            "type": "text",
+            "text": "x-anthropic-billing-header: cc_version=2.1.321.abc; cc_entrypoint=cli; cch=00000;"
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": {
+        "model": "claude-sonnet-4-6",
+        "max_tokens": 1024,
+        "system": [
+          {
+            "type": "text",
+            "text": "x-anthropic-billing-header: cc_version=2.1.321.abc; cc_entrypoint=cli; cch=d6ffc;"
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,3145 @@
+[
+  {
+    "name": "openai-text",
+    "format": "openai",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Be precise."
+        },
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": []
+        }
+      },
+      {
+        "type": "response.content_part.added",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.output_text.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "text": "Hello 世界"
+      },
+      {
+        "type": "response.content_part.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "Hello 世界",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hello 世界",
+              "annotations": []
+            }
+          ]
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "openai-response-text",
+    "format": "openai-response",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻",
+      "unknown": {
+        "n": 123456789012345678901234567890
+      }
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": []
+        }
+      },
+      {
+        "type": "response.content_part.added",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.output_text.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "text": "Hello 世界"
+      },
+      {
+        "type": "response.content_part.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "Hello 世界",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hello 世界",
+              "annotations": []
+            }
+          ]
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "gemini-text",
+    "format": "gemini",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "你好 <|endoftext|> 👩🏽‍💻"
+            }
+          ]
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": []
+        }
+      },
+      {
+        "type": "response.content_part.added",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.output_text.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "text": "Hello 世界"
+      },
+      {
+        "type": "response.content_part.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "Hello 世界",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hello 世界",
+              "annotations": []
+            }
+          ]
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "claude-text",
+    "format": "claude",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "max_tokens": 1024,
+      "system": "Be precise.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": []
+        }
+      },
+      {
+        "type": "response.content_part.added",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.output_text.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "text": "Hello 世界"
+      },
+      {
+        "type": "response.content_part.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "Hello 世界",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hello 世界",
+              "annotations": []
+            }
+          ]
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "interactions-text",
+    "format": "interactions",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻"
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": []
+        }
+      },
+      {
+        "type": "response.content_part.added",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.output_text.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "text": "Hello 世界"
+      },
+      {
+        "type": "response.content_part.done",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "part": {
+          "type": "output_text",
+          "text": "Hello 世界",
+          "annotations": []
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "message",
+          "id": "msg_fixed",
+          "role": "assistant",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "Hello 世界",
+              "annotations": []
+            }
+          ]
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "responses-normalization",
+    "format": "openai-response",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "alias",
+      "input": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "sys",
+              "prompt_cache_breakpoint": true
+            }
+          ]
+        },
+        {
+          "type": "function_call",
+          "name": "f",
+          "call_id": "call_fixed",
+          "arguments": "  "
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "call_fixed",
+          "output": "ok"
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "orphan",
+          "output": "lost"
+        }
+      ],
+      "tools": [
+        {
+          "type": "web_search_preview_2025_03_11"
+        }
+      ],
+      "tool_choice": {
+        "type": "web_search_preview"
+      },
+      "include": [
+        "output.encrypted_content",
+        "reasoning.encrypted_content",
+        "web_search_call.results",
+        "web_search_call.action.sources",
+        "web_search_call.results",
+        "bad"
+      ],
+      "max_tokens": 5,
+      "service_tier": " FAST ",
+      "temperature": 0.5,
+      "top_p": 1,
+      "context_management": [
+        {
+          "type": "compaction",
+          "compact_threshold": 999
+        }
+      ],
+      "user": "u"
+    },
+    "events": []
+  },
+  {
+    "name": "chat-tools",
+    "format": "openai",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "messages": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_fixed",
+              "type": "function",
+              "function": {
+                "name": "calculate",
+                "arguments": "{\"n\":9007199254740993}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call_fixed",
+          "content": "42"
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "see"
+            },
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "data:image/png;base64,AAAA",
+                "detail": "high"
+              }
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "calculate",
+            "description": "math",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "web_search"
+        }
+      ],
+      "tool_choice": {
+        "type": "function",
+        "function": {
+          "name": "calculate"
+        }
+      },
+      "reasoning_effort": " high ",
+      "max_completion_tokens": 7,
+      "service_tier": "fast",
+      "response_format": {
+        "type": "json_schema",
+        "json_schema": {
+          "name": "result",
+          "strict": true,
+          "schema": {
+            "type": "object",
+            "properties": {
+              "v": {
+                "const": 123456789012345678901234567890
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": []
+  },
+  {
+    "name": "claude-tools",
+    "format": "claude",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "system": [
+        {
+          "type": "text",
+          "text": "sys"
+        }
+      ],
+      "messages": [
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "before"
+            },
+            {
+              "type": "tool_use",
+              "id": "toolu_fixed",
+              "name": "f",
+              "input": {
+                "n": 9007199254740993
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "toolu_fixed",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "ok"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "next"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "name": "f",
+          "description": "f",
+          "input_schema": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ],
+      "max_tokens": 12
+    },
+    "events": []
+  },
+  {
+    "name": "gemini-tools",
+    "format": "gemini",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "systemInstruction": {
+        "parts": [
+          {
+            "text": "sys"
+          }
+        ]
+      },
+      "contents": [
+        {
+          "role": "model",
+          "parts": [
+            {
+              "functionCall": {
+                "id": "call_fixed",
+                "name": "f",
+                "args": {
+                  "n": 9007199254740993
+                }
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "call_fixed",
+                "name": "f",
+                "response": {
+                  "v": 3
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "f",
+              "description": "f",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          ]
+        }
+      ],
+      "generationConfig": {
+        "maxOutputTokens": 7,
+        "thinkingConfig": {
+          "thinkingBudget": 1024
+        }
+      }
+    },
+    "events": []
+  },
+  {
+    "name": "interactions-tools",
+    "format": "interactions",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "system_instruction": "sys",
+      "input": [
+        {
+          "type": "function_call",
+          "id": "call_fixed",
+          "name": "f",
+          "arguments": {
+            "n": 9007199254740993
+          }
+        },
+        {
+          "type": "function_result",
+          "call_id": "call_fixed",
+          "result": {
+            "v": 3
+          }
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "name": "f",
+          "description": "f",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ],
+      "generation_config": {
+        "max_output_tokens": 7
+      }
+    },
+    "events": []
+  },
+  {
+    "name": "openai-tool-stream",
+    "format": "openai",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Be precise."
+        },
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.function_call_arguments.delta",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "delta": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.function_call_arguments.done",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "arguments": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "{\"n\":9007199254740993}",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "function_call",
+              "id": "fc_fixed",
+              "call_id": "call_fixed",
+              "name": "calculate",
+              "arguments": "{\"n\":9007199254740993}",
+              "status": "completed"
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "function_call",
+            "id": "fc_fixed",
+            "call_id": "call_fixed",
+            "name": "calculate",
+            "arguments": "{\"n\":9007199254740993}",
+            "status": "completed"
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "openai-incomplete",
+    "format": "openai",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Be precise."
+        },
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.incomplete",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "incomplete",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          },
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.incomplete",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "incomplete",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        },
+        "incomplete_details": {
+          "reason": "max_output_tokens"
+        }
+      }
+    }
+  },
+  {
+    "name": "openai-reasoning",
+    "format": "openai",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Be precise."
+        },
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.reasoning_summary_part.added",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": ""
+        }
+      },
+      {
+        "type": "response.reasoning_summary_text.delta",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "delta": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_text.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "text": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_part.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": "Let me think."
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [
+            {
+              "type": "summary_text",
+              "text": "Let me think."
+            }
+          ],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "reasoning",
+              "id": "rs_fixed",
+              "summary": [
+                {
+                  "type": "summary_text",
+                  "text": "Let me think."
+                }
+              ],
+              "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "reasoning",
+            "id": "rs_fixed",
+            "summary": [
+              {
+                "type": "summary_text",
+                "text": "Let me think."
+              }
+            ],
+            "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "openai-response-tool-stream",
+    "format": "openai-response",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻",
+      "unknown": {
+        "n": 123456789012345678901234567890
+      }
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.function_call_arguments.delta",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "delta": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.function_call_arguments.done",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "arguments": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "{\"n\":9007199254740993}",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "function_call",
+              "id": "fc_fixed",
+              "call_id": "call_fixed",
+              "name": "calculate",
+              "arguments": "{\"n\":9007199254740993}",
+              "status": "completed"
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "function_call",
+            "id": "fc_fixed",
+            "call_id": "call_fixed",
+            "name": "calculate",
+            "arguments": "{\"n\":9007199254740993}",
+            "status": "completed"
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "openai-response-incomplete",
+    "format": "openai-response",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻",
+      "unknown": {
+        "n": 123456789012345678901234567890
+      }
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.incomplete",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "incomplete",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          },
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.incomplete",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "incomplete",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        },
+        "incomplete_details": {
+          "reason": "max_output_tokens"
+        }
+      }
+    }
+  },
+  {
+    "name": "openai-response-reasoning",
+    "format": "openai-response",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻",
+      "unknown": {
+        "n": 123456789012345678901234567890
+      }
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.reasoning_summary_part.added",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": ""
+        }
+      },
+      {
+        "type": "response.reasoning_summary_text.delta",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "delta": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_text.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "text": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_part.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": "Let me think."
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [
+            {
+              "type": "summary_text",
+              "text": "Let me think."
+            }
+          ],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "reasoning",
+              "id": "rs_fixed",
+              "summary": [
+                {
+                  "type": "summary_text",
+                  "text": "Let me think."
+                }
+              ],
+              "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "reasoning",
+            "id": "rs_fixed",
+            "summary": [
+              {
+                "type": "summary_text",
+                "text": "Let me think."
+              }
+            ],
+            "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "gemini-tool-stream",
+    "format": "gemini",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "你好 <|endoftext|> 👩🏽‍💻"
+            }
+          ]
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.function_call_arguments.delta",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "delta": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.function_call_arguments.done",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "arguments": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "{\"n\":9007199254740993}",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "function_call",
+              "id": "fc_fixed",
+              "call_id": "call_fixed",
+              "name": "calculate",
+              "arguments": "{\"n\":9007199254740993}",
+              "status": "completed"
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "function_call",
+            "id": "fc_fixed",
+            "call_id": "call_fixed",
+            "name": "calculate",
+            "arguments": "{\"n\":9007199254740993}",
+            "status": "completed"
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "gemini-incomplete",
+    "format": "gemini",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "你好 <|endoftext|> 👩🏽‍💻"
+            }
+          ]
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.incomplete",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "incomplete",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          },
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.incomplete",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "incomplete",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        },
+        "incomplete_details": {
+          "reason": "max_output_tokens"
+        }
+      }
+    }
+  },
+  {
+    "name": "gemini-reasoning",
+    "format": "gemini",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "你好 <|endoftext|> 👩🏽‍💻"
+            }
+          ]
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.reasoning_summary_part.added",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": ""
+        }
+      },
+      {
+        "type": "response.reasoning_summary_text.delta",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "delta": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_text.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "text": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_part.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": "Let me think."
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [
+            {
+              "type": "summary_text",
+              "text": "Let me think."
+            }
+          ],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "reasoning",
+              "id": "rs_fixed",
+              "summary": [
+                {
+                  "type": "summary_text",
+                  "text": "Let me think."
+                }
+              ],
+              "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "reasoning",
+            "id": "rs_fixed",
+            "summary": [
+              {
+                "type": "summary_text",
+                "text": "Let me think."
+              }
+            ],
+            "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "claude-tool-stream",
+    "format": "claude",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "max_tokens": 1024,
+      "system": "Be precise.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.function_call_arguments.delta",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "delta": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.function_call_arguments.done",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "arguments": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "{\"n\":9007199254740993}",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "function_call",
+              "id": "fc_fixed",
+              "call_id": "call_fixed",
+              "name": "calculate",
+              "arguments": "{\"n\":9007199254740993}",
+              "status": "completed"
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "function_call",
+            "id": "fc_fixed",
+            "call_id": "call_fixed",
+            "name": "calculate",
+            "arguments": "{\"n\":9007199254740993}",
+            "status": "completed"
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "claude-incomplete",
+    "format": "claude",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "max_tokens": 1024,
+      "system": "Be precise.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.incomplete",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "incomplete",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          },
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.incomplete",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "incomplete",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        },
+        "incomplete_details": {
+          "reason": "max_output_tokens"
+        }
+      }
+    }
+  },
+  {
+    "name": "claude-reasoning",
+    "format": "claude",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "max_tokens": 1024,
+      "system": "Be precise.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "你好 <|endoftext|> 👩🏽‍💻"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.reasoning_summary_part.added",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": ""
+        }
+      },
+      {
+        "type": "response.reasoning_summary_text.delta",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "delta": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_text.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "text": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_part.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": "Let me think."
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [
+            {
+              "type": "summary_text",
+              "text": "Let me think."
+            }
+          ],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "reasoning",
+              "id": "rs_fixed",
+              "summary": [
+                {
+                  "type": "summary_text",
+                  "text": "Let me think."
+                }
+              ],
+              "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "reasoning",
+            "id": "rs_fixed",
+            "summary": [
+              {
+                "type": "summary_text",
+                "text": "Let me think."
+              }
+            ],
+            "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "interactions-tool-stream",
+    "format": "interactions",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻"
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.function_call_arguments.delta",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "delta": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.function_call_arguments.done",
+        "item_id": "fc_fixed",
+        "output_index": 0,
+        "arguments": "{\"n\":9007199254740993}"
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "function_call",
+          "id": "fc_fixed",
+          "call_id": "call_fixed",
+          "name": "calculate",
+          "arguments": "{\"n\":9007199254740993}",
+          "status": "completed"
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "function_call",
+              "id": "fc_fixed",
+              "call_id": "call_fixed",
+              "name": "calculate",
+              "arguments": "{\"n\":9007199254740993}",
+              "status": "completed"
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "function_call",
+            "id": "fc_fixed",
+            "call_id": "call_fixed",
+            "name": "calculate",
+            "arguments": "{\"n\":9007199254740993}",
+            "status": "completed"
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  },
+  {
+    "name": "interactions-incomplete",
+    "format": "interactions",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻"
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_text.delta",
+        "output_index": 0,
+        "content_index": 0,
+        "item_id": "msg_fixed",
+        "delta": "Hello 世界"
+      },
+      {
+        "type": "response.incomplete",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "incomplete",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixed",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello 世界",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          },
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.incomplete",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "incomplete",
+        "output": [
+          {
+            "type": "message",
+            "id": "msg_fixed",
+            "role": "assistant",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello 世界",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        },
+        "incomplete_details": {
+          "reason": "max_output_tokens"
+        }
+      }
+    }
+  },
+  {
+    "name": "interactions-reasoning",
+    "format": "interactions",
+    "model": "gpt-5.4",
+    "stream": true,
+    "request": {
+      "model": "client-alias",
+      "input": "你好 <|endoftext|> 👩🏽‍💻"
+    },
+    "events": [
+      {
+        "type": "response.created",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "in_progress",
+          "output": [],
+          "usage": null
+        }
+      },
+      {
+        "type": "response.output_item.added",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.reasoning_summary_part.added",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": ""
+        }
+      },
+      {
+        "type": "response.reasoning_summary_text.delta",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "delta": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_text.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "text": "Let me think."
+      },
+      {
+        "type": "response.reasoning_summary_part.done",
+        "output_index": 0,
+        "summary_index": 0,
+        "item_id": "rs_fixed",
+        "part": {
+          "type": "summary_text",
+          "text": "Let me think."
+        }
+      },
+      {
+        "type": "response.output_item.done",
+        "output_index": 0,
+        "item": {
+          "type": "reasoning",
+          "id": "rs_fixed",
+          "summary": [
+            {
+              "type": "summary_text",
+              "text": "Let me think."
+            }
+          ],
+          "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      },
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "resp_fixed",
+          "object": "response",
+          "created_at": 1700000000,
+          "model": "gpt-5.4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "reasoning",
+              "id": "rs_fixed",
+              "summary": [
+                {
+                  "type": "summary_text",
+                  "text": "Let me think."
+                }
+              ],
+              "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+            }
+          ],
+          "usage": {
+            "input_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 40,
+            "output_tokens_details": {
+              "reasoning_tokens": 10
+            },
+            "total_tokens": 160
+          }
+        }
+      }
+    ],
+    "response": {
+      "type": "response.completed",
+      "response": {
+        "id": "resp_fixed",
+        "object": "response",
+        "created_at": 1700000000,
+        "model": "gpt-5.4",
+        "status": "completed",
+        "output": [
+          {
+            "type": "reasoning",
+            "id": "rs_fixed",
+            "summary": [
+              {
+                "type": "summary_text",
+                "text": "Let me think."
+              }
+            ],
+            "encrypted_content": "gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+          }
+        ],
+        "usage": {
+          "input_tokens": 120,
+          "input_tokens_details": {
+            "cached_tokens": 20
+          },
+          "output_tokens": 40,
+          "output_tokens_details": {
+            "reasoning_tokens": 10
+          },
+          "total_tokens": 160
+        }
+      }
+    }
+  }
+]

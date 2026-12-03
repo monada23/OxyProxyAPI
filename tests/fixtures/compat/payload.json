@@ -1,0 +1,1011 @@
+[
+  {
+    "config": {
+      "payload": {
+        "default": [
+          {
+            "models": [
+              {
+                "name": "alias"
+              }
+            ],
+            "params": {
+              "options": {
+                "a": 1
+              }
+            }
+          },
+          {
+            "models": [
+              {
+                "name": "model"
+              }
+            ],
+            "params": {
+              "options.b": 2,
+              "seed": 7
+            }
+          }
+        ],
+        "default-raw": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "params": {
+              "seed": "9",
+              "options.c": "[1,2]"
+            }
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "temperature": 0.5
+    },
+    "name": "ordered-defaults",
+    "output": {
+      "temperature": 0.5,
+      "options": {
+        "a": 1,
+        "b": 2,
+        "c": [
+          1,
+          2
+        ]
+      },
+      "seed": 7
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {
+      "payload": {
+        "default": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "params": {
+              "temperature": 1,
+              "max_tokens": 10
+            }
+          }
+        ],
+        "override": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "params": {
+              "max_tokens": 20
+            }
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "temperature": 0.5
+    },
+    "name": "original-presence",
+    "original": {
+      "temperature": null,
+      "max_tokens": 0
+    },
+    "output": {
+      "temperature": 0.5,
+      "max_tokens": 20
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {
+      "max_tokens": true
+    }
+  },
+  {
+    "config": {
+      "payload": {
+        "override": [
+          {
+            "models": [
+              {
+                "name": "alias",
+                "protocol": "claude",
+                "from-protocol": "responses",
+                "headers": {
+                  "X-Test": "client-*"
+                },
+                "match": [
+                  {
+                    "temperature": 0
+                  }
+                ],
+                "not-match": [
+                  {
+                    "model": "other"
+                  }
+                ],
+                "exist": [
+                  "temperature"
+                ],
+                "not-exist": [
+                  "missing"
+                ]
+              }
+            ],
+            "params": {
+              "max_tokens": 40
+            }
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {
+      "X-Test": [
+        "other",
+        "client-native"
+      ]
+    },
+    "input": {
+      "temperature": 0
+    },
+    "name": "source-and-header-gates",
+    "output": {
+      "temperature": 0,
+      "max_tokens": 40
+    },
+    "protocol": "claude",
+    "root": "",
+    "source_protocol": "openai-responses",
+    "touched": {
+      "max_tokens": true
+    }
+  },
+  {
+    "config": {
+      "payload": {
+        "override": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "params": {
+              "messages.#(role==\"user\" || role==\"developer\")#.content": "updated"
+            }
+          }
+        ],
+        "filter": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "params": [
+              "messages.#(role==\"assistant\")#"
+            ]
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "a"
+        },
+        {
+          "role": "assistant",
+          "content": "b"
+        },
+        {
+          "role": "developer",
+          "content": "c"
+        },
+        {
+          "role": "assistant",
+          "content": "d"
+        }
+      ]
+    },
+    "name": "projected-query-overrides",
+    "output": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "updated"
+        },
+        {
+          "role": "developer",
+          "content": "updated"
+        }
+      ]
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {
+      "messages": true
+    }
+  },
+  {
+    "config": {
+      "payload": {
+        "override-raw": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "params": {
+              "tools.#.strict": "true"
+            }
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "tools": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "b"
+        }
+      ]
+    },
+    "name": "projection-write",
+    "output": {
+      "tools": [
+        {
+          "name": "a"
+        },
+        {
+          "name": "b"
+        }
+      ]
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {
+      "tools": true
+    }
+  },
+  {
+    "config": {
+      "payload": {
+        "replace": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "target": {
+              "role": "system",
+              "positions": [
+                1,
+                3
+              ]
+            },
+            "replacements": [
+              {
+                "old": "new"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "system": [
+        {
+          "type": "text",
+          "text": "old"
+        },
+        {
+          "type": "thinking",
+          "text": "old"
+        }
+      ],
+      "messages": [
+        {
+          "role": "system",
+          "content": "old"
+        },
+        {
+          "role": "user",
+          "content": "old"
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "old"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "role-positions",
+    "output": {
+      "system": [
+        {
+          "type": "text",
+          "text": "new"
+        },
+        {
+          "type": "thinking",
+          "text": "old"
+        }
+      ],
+      "messages": [
+        {
+          "role": "system",
+          "content": "old"
+        },
+        {
+          "role": "user",
+          "content": "old"
+        },
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "new"
+            }
+          ]
+        }
+      ]
+    },
+    "protocol": "claude",
+    "root": "",
+    "source_protocol": "",
+    "touched": {
+      "messages": true
+    }
+  },
+  {
+    "config": {
+      "payload": {
+        "replace": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "target": {
+              "role": "user",
+              "all": true
+            },
+            "replacements": [
+              {
+                "pattern": "(?P\u003cword\u003eold)([0-9]+)",
+                "replacement": "${word}-$2"
+              },
+              {
+                "old": "new"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "old12 old3"
+            },
+            {
+              "type": "text",
+              "text": "old4",
+              "thought": true
+            }
+          ]
+        }
+      ]
+    },
+    "name": "ordered-regex-literal",
+    "output": {
+      "input": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "new-12 new-3"
+            },
+            {
+              "type": "text",
+              "text": "old4",
+              "thought": true
+            }
+          ]
+        }
+      ]
+    },
+    "protocol": "codex",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {
+      "payload": {
+        "replace": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "target": {
+              "role": "system",
+              "all": true
+            },
+            "replacements": [
+              {
+                "old": "new"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "request": {
+        "system_instruction": {
+          "parts": [
+            {
+              "text": "old"
+            },
+            {
+              "text": "old",
+              "thought": true
+            },
+            {
+              "text": "old",
+              "functionCall": {}
+            }
+          ]
+        },
+        "contents": [
+          {
+            "role": "system",
+            "parts": [
+              {
+                "text": "old"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "name": "gemini-parts",
+    "output": {
+      "request": {
+        "system_instruction": {
+          "parts": [
+            {
+              "text": "new"
+            },
+            {
+              "text": "old",
+              "thought": true
+            },
+            {
+              "text": "old",
+              "functionCall": {}
+            }
+          ]
+        },
+        "contents": [
+          {
+            "role": "system",
+            "parts": [
+              {
+                "text": "new"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "protocol": "antigravity",
+    "root": "request",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {
+      "payload": {
+        "replace": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "target": {
+              "paths": [
+                "messages.#(role==\"user\")#.content.#.text",
+                "messages.0.content.0.text"
+              ]
+            },
+            "replacements": [
+              {
+                "a": "aa"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "text": "a"
+            },
+            {
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "text": "a"
+            }
+          ]
+        }
+      ]
+    },
+    "name": "path-overlap-and-query",
+    "output": {
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "text": "aa"
+            },
+            {
+              "text": "aa"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "text": "a"
+            }
+          ]
+        }
+      ]
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {
+      "messages": true
+    }
+  },
+  {
+    "config": {
+      "payload": {
+        "replace": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "target": {
+              "paths": [
+                "messages.#(role==\"user\").content.text"
+              ]
+            },
+            "replacements": [
+              {
+                "old": "new"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "content": {}
+        },
+        {
+          "role": "user",
+          "content": {
+            "text": "old"
+          }
+        }
+      ]
+    },
+    "name": "first-query-provenance",
+    "output": {
+      "messages": [
+        {
+          "role": "user",
+          "content": {}
+        },
+        {
+          "role": "user",
+          "content": {
+            "text": "old"
+          }
+        }
+      ]
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {
+      "payload": {
+        "replace": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "target": {
+              "paths": [
+                "图像\\.块.\\:text"
+              ]
+            },
+            "replacements": [
+              {
+                "你好": "再见"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "图像.块": {
+        ":text": "你好"
+      }
+    },
+    "name": "escaped-unicode-key",
+    "output": {
+      "图像.块": {
+        ":text": "再见"
+      }
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {
+      "payload": {
+        "override": [
+          {
+            "models": [
+              {
+                "name": "*",
+                "match": [
+                  {
+                    "messages.@reverse.0.role": "user"
+                  }
+                ]
+              }
+            ],
+            "params": {
+              "temperature": 0
+            }
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "messages": [
+        {
+          "role": "assistant"
+        },
+        {
+          "role": "user"
+        }
+      ]
+    },
+    "name": "condition-reverse",
+    "output": {
+      "messages": [
+        {
+          "role": "assistant"
+        },
+        {
+          "role": "user"
+        }
+      ],
+      "temperature": 0
+    },
+    "protocol": "openai",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {
+      "disable-image-generation": true,
+      "payload": {
+        "override": [
+          {
+            "models": [
+              {
+                "name": "*"
+              }
+            ],
+            "params": {
+              "tools": [
+                {
+                  "type": "image_generation",
+                  "quality": "high"
+                }
+              ],
+              "tool_choice": {
+                "type": "image_generation"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "tools": [
+        {
+          "type": "image_generation"
+        },
+        {
+          "type": "function",
+          "name": "f"
+        }
+      ],
+      "tool_choice": "image_generation"
+    },
+    "name": "strip-and-restore-images",
+    "output": {
+      "tools": [
+        {
+          "quality": "high",
+          "type": "image_generation"
+        }
+      ],
+      "tool_choice": {
+        "type": "image_generation"
+      }
+    },
+    "protocol": "codex",
+    "root": "",
+    "source_protocol": "",
+    "touched": {
+      "tool_choice": true,
+      "tools": true
+    }
+  },
+  {
+    "config": {
+      "disable-image-generation": "chat"
+    },
+    "executor": "",
+    "headers": {},
+    "input": {
+      "tools": [
+        {
+          "type": "image_generation"
+        }
+      ],
+      "tool_choice": "image_generation"
+    },
+    "name": "image-chat-endpoint",
+    "output": {
+      "tools": []
+    },
+    "protocol": "codex",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {},
+    "executor": "claude",
+    "headers": {
+      "User-Agent": [
+        "codex-cli"
+      ]
+    },
+    "input": {
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "exec_command",
+            "parameters": {
+              "properties": {
+                "yield_time_ms": {
+                  "type": [
+                    "number",
+                    "null",
+                    "integer"
+                  ]
+                },
+                "other": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "input": [
+        {
+          "type": "additional_tools",
+          "tools": [
+            {
+              "name": "sleep",
+              "input_schema": {
+                "properties": {
+                  "duration_ms": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "name": "codex-integer-normalization",
+    "output": {
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "exec_command",
+            "parameters": {
+              "properties": {
+                "yield_time_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "other": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "input": [
+        {
+          "type": "additional_tools",
+          "tools": [
+            {
+              "name": "sleep",
+              "input_schema": {
+                "properties": {
+                  "duration_ms": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "protocol": "claude",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  },
+  {
+    "config": {},
+    "executor": "codex",
+    "headers": {
+      "User-Agent": [
+        "codex-cli"
+      ]
+    },
+    "input": {
+      "tools": [
+        {
+          "type": "function",
+          "name": "sleep",
+          "parameters": {
+            "properties": {
+              "duration_ms": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "name": "codex-native-integer",
+    "output": {
+      "tools": [
+        {
+          "type": "function",
+          "name": "sleep",
+          "parameters": {
+            "properties": {
+              "duration_ms": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "protocol": "codex",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
+  }
+]

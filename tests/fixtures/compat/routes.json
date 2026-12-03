@@ -1,0 +1,1317 @@
+[
+  {
+    "method": "GET",
+    "path": "/",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func3"
+  },
+  {
+    "method": "GET",
+    "path": "/anthropic/callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func4"
+  },
+  {
+    "method": "GET",
+    "path": "/antigravity/callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func6"
+  },
+  {
+    "method": "POST",
+    "path": "/backend-api/codex/alpha/search",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).codexAlphaSearch-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/backend-api/codex/responses",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIResponsesAPIHandler).ResponsesWebsocket-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/backend-api/codex/responses",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIResponsesAPIHandler).Responses-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/backend-api/codex/responses/compact",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIResponsesAPIHandler).Compact-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func7"
+  },
+  {
+    "method": "GET",
+    "path": "/codex/callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func5"
+  },
+  {
+    "method": "GET",
+    "path": "/devin/callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func7"
+  },
+  {
+    "method": "GET",
+    "path": "/healthz",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func1"
+  },
+  {
+    "method": "HEAD",
+    "path": "/healthz",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func1"
+  },
+  {
+    "method": "GET",
+    "path": "/management.html",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).serveManagementControlPanel-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/muse-code/browser_open",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/musecode.(*Handler).Handle-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/muse-code/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/musecode.(*Handler).Handle-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/muse-code/models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/musecode.(*Handler).HandleModels-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/muse-code/search",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/musecode.(*Handler).Handle-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/openai/v1/videos",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).VideosCreate-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/openai/v1/videos/:video_id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).VideosRetrieve-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/openai/v1/videos/:video_id/content",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).VideosContent-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/anthropic-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestAnthropicToken-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/antigravity-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestAntigravityToken-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/api-call",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).APICall-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/api-key-usage",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetAPIKeyUsage-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/api-keys",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteAPIKeys-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/api-keys",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetAPIKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/api-keys",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchAPIKeys-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/api-keys",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutAPIKeys-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/auth-files",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteAuthFile-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/auth-files",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ListAuthFiles-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/auth-files",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).UploadAuthFile-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/auth-files/download",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DownloadAuthFile-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/auth-files/fields",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchAuthFileFields-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/auth-files/models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetAuthFileModels-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/auth-files/refresh",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RefreshAuthFiles-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/auth-files/status",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchAuthFileStatus-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/claude-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteClaudeKey-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/claude-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetClaudeKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/claude-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchClaudeKey-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/claude-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutClaudeKeys-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/codex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteCodexKey-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/codex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetCodexKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/codex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchCodexKey-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/codex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutCodexKeys-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/codex-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestCodexToken-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetConfig-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/config.yaml",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetConfigYAML-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/config.yaml",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutConfigYAML-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/debug",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetDebug-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/debug",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutDebug-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/debug",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutDebug-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/devin-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestDevinToken-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/error-logs-max-files",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetErrorLogsMaxFiles-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/error-logs-max-files",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutErrorLogsMaxFiles-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/error-logs-max-files",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutErrorLogsMaxFiles-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/force-model-prefix",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetForceModelPrefix-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/force-model-prefix",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutForceModelPrefix-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/force-model-prefix",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutForceModelPrefix-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/gemini-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteGeminiKey-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/gemini-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetGeminiKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/gemini-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchGeminiKey-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/gemini-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutGeminiKeys-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/get-auth-status",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetAuthStatus-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/interactions-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteInteractionsKey-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/interactions-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetInteractionsKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/interactions-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchInteractionsKey-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/interactions-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutInteractionsKeys-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/kimi-ai-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestKimiAIToken-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/kimi-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestKimiToken-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/latest-version",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetLatestVersion-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/logging-to-file",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetLoggingToFile-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/logging-to-file",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutLoggingToFile-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/logging-to-file",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutLoggingToFile-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/logs",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteLogs-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/logs",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetLogs-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/logs-max-total-size-mb",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetLogsMaxTotalSizeMB-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/logs-max-total-size-mb",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutLogsMaxTotalSizeMB-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/logs-max-total-size-mb",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutLogsMaxTotalSizeMB-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/max-retry-credentials",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetMaxRetryCredentials-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/max-retry-credentials",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutMaxRetryCredentials-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/max-retry-credentials",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutMaxRetryCredentials-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/max-retry-interval",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetMaxRetryInterval-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/max-retry-interval",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutMaxRetryInterval-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/max-retry-interval",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutMaxRetryInterval-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/meta-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteMetaKey-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/meta-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetMetaKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/meta-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchMetaKey-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/meta-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutMetaKeys-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/meta-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestMetaToken-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/model-definitions/:channel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetStaticModelDefinitions-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/oauth-callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetOAuthCallback-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/oauth-callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PostOAuthCallback-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/oauth-excluded-models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteOAuthExcludedModels-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/oauth-excluded-models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetOAuthExcludedModels-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/oauth-excluded-models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchOAuthExcludedModels-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/oauth-excluded-models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutOAuthExcludedModels-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/oauth-model-alias",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteOAuthModelAlias-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/oauth-model-alias",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetOAuthModelAlias-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/oauth-model-alias",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchOAuthModelAlias-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/oauth-model-alias",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutOAuthModelAlias-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/oauth-request-scoped-errors",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteOAuthRequestScopedErrors-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/oauth-request-scoped-errors",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetOAuthRequestScopedErrors-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/oauth-request-scoped-errors",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchOAuthRequestScopedErrors-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/oauth-request-scoped-errors",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutOAuthRequestScopedErrors-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/oauth-session",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).CancelAuthSession-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/openai-compatibility",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteOpenAICompat-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/openai-compatibility",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetOpenAICompat-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/openai-compatibility",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchOpenAICompat-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/openai-compatibility",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutOpenAICompat-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/plugin-store",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ListPluginStore-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/plugin-store/:id/install",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).InstallPluginFromStore-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/plugins",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ListPlugins-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/plugins/:id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeletePlugin-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/plugins/:id/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetPluginConfig-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/plugins/:id/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchPluginConfig-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/plugins/:id/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutPluginConfig-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/plugins/:id/enabled",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchPluginEnabled-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/plugins/:id/quota",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ResetPluginQuota-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/plugins/:id/quota",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetPluginQuota-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/plugins/:id/quota",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).FetchPluginQuota-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/plugins/:id/quota/reset",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ResetPluginQuota-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/proxy-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteProxyURL-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/proxy-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetProxyURL-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/proxy-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutProxyURL-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/proxy-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutProxyURL-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/quota-exceeded/switch-preview-model",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetSwitchPreviewModel-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/quota-exceeded/switch-preview-model",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutSwitchPreviewModel-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/quota-exceeded/switch-preview-model",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutSwitchPreviewModel-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/quota-exceeded/switch-project",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetSwitchProject-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/quota-exceeded/switch-project",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutSwitchProject-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/quota-exceeded/switch-project",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutSwitchProject-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/quota/fetch",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).FetchCredentialQuota-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/quota/providers",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetQuotaProviders-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/quota/reset",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ResetCredentialQuota-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/request-error-logs",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetRequestErrorLogs-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/request-error-logs/:name",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DownloadRequestErrorLog-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/request-log",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetRequestLog-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/request-log",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutRequestLog-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/request-log",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutRequestLog-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/request-log-by-id/:id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetRequestLogByID-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/request-retry",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetRequestRetry-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/request-retry",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutRequestRetry-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/request-retry",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutRequestRetry-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/reset-quota",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ResetQuota-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/routing/strategy",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetRoutingStrategy-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/routing/strategy",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutRoutingStrategy-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/routing/strategy",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutRoutingStrategy-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/usage-queue",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetUsageQueue-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/usage-statistics-enabled",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetUsageStatisticsEnabled-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/usage-statistics-enabled",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutUsageStatisticsEnabled-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/usage-statistics-enabled",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutUsageStatisticsEnabled-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/vertex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteVertexCompatKey-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/vertex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetVertexCompatKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/vertex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchVertexCompatKey-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/vertex-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutVertexCompatKeys-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v0/management/vertex/import",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ImportVertexCredential-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/ws-auth",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetWebsocketAuth-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/ws-auth",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutWebsocketAuth-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/ws-auth",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutWebsocketAuth-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v0/management/xai-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteXAIKey-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/xai-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetXAIKeys-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v0/management/xai-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchXAIKey-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v0/management/xai-api-key",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PutXAIKeys-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v0/management/xai-auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RequestXAIToken-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/alpha/search",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).codexAlphaSearch-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).AudioSpeech-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).ChatCompletions-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/completions",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).Completions-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/decisions",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).Decisions-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/images/edits",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).ImagesEdits-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).ImagesGenerations-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/live",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).Handle-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/live/:call_id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleSideband-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/messages",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/claude.(*ClaudeCodeAPIHandler).ClaudeMessages-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/messages/count_tokens",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/claude.(*ClaudeCodeAPIHandler).ClaudeCountTokens-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.(*Server).unifiedModelsHandler.func8"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/models/*model",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.func2"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/realtime",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleRealtimeWebsocket-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).Handle-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/calls",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).Handle-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/realtime/calls/:call_id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleSideband-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/calls/:call_id/accept",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleSIPControl-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/calls/:call_id/hangup",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleHangup-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/calls/:call_id/refer",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleSIPControl-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/calls/:call_id/reject",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleSIPControl-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/client_secrets",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).CreateClientSecret-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/sessions",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).CreateLegacySession-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/transcription_sessions",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleTranscriptionSession-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/realtime/translations",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleTranslation-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/translations",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleTranslation-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/realtime/translations/client_secrets",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/live.(*Handler).HandleTranslation-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/responses",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIResponsesAPIHandler).ResponsesWebsocket-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/responses",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIResponsesAPIHandler).Responses-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/responses/compact",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIResponsesAPIHandler).Compact-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tts",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).XAITTS-fm"
+  },
+  {
+    "method": "CONNECT",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "HEAD",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "TRACE",
+    "path": "/v1/tunnel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).handleWebsocketTunnel-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/videos",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).XAIVideosGenerations-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/videos/:request_id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).XAIVideosRetrieve-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/videos/edits",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).XAIVideosEdits-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/videos/extensions",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).XAIVideosExtensions-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/videos/generations",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai.(*OpenAIAPIHandler).XAIVideosGenerations-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v1beta/interactions",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/gemini.(*GeminiAPIHandler).Interactions-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v1beta/models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.(*Server).geminiModelsHandler.func10"
+  },
+  {
+    "method": "GET",
+    "path": "/v1beta/models/*action",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api.(*Server).setupRoutes.(*Server).geminiGetHandler.func11"
+  },
+  {
+    "method": "POST",
+    "path": "/v1beta/models/*action",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/gemini.(*GeminiAPIHandler).GeminiHandler-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v8/management/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v8/management/config",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/config.yaml",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v8/management/config.yaml",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v8/management/config/*path",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/config/*path",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v8/management/config/*path",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "PUT",
+    "path": "/v8/management/config/*path",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ConfigV8-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v8/management/credentials",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteAuthFileV8-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/credentials",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ListAuthFiles-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/credentials",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).UploadAuthFileV8-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/credentials/download",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DownloadAuthFile-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v8/management/credentials/fields",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchAuthFileFields-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/credentials/models",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetAuthFileModels-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/credentials/refresh",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RefreshAuthFiles-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/credentials/siwc/status",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetSIWCStatus-fm"
+  },
+  {
+    "method": "PATCH",
+    "path": "/v8/management/credentials/status",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PatchAuthFileStatus-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/credentials/verify",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).VerifyAuthFileV8-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/models/refresh",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RefreshModelDefinitions-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/oauth/auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).StartOAuthV8-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/oauth/auth-url",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).StartOAuthV8-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/oauth/callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetOAuthCallbackV8-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/oauth/callback",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).PostOAuthCallbackV8-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/oauth/import",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ImportOAuthV8-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v8/management/oauth/session",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).CancelAuthSession-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/oauth/siwc/bind",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).StartSIWCBind-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/oauth/siwc/status",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetSIWCStatus-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/oauth/status",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetAuthStatus-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v8/management/observability/logs",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeleteLogs-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/observability/logs",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetLogs-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/observability/logs/errors",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetRequestErrorLogs-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/observability/logs/errors/:name",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DownloadRequestErrorLog-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/observability/logs/requests/:id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetRequestLogByID-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/observability/requests/in-flight",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetInFlightRequests-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/observability/usage/api-keys",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetAPIKeyUsage-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/observability/usage/queue",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetUsageQueue-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/plugins",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ListPlugins-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v8/management/plugins/:id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).DeletePlugin-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v8/management/plugins/:id/quota",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ResetPluginQuota-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/plugins/:id/quota",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetPluginQuota-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/plugins/:id/quota",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).FetchPluginQuota-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/plugins/store",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ListPluginStore-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/plugins/store/:id/install",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).InstallPluginFromStore-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/requests/api-call",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).APICall-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/routing/cooldown/reset",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).ResetQuota-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/routing/model-definitions/:channel",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetStaticModelDefinitions-fm"
+  },
+  {
+    "method": "POST",
+    "path": "/v8/management/routing/model-definitions/refresh",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).RefreshModelDefinitions-fm"
+  },
+  {
+    "method": "DELETE",
+    "path": "/v8/management/routing/session-affinity",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/managementv8.(*Handler).DeleteSessionAffinity-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/server/latest-version",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetLatestVersion-fm"
+  },
+  {
+    "method": "GET",
+    "path": "/v8/management/server/server-id",
+    "handler": "github.com/router-for-me/CLIProxyAPI/v8/internal/api/handlers/management.(*Handler).GetServerID-fm"
+  }
+]

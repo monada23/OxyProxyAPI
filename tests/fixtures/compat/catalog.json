@@ -1,0 +1,277 @@
+{
+  "devin": [
+    {
+      "input": {
+        "models": [
+          {
+            "id": "devin/claude-opus-5-low-fast",
+            "display_name": "Claude Opus 5 Low Thinking Fast",
+            "context_length": 100,
+            "thinking": {
+              "levels": [
+                "low",
+                "priority"
+              ]
+            }
+          },
+          {
+            "id": "claude-opus-5-high-fast",
+            "display_name": "Claude Opus 5 High Fast",
+            "context_length": 200,
+            "supportedInputModalities": [
+              "image"
+            ]
+          },
+          {
+            "id": "claude-opus-5",
+            "display_name": "Claude Opus Five",
+            "owned_by": "cognition",
+            "max_completion_tokens": 64
+          }
+        ]
+      },
+      "output": [
+        {
+          "id": "claude-opus-5",
+          "object": "model",
+          "created": 0,
+          "owned_by": "cognition",
+          "type": "devin",
+          "display_name": "Claude Opus Five",
+          "inputTokenLimit": 200,
+          "outputTokenLimit": 64,
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens"
+          ],
+          "context_length": 200,
+          "max_completion_tokens": 64,
+          "supportedInputModalities": [
+            "image"
+          ],
+          "supportedOutputModalities": [
+            "text"
+          ],
+          "thinking": {
+            "levels": [
+              "low",
+              "high"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "input": [
+        {
+          "id": "SWE-2-HIGH-LIGHTNING",
+          "display_name": "SWE-2 High Lightning"
+        },
+        {
+          "id": "swe-2-low-lightning",
+          "display_name": "SWE-2 Low Lightning"
+        },
+        {
+          "id": "swe-1-6-slow",
+          "display_name": "SWE-1.6 Slow"
+        },
+        {
+          "id": "swe-1-6-fast",
+          "display_name": "SWE-1.6 Fast"
+        },
+        {
+          "id": "gpt-6-max-1m",
+          "display_name": "GPT 6 Max"
+        }
+      ],
+      "output": [
+        {
+          "id": "swe-2-lightning",
+          "object": "model",
+          "created": 0,
+          "owned_by": "",
+          "type": "devin",
+          "display_name": "SWE-2 Lightning",
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens"
+          ],
+          "supportedInputModalities": [
+            "text"
+          ],
+          "supportedOutputModalities": [
+            "text"
+          ],
+          "thinking": {
+            "levels": [
+              "low",
+              "high"
+            ]
+          }
+        },
+        {
+          "id": "swe-1-6-slow",
+          "object": "model",
+          "created": 0,
+          "owned_by": "",
+          "type": "devin",
+          "display_name": "SWE-1.6 Slow",
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens"
+          ],
+          "supportedInputModalities": [
+            "text"
+          ],
+          "supportedOutputModalities": [
+            "text"
+          ]
+        },
+        {
+          "id": "swe-1-6",
+          "object": "model",
+          "created": 0,
+          "owned_by": "",
+          "type": "devin",
+          "display_name": "SWE-1.6",
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens"
+          ],
+          "supportedInputModalities": [
+            "text"
+          ],
+          "supportedOutputModalities": [
+            "text"
+          ]
+        },
+        {
+          "id": "gpt-6-1m",
+          "object": "model",
+          "created": 0,
+          "owned_by": "",
+          "type": "devin",
+          "display_name": "GPT 6",
+          "supportedGenerationMethods": [
+            "generateContent",
+            "countTokens"
+          ],
+          "supportedInputModalities": [
+            "text"
+          ],
+          "supportedOutputModalities": [
+            "text"
+          ],
+          "thinking": {
+            "levels": [
+              "max"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "lookups": [
+    {
+      "channel": "codex",
+      "id": "gpt-image-2",
+      "output": {
+        "id": "gpt-image-2",
+        "object": "model",
+        "created": 1704067200,
+        "owned_by": "openai",
+        "type": "openai",
+        "display_name": "GPT Image 2",
+        "version": "gpt-image-2"
+      }
+    },
+    {
+      "channel": "xai",
+      "id": "grok-imagine-video-1.5-lite",
+      "output": {
+        "id": "grok-imagine-video-1.5-lite",
+        "object": "model",
+        "created": 1787702400,
+        "owned_by": "xai",
+        "type": "xai",
+        "display_name": "Grok Imagine Video 1.5 Lite",
+        "name": "grok-imagine-video-1.5-lite",
+        "description": "xAI Grok Imagine Video 1.5 Lite supports text-to-video and image-to-video generation. Output pricing per second: $0.02 at 480p, $0.03 at 720p, and $0.14 at 1080p.",
+        "supportedInputModalities": [
+          "text",
+          "image"
+        ],
+        "supportedOutputModalities": [
+          "video"
+        ]
+      }
+    },
+    {
+      "channel": "claude",
+      "id": "claude-opus-4-5-20251101[1m]",
+      "output": {
+        "id": "claude-opus-4-5-20251101",
+        "object": "model",
+        "created": 1761955200,
+        "owned_by": "anthropic",
+        "type": "claude",
+        "display_name": "Claude 4.5 Opus",
+        "description": "Premium model combining maximum intelligence with practical performance",
+        "context_length": 200000,
+        "max_completion_tokens": 64000,
+        "supportedInputModalities": [
+          "text",
+          "image"
+        ],
+        "supportedOutputModalities": [
+          "text"
+        ],
+        "thinking": {
+          "min": 1024,
+          "max": 128000,
+          "zero_allowed": true
+        }
+      }
+    },
+    {
+      "channel": "codex",
+      "id": "codex/gpt-image-2",
+      "output": {
+        "id": "codex/gpt-image-2",
+        "object": "model",
+        "created": 1704067200,
+        "owned_by": "openai",
+        "type": "openai",
+        "display_name": "GPT Image 2",
+        "version": "gpt-image-2"
+      }
+    },
+    {
+      "channel": "devin",
+      "id": "devin/swe-1-6-slow",
+      "output": {
+        "id": "devin/swe-1-6-slow",
+        "object": "model",
+        "created": 0,
+        "owned_by": "cognition",
+        "type": "devin",
+        "display_name": "SWE-1.6 Slow",
+        "inputTokenLimit": 200000,
+        "outputTokenLimit": 64000,
+        "supportedGenerationMethods": [
+          "generateContent",
+          "countTokens"
+        ],
+        "context_length": 200000,
+        "max_completion_tokens": 64000,
+        "supportedInputModalities": [
+          "text",
+          "image"
+        ],
+        "supportedOutputModalities": [
+          "text"
+        ]
+      }
+    }
+  ]
+}

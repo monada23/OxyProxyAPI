@@ -1,0 +1,290 @@
+[
+  {
+    "source": "openai",
+    "input": {
+      "id": "msg_oracle",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test",
+      "content": [
+        {
+          "type": "text",
+          "text": "Hello"
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {
+            "city": "Tokyo"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 20,
+        "cache_creation_input_tokens": 10,
+        "output_tokens": 40,
+        "output_tokens_details": {
+          "thinking_tokens": 5
+        }
+      }
+    },
+    "output": {
+      "id": "msg_oracle",
+      "object": "chat.completion",
+      "created": 1796293374,
+      "model": "claude-test",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "Hello",
+            "tool_calls": [
+              {
+                "id": "toolu_1",
+                "type": "function",
+                "function": {
+                  "name": "lookup",
+                  "arguments": "{\"city\":\"Tokyo\"}"
+                }
+              }
+            ]
+          },
+          "finish_reason": "tool_calls"
+        }
+      ],
+      "usage": {
+        "prompt_tokens": 130,
+        "completion_tokens": 40,
+        "total_tokens": 170,
+        "prompt_tokens_details": {
+          "cached_tokens": 20,
+          "cached_creation_tokens": 10,
+          "cache_write_tokens": 10
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 5
+        }
+      }
+    }
+  },
+  {
+    "source": "openai-response",
+    "input": {
+      "id": "msg_oracle",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test",
+      "content": [
+        {
+          "type": "text",
+          "text": "Hello"
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {
+            "city": "Tokyo"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 20,
+        "cache_creation_input_tokens": 10,
+        "output_tokens": 40,
+        "output_tokens_details": {
+          "thinking_tokens": 5
+        }
+      }
+    },
+    "output": {
+      "id": "msg_oracle",
+      "object": "response",
+      "created_at": 1796293374,
+      "status": "completed",
+      "background": false,
+      "error": null,
+      "incomplete_details": null,
+      "output": [
+        {
+          "id": "msg_msg_oracle_0",
+          "type": "message",
+          "status": "completed",
+          "content": [
+            {
+              "type": "output_text",
+              "annotations": [],
+              "logprobs": [],
+              "text": "Hello"
+            }
+          ],
+          "role": "assistant"
+        },
+        {
+          "id": "fc_toolu_1",
+          "type": "function_call",
+          "status": "completed",
+          "arguments": "{\"city\":\"Tokyo\"}",
+          "call_id": "toolu_1",
+          "name": "lookup"
+        }
+      ],
+      "usage": {
+        "input_tokens": 130,
+        "input_tokens_details": {
+          "cached_tokens": 20
+        },
+        "output_tokens": 40,
+        "output_tokens_details": {},
+        "total_tokens": 170
+      },
+      "model": "claude-test"
+    }
+  },
+  {
+    "source": "gemini",
+    "input": {
+      "id": "msg_oracle",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test",
+      "content": [
+        {
+          "type": "text",
+          "text": "Hello"
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {
+            "city": "Tokyo"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 20,
+        "cache_creation_input_tokens": 10,
+        "output_tokens": 40,
+        "output_tokens_details": {
+          "thinking_tokens": 5
+        }
+      }
+    },
+    "output": {
+      "candidates": [
+        {
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Hello"
+              },
+              {
+                "functionCall": {
+                  "name": "lookup",
+                  "args": {
+                    "city": "Tokyo"
+                  },
+                  "id": "toolu_1"
+                }
+              }
+            ]
+          },
+          "finishReason": "STOP"
+        }
+      ],
+      "usageMetadata": {
+        "trafficType": "PROVISIONED_THROUGHPUT",
+        "promptTokenCount": 130,
+        "candidatesTokenCount": 35,
+        "totalTokenCount": 170,
+        "cachedContentTokenCount": 20,
+        "thoughtsTokenCount": 5
+      },
+      "modelVersion": "claude-test",
+      "createTime": "2026-12-03T02:22:54-08:00",
+      "responseId": "msg_oracle"
+    }
+  },
+  {
+    "source": "interactions",
+    "input": {
+      "id": "msg_oracle",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-test",
+      "content": [
+        {
+          "type": "text",
+          "text": "Hello"
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_1",
+          "name": "lookup",
+          "input": {
+            "city": "Tokyo"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "stop_sequence": null,
+      "usage": {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 20,
+        "cache_creation_input_tokens": 10,
+        "output_tokens": 40,
+        "output_tokens_details": {
+          "thinking_tokens": 5
+        }
+      }
+    },
+    "output": {
+      "id": "msg_oracle",
+      "object": "interaction",
+      "status": "requires_action",
+      "model": "claude-test",
+      "steps": [
+        {
+          "type": "model_output",
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            }
+          ]
+        },
+        {
+          "type": "function_call",
+          "name": "lookup",
+          "arguments": {
+            "city": "Tokyo"
+          },
+          "id": "toolu_1",
+          "call_id": "toolu_1"
+        }
+      ],
+      "usage": {
+        "input_tokens": 100,
+        "total_input_tokens": 100,
+        "output_tokens": 40,
+        "total_output_tokens": 40,
+        "total_tokens": 140,
+        "cached_tokens": 30,
+        "total_cached_tokens": 30
+      }
+    }
+  }
+]

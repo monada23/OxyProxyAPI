@@ -1,0 +1,78 @@
+[package]
+name = "oxyproxy-api"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+description = "Rust implementation of the CLIProxyAPI wire and configuration contracts"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "multipart", "tokio", "ws", "query"] }
+async-trait = { version = "0.1", default-features = false }
+async-compression = { version = "=0.4.54", default-features = false, features = ["tokio", "gzip"] }
+base64 = { version = "0.22", default-features = false, features = ["std"] }
+bcrypt = { version = "0.19", default-features = false, features = ["std"] }
+bbolt-rs = { version = "=1.3.10", default-features = false, features = ["compat"] }
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows", "bracketed-paste"] }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh", "vendored-openssl"] }
+mdns-sd = { version = "=0.22.1", default-features = false, features = ["async"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "std", "layout-cache"] }
+redis-protocol = { version = "6", default-features = false, features = ["std", "resp2", "resp3", "bytes", "codec"] }
+rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto", "xml", "full"] }
+tokio-postgres = { version = "=0.7.18", default-features = false, features = ["runtime", "with-serde_json-1"] }
+webrtc = { version = "=0.21.2", default-features = false, features = ["runtime-tokio", "crypto-ring"] }
+rtc = { version = "=0.21.2", default-features = false, features = ["crypto-ring"] }
+bytes = { version = "1", features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+getrandom = "0.4"
+http = "1"
+libloading = "0.9"
+gjson = { version = "=0.8.1", default-features = false }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "serde_json", "cache"] }
+serde = { version = "1", features = ["derive", "rc"] }
+regex = { version = "=1.13.2", default-features = false, features = ["std", "perf", "unicode"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order", "arbitrary_precision"] }
+serde-saphyr = { version = "2.2", default-features = false, features = ["serialize", "deserialize", "comments"] }
+sha2 = { version = "0.10", default-features = false, features = ["std"] }
+thiserror = "2"
+tiktoken-rs = { version = "=0.12.1", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time", "io-util", "fs", "process"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt", "io"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+url = { version = "2", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+btls = { version = "=0.5.6", default-features = false, features = ["prefix-symbols", "mlkem"] }
+btls-sys = { version = "=0.5.6", default-features = false, features = ["prefix-symbols", "mlkem"] }
+tokio-btls = { version = "=0.5.6", default-features = false, features = ["prefix-symbols"] }
+rustls-native-certs = "=0.8.5"
+wreq = { version = "=0.16.5", default-features = false, features = ["tokio-rt", "stream", "socks", "ws", "cookies", "gzip", "brotli", "zstd", "deflate", "system-proxy", "prefix-symbols"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+zstd = { version = "0.13", default-features = false }
+http-body-util = "0.1"
+brotli = { version = "9", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+incremental = false
+panic = "unwind"
+
+[patch.crates-io]
+bbolt-rs = { path = "vendor/bbolt-rs" }
+btls-sys = { path = "vendor/btls-sys" }
+webrtc = { path = "vendor/webrtc" }
+serde_json = { path = "vendor/serde_json" }
+wreq = { path = "vendor/wreq" }
+
+[[bench]]
+name = "scheduler"
+harness = false

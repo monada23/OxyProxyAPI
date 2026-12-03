@@ -1,0 +1,110 @@
+{
+  "cases": [
+    {
+      "body": "{\"instructions\":\"  be precise  \",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好 世界 👩🏽‍💻 \u003c|endoftext|\u003e\"}]},{\"type\":\"function_call\",\"name\":\"  calculate \",\"arguments\":\" {\\\"n\\\":9007199254740993} \"},{\"type\":\"function_call_output\",\"output\":\" done \"}],\"tools\":[{\"name\":\"f\",\"description\":\"多语言\",\"parameters\": { \"type\":\"object\", \"properties\":{\"x\":{\"const\":123456789012345678901234567890}}}}],\"text\":{\"format\":{\"name\":\"answer\",\"schema\": {\"type\":\"string\"}}}}",
+      "count": 70,
+      "model": "gpt-5.4"
+    },
+    {
+      "body": "{\"input\":\"こんにちは مرحبا café é \u003c|fim_suffix|\u003e 🐳\",\"instructions\":\"\\nhi\\n\"}",
+      "count": 17,
+      "model": "gpt-5.4"
+    },
+    {
+      "body": "{\"input\":[{\"type\":\"message\",\"content\":\"   \"},{\"type\":\"function_call_output\",\"output\":{\"n\":123456789012345678901234567890}}]}",
+      "count": 14,
+      "model": "gpt-5.4"
+    },
+    {
+      "body": "{\"instructions\":\"  be precise  \",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好 世界 👩🏽‍💻 \u003c|endoftext|\u003e\"}]},{\"type\":\"function_call\",\"name\":\"  calculate \",\"arguments\":\" {\\\"n\\\":9007199254740993} \"},{\"type\":\"function_call_output\",\"output\":\" done \"}],\"tools\":[{\"name\":\"f\",\"description\":\"多语言\",\"parameters\": { \"type\":\"object\", \"properties\":{\"x\":{\"const\":123456789012345678901234567890}}}}],\"text\":{\"format\":{\"name\":\"answer\",\"schema\": {\"type\":\"string\"}}}}",
+      "count": 70,
+      "model": "gpt-4.1-mini"
+    },
+    {
+      "body": "{\"input\":\"こんにちは مرحبا café é \u003c|fim_suffix|\u003e 🐳\",\"instructions\":\"\\nhi\\n\"}",
+      "count": 17,
+      "model": "gpt-4.1-mini"
+    },
+    {
+      "body": "{\"input\":[{\"type\":\"message\",\"content\":\"   \"},{\"type\":\"function_call_output\",\"output\":{\"n\":123456789012345678901234567890}}]}",
+      "count": 14,
+      "model": "gpt-4.1-mini"
+    },
+    {
+      "body": "{\"instructions\":\"  be precise  \",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好 世界 👩🏽‍💻 \u003c|endoftext|\u003e\"}]},{\"type\":\"function_call\",\"name\":\"  calculate \",\"arguments\":\" {\\\"n\\\":9007199254740993} \"},{\"type\":\"function_call_output\",\"output\":\" done \"}],\"tools\":[{\"name\":\"f\",\"description\":\"多语言\",\"parameters\": { \"type\":\"object\", \"properties\":{\"x\":{\"const\":123456789012345678901234567890}}}}],\"text\":{\"format\":{\"name\":\"answer\",\"schema\": {\"type\":\"string\"}}}}",
+      "count": 70,
+      "model": "gpt-4o"
+    },
+    {
+      "body": "{\"input\":\"こんにちは مرحبا café é \u003c|fim_suffix|\u003e 🐳\",\"instructions\":\"\\nhi\\n\"}",
+      "count": 17,
+      "model": "gpt-4o"
+    },
+    {
+      "body": "{\"input\":[{\"type\":\"message\",\"content\":\"   \"},{\"type\":\"function_call_output\",\"output\":{\"n\":123456789012345678901234567890}}]}",
+      "count": 14,
+      "model": "gpt-4o"
+    },
+    {
+      "body": "{\"instructions\":\"  be precise  \",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好 世界 👩🏽‍💻 \u003c|endoftext|\u003e\"}]},{\"type\":\"function_call\",\"name\":\"  calculate \",\"arguments\":\" {\\\"n\\\":9007199254740993} \"},{\"type\":\"function_call_output\",\"output\":\" done \"}],\"tools\":[{\"name\":\"f\",\"description\":\"多语言\",\"parameters\": { \"type\":\"object\", \"properties\":{\"x\":{\"const\":123456789012345678901234567890}}}}],\"text\":{\"format\":{\"name\":\"answer\",\"schema\": {\"type\":\"string\"}}}}",
+      "count": 76,
+      "model": "gpt-4-turbo"
+    },
+    {
+      "body": "{\"input\":\"こんにちは مرحبا café é \u003c|fim_suffix|\u003e 🐳\",\"instructions\":\"\\nhi\\n\"}",
+      "count": 20,
+      "model": "gpt-4-turbo"
+    },
+    {
+      "body": "{\"input\":[{\"type\":\"message\",\"content\":\"   \"},{\"type\":\"function_call_output\",\"output\":{\"n\":123456789012345678901234567890}}]}",
+      "count": 14,
+      "model": "gpt-4-turbo"
+    },
+    {
+      "body": "{\"instructions\":\"  be precise  \",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好 世界 👩🏽‍💻 \u003c|endoftext|\u003e\"}]},{\"type\":\"function_call\",\"name\":\"  calculate \",\"arguments\":\" {\\\"n\\\":9007199254740993} \"},{\"type\":\"function_call_output\",\"output\":\" done \"}],\"tools\":[{\"name\":\"f\",\"description\":\"多语言\",\"parameters\": { \"type\":\"object\", \"properties\":{\"x\":{\"const\":123456789012345678901234567890}}}}],\"text\":{\"format\":{\"name\":\"answer\",\"schema\": {\"type\":\"string\"}}}}",
+      "count": 76,
+      "model": "gpt-3.5-turbo"
+    },
+    {
+      "body": "{\"input\":\"こんにちは مرحبا café é \u003c|fim_suffix|\u003e 🐳\",\"instructions\":\"\\nhi\\n\"}",
+      "count": 20,
+      "model": "gpt-3.5-turbo"
+    },
+    {
+      "body": "{\"input\":[{\"type\":\"message\",\"content\":\"   \"},{\"type\":\"function_call_output\",\"output\":{\"n\":123456789012345678901234567890}}]}",
+      "count": 14,
+      "model": "gpt-3.5-turbo"
+    },
+    {
+      "body": "{\"instructions\":\"  be precise  \",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好 世界 👩🏽‍💻 \u003c|endoftext|\u003e\"}]},{\"type\":\"function_call\",\"name\":\"  calculate \",\"arguments\":\" {\\\"n\\\":9007199254740993} \"},{\"type\":\"function_call_output\",\"output\":\" done \"}],\"tools\":[{\"name\":\"f\",\"description\":\"多语言\",\"parameters\": { \"type\":\"object\", \"properties\":{\"x\":{\"const\":123456789012345678901234567890}}}}],\"text\":{\"format\":{\"name\":\"answer\",\"schema\": {\"type\":\"string\"}}}}",
+      "count": 76,
+      "model": "custom"
+    },
+    {
+      "body": "{\"input\":\"こんにちは مرحبا café é \u003c|fim_suffix|\u003e 🐳\",\"instructions\":\"\\nhi\\n\"}",
+      "count": 20,
+      "model": "custom"
+    },
+    {
+      "body": "{\"input\":[{\"type\":\"message\",\"content\":\"   \"},{\"type\":\"function_call_output\",\"output\":{\"n\":123456789012345678901234567890}}]}",
+      "count": 14,
+      "model": "custom"
+    },
+    {
+      "body": "{\"instructions\":\"  be precise  \",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好 世界 👩🏽‍💻 \u003c|endoftext|\u003e\"}]},{\"type\":\"function_call\",\"name\":\"  calculate \",\"arguments\":\" {\\\"n\\\":9007199254740993} \"},{\"type\":\"function_call_output\",\"output\":\" done \"}],\"tools\":[{\"name\":\"f\",\"description\":\"多语言\",\"parameters\": { \"type\":\"object\", \"properties\":{\"x\":{\"const\":123456789012345678901234567890}}}}],\"text\":{\"format\":{\"name\":\"answer\",\"schema\": {\"type\":\"string\"}}}}",
+      "count": 76,
+      "model": ""
+    },
+    {
+      "body": "{\"input\":\"こんにちは مرحبا café é \u003c|fim_suffix|\u003e 🐳\",\"instructions\":\"\\nhi\\n\"}",
+      "count": 20,
+      "model": ""
+    },
+    {
+      "body": "{\"input\":[{\"type\":\"message\",\"content\":\"   \"},{\"type\":\"function_call_output\",\"output\":{\"n\":123456789012345678901234567890}}]}",
+      "count": 14,
+      "model": ""
+    }
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}
