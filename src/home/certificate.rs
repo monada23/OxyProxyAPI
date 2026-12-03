@@ -165,6 +165,12 @@ pub async fn config_from_jwt(
     }
     let ca = std::fs::read(&ca_path)?;
     verify_ca(&ca, &claims.ca_fingerprint)?;
+    let roots = X509::stack_from_pem(&ca)
+        .map_err(crypto)?
+        .iter()
+        .map(|certificate| certificate.to_der().map(Bytes::from))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(crypto)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -174,7 +180,7 @@ pub async fn config_from_jwt(
     }
     config.tls = Some(TlsConfig {
         server_name: Some(Arc::from(claims.ip.trim())),
-        roots: RootStore::Explicit(Arc::from([Bytes::from(ca)])),
+        roots: RootStore::Explicit(roots.into()),
         identity: Some(ClientIdentity {
             certificate_chain_pem: Bytes::from(std::fs::read(certificate_path)?),
             private_key_pem: Bytes::from(std::fs::read(key_path)?),

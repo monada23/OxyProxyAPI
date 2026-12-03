@@ -50,6 +50,7 @@ pub struct RequestContext {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CredentialSnapshot {
     pub id: CredentialId,
     pub provider: ProviderId,

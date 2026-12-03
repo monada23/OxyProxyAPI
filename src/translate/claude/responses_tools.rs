@@ -6,12 +6,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[derive(Clone)]
 struct Tool {
     identity: String,
-    namespace: String,
-    child: String,
     kind: String,
     source: Value,
+    priority: u8,
+    direct: bool,
 }
 fn qualify(namespace: &str, name: &str) -> String {
+    let namespace = namespace.trim();
     let name = name.trim();
     if namespace.is_empty()
         || name.is_empty()
@@ -34,86 +35,59 @@ fn tool_name(tool: &Value) -> &str {
 }
 fn descriptors(input: &Value, search: bool) -> Vec<Tool> {
     let mut out = Vec::new();
-    let mut sources: Vec<(&[Value], u8)> = vec![(array(&input["tools"]), 0)];
+    let mut sources = vec![(array(&input["tools"]), 0)];
     for item in array(&input["input"]) {
         if kind(item) == "additional_tools" {
             sources.push((array(&item["tools"]), 1));
         }
-        if search && kind(item) == "tool_search_output" {
-            sources.push((array(&item["tools"]), 2));
+    }
+    if search {
+        for item in array(&input["input"]) {
+            if kind(item) == "tool_search_output" {
+                sources.push((array(&item["tools"]), 2));
+            }
         }
     }
     for (tools, priority) in sources {
         for tool in tools {
-            let ty = kind(tool);
-            if ty == "tool_search" {
-                if search && tool["execution"] == "client" {
-                    out.push(Tool {
-                        identity: "tool_search".into(),
-                        namespace: String::new(),
-                        child: String::new(),
-                        kind: ty.into(),
-                        source: tool.clone(),
-                    });
-                }
-                continue;
-            }
+            let ty = kind(tool).trim();
             if ty == "namespace" {
                 let namespace = text(&tool["name"]).trim();
                 for child in array(&tool["tools"]) {
                     let name = tool_name(child).trim();
-                    let child_type = kind(child);
-                    if !name.is_empty() && matches!(child_type, "" | "function" | "custom") {
+                    let ty = kind(child).trim();
+                    if !name.is_empty() && matches!(ty, "" | "function" | "custom") {
                         out.push(Tool {
                             identity: qualify(namespace, name),
-                            namespace: namespace.into(),
-                            child: name.into(),
-                            kind: if child_type == "custom" {
-                                "custom"
-                            } else {
-                                "function"
-                            }
-                            .into(),
+                            kind: if ty == "custom" { "custom" } else { "function" }.into(),
                             source: child.clone(),
+                            priority,
+                            direct: false,
                         });
                     }
                 }
                 continue;
             }
+            let mut name = tool_name(tool).trim();
+            if ty == "tool_search" && search {
+                if tool["execution"] != "client" {
+                    continue;
+                }
+                name = "tool_search";
+            }
             if ty == "web_search" {
-                if tool["external_web_access"] != false {
-                    let name = tool_name(tool);
-                    out.push(Tool {
-                        identity: if name.is_empty() {
-                            "web_search".into()
-                        } else {
-                            name.into()
-                        },
-                        namespace: String::new(),
-                        child: String::new(),
-                        kind: ty.into(),
-                        source: tool.clone(),
-                    });
+                if tool.get("external_web_access").is_some_and(|v| v != true) {
+                    continue;
                 }
-                continue;
-            }
-            if matches!(ty, "" | "function" | "custom") {
-                let name = tool_name(tool).trim();
-                if !name.is_empty() {
-                    out.push(Tool {
-                        identity: name.into(),
-                        namespace: String::new(),
-                        child: String::new(),
-                        kind: if ty == "custom" { "custom" } else { "function" }.into(),
-                        source: tool.clone(),
-                    });
+                if name.is_empty() {
+                    name = "web_search";
                 }
-                continue;
             }
-            if priority == 0
-                && !matches!(
+            if name.is_empty()
+                || matches!(
                     ty,
                     "computer"
+                        | "computer_use_preview"
                         | "file_search"
                         | "code_interpreter"
                         | "image_generation"
@@ -121,20 +95,37 @@ fn descriptors(input: &Value, search: bool) -> Vec<Tool> {
                         | "web_search_preview"
                 )
             {
-                let name = tool_name(tool).trim();
-                if !name.is_empty() {
-                    out.push(Tool {
-                        identity: name.into(),
-                        namespace: String::new(),
-                        child: String::new(),
-                        kind: ty.into(),
-                        source: tool.clone(),
-                    });
-                }
+                continue;
             }
+            out.push(Tool {
+                identity: name.into(),
+                kind: if ty.is_empty() { "function" } else { ty }.into(),
+                source: tool.clone(),
+                priority,
+                direct: true,
+            });
         }
     }
-    out
+    if out
+        .iter()
+        .filter(|t| t.identity == "tool_search")
+        .min_by_key(|t| (t.priority, !t.direct))
+        .is_some_and(|t| search && t.kind == "tool_search" && t.source["execution"] == "client")
+    {
+        out.retain(|t| t.priority == 2 || t.source["defer_loading"] != true);
+    }
+    let mut indices = HashMap::new();
+    for (i, t) in out.iter().enumerate() {
+        let winner = indices.entry(t.identity.clone()).or_insert(i);
+        let old = &out[*winner];
+        if (t.priority, !t.direct) < (old.priority, !old.direct) {
+            *winner = i;
+        }
+    }
+    out.into_iter()
+        .enumerate()
+        .filter_map(|(i, t)| (indices[&t.identity] == i).then_some(t))
+        .collect()
 }
 fn hashed_name(identity: &str, used: &mut HashSet<String>) -> String {
     let mut base = sanitize_name(identity);
@@ -159,43 +150,74 @@ fn hashed_name(identity: &str, used: &mut HashSet<String>) -> String {
     }
     unreachable!()
 }
-fn allocate(tools: &[Tool]) -> BTreeMap<String, String> {
+fn allocate_group<'a>(
+    identities: impl Iterator<Item = &'a str>,
+    names: &mut BTreeMap<String, String>,
+    used: &mut HashSet<String>,
+) {
     let mut seen = HashSet::new();
-    let tools: Vec<&Tool> = tools
-        .iter()
-        .filter(|t| seen.insert(t.identity.as_str()))
-        .collect();
-    let mut counts = HashMap::<String, usize>::new();
-    for t in &tools {
-        *counts.entry(sanitize_name(&t.identity)).or_default() += 1;
-    }
-    let mut used = HashSet::new();
-    let mut names = BTreeMap::new();
-    let mut pending = Vec::new();
-    for t in tools {
-        let base = sanitize_name(&t.identity);
-        let valid = t.identity.len() <= 64
-            && t.identity
+    let mut changed = Vec::new();
+    for id in identities {
+        if id.is_empty() || names.contains_key(id) || !seen.insert(id) {
+            continue;
+        }
+        if id.len() <= 64
+            && id
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
-        if valid && !used.contains(&t.identity) {
-            used.insert(t.identity.clone());
-            names.insert(t.identity.clone(), t.identity.clone());
-        } else if counts[&base] == 1 && used.insert(base.clone()) {
-            names.insert(t.identity.clone(), base);
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            && used.insert(id.to_owned())
+        {
+            names.insert(id.into(), id.into());
         } else {
-            pending.push(t.identity.clone());
+            changed.push(id);
         }
     }
-    pending.sort();
-    for identity in pending {
-        let name = hashed_name(&identity, &mut used);
-        names.insert(identity, name);
+    let mut counts = HashMap::new();
+    for id in &changed {
+        *counts.entry(sanitize_name(id)).or_insert(0) += 1;
     }
+    let mut hashed = Vec::new();
+    for id in changed {
+        let base = sanitize_name(id);
+        if counts[&base] == 1 && used.insert(base.clone()) {
+            names.insert(id.into(), base);
+        } else {
+            hashed.push(id);
+        }
+    }
+    hashed.sort_unstable();
+    for id in hashed {
+        names.insert(id.into(), hashed_name(id, used));
+    }
+}
+fn allocate(tools: &[Tool], input: &Value) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    let mut used = HashSet::new();
+    for t in tools
+        .iter()
+        .filter(|t| !matches!(t.kind.as_str(), "function" | "custom"))
+    {
+        names.insert(t.identity.clone(), t.identity.clone());
+        used.insert(t.identity.clone());
+    }
+    allocate_group(
+        tools
+            .iter()
+            .filter(|t| matches!(t.kind.as_str(), "function" | "custom"))
+            .map(|t| t.identity.as_str()),
+        &mut names,
+        &mut used,
+    );
+    let history: Vec<_> = array(&input["input"])
+        .iter()
+        .filter(|i| matches!(kind(i), "function_call" | "custom_tool_call"))
+        .map(|i| qualify(text(&i["namespace"]), text(&i["name"])))
+        .collect();
+    allocate_group(history.iter().map(String::as_str), &mut names, &mut used);
     names
 }
-pub fn response_name_map(input: &Value) -> BTreeMap<String, String> {
-    allocate(&descriptors(input, false))
+pub fn response_name_map(input: &Value, search: bool) -> BTreeMap<String, String> {
+    allocate(&descriptors(input, search), input)
         .into_iter()
         .map(|(identity, claude)| (claude, identity))
         .collect()
@@ -340,74 +362,58 @@ pub fn translate(
     out: &mut Value,
     search: bool,
 ) -> (HashMap<String, String>, BTreeMap<String, String>) {
-    let all = descriptors(input, search);
-    let mut winners = Vec::new();
-    let mut identities = HashSet::new();
-    for tool in all {
-        if identities.insert(tool.identity.clone()) {
-            winners.push(tool);
+    if input.pointer("/text/format/type").and_then(Value::as_str) == Some("json_schema") {
+        if let Some(schema) = input
+            .pointer("/text/format/schema")
+            .filter(|v| v.is_object())
+        {
+            out["output_config"]["format"] = json!({"type":"json_schema","schema":schema});
         }
     }
-    let names = allocate(&winners);
+    let winners = descriptors(input, search);
+    let names = allocate(&winners, input);
     let mut by_name = HashMap::new();
     let mut tool_values = Vec::new();
     for tool in &winners {
-        let name = names
-            .get(&tool.identity)
-            .map(String::as_str)
-            .unwrap_or(&tool.identity);
-        by_name.insert(tool.identity.clone(), name.to_owned());
+        let name = &names[&tool.identity];
+        by_name.insert(tool.identity.clone(), name.clone());
         tool_values.push(convert_tool(tool, name));
-    }
-    if search && winners.iter().any(|t| t.kind == "tool_search") {
-        for item in array(&input["input"]) {
-            if kind(item) != "tool_search_output" {
-                continue;
-            }
-            for found in array(&item["tools"]) {
-                let id = tool_name(found).trim();
-                if id.is_empty() || by_name.contains_key(id) {
-                    continue;
-                }
-                let discovered = Tool {
-                    identity: id.into(),
-                    namespace: String::new(),
-                    child: String::new(),
-                    kind: if kind(found) == "custom" {
-                        "custom"
-                    } else {
-                        "function"
-                    }
-                    .into(),
-                    source: found.clone(),
-                };
-                let name = names.get(id).cloned().unwrap_or_else(|| sanitize_name(id));
-                tool_values.push(convert_tool(&discovered, &name));
-                by_name.insert(id.into(), name);
-            }
-        }
     }
     if !tool_values.is_empty() {
         out["tools"] = json!(tool_values);
     }
     let mut call_ids = HashMap::new();
     let mut used = HashSet::new();
+    let reserved: HashSet<_> = array(&input["input"])
+        .iter()
+        .filter(|i| {
+            matches!(kind(i), "function_call" | "custom_tool_call")
+                || (search && kind(i) == "tool_search_call" && i["execution"] == "client")
+        })
+        .map(|i| text(&i["call_id"]).trim())
+        .filter(|id| !id.is_empty() && sanitize_id(id) == *id)
+        .collect();
     for item in array(&input["input"]) {
         if matches!(kind(item), "function_call" | "custom_tool_call")
-            || (search && kind(item) == "tool_search_call")
+            || (search && kind(item) == "tool_search_call" && item["execution"] == "client")
         {
             let raw = text(&item["call_id"]).trim();
-            if raw.is_empty() {
+            if call_ids.contains_key(raw) {
                 continue;
             }
-            let base = sanitize_id(raw);
+            let base = if raw.is_empty() {
+                format!("toolu_{}", uuid::Uuid::new_v4().simple())
+            } else {
+                sanitize_id(raw)
+            };
             let mut id = base.clone();
             let mut n = 2;
-            while !used.insert(id.clone()) {
+            while used.contains(&id) || (id != raw && reserved.contains(id.as_str())) {
                 id = format!("{base}_{n}");
                 n += 1;
             }
-            call_ids.entry(raw.to_owned()).or_insert(id);
+            used.insert(id.clone());
+            call_ids.insert(raw.to_owned(), id);
         }
     }
     let mut messages = Vec::new();
@@ -430,6 +436,8 @@ pub fn translate(
             .cloned()
             .unwrap_or_else(|| sanitize_id(raw));
         match ty {
+            "additional_tools" => continue,
+            "tool_search_call" | "tool_search_output" if !search => continue,
             "function_call" | "custom_tool_call" => {
                 let n = text(&item["name"]);
                 let identity = if !text(&item["namespace"]).is_empty() {
@@ -513,7 +521,7 @@ pub fn translate(
                     append(
                         &mut messages,
                         "user",
-                        json!([{"type":"tool_result","tool_use_id":id,"content":{"type":"text","text":summary}}]),
+                        json!([{"type":"tool_result","tool_use_id":id,"content":summary}]),
                         true,
                     );
                 } else {
@@ -571,13 +579,14 @@ pub fn translate(
         }
     }
     for message in &mut messages {
-        if let Some(parts) = message["content"].as_array()
-            && parts.len() == 1
-            && parts[0]["type"] == "text"
-            && parts[0].get("cache_control").is_none()
-            && parts[0].get("citations").is_none()
-        {
-            message["content"] = parts[0]["text"].clone();
+        if let Some(parts) = message["content"].as_array() {
+            if parts.len() == 1
+                && parts[0]["type"] == "text"
+                && parts[0].get("cache_control").is_none()
+                && parts[0].get("citations").is_none()
+            {
+                message["content"] = parts[0]["text"].clone();
+            }
         }
     }
     if messages.is_empty() && !system.is_empty() {
@@ -659,5 +668,29 @@ pub fn translate(
         }
         out["tool_choice"]["disable_parallel_tool_use"] = json!(true);
     }
-    (call_ids, response_name_map(input))
+    (call_ids, response_name_map(input, search))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_names_are_reserved_before_lossy_and_history_allocation() {
+        let input = json!({"tools":[{"type":"function","name":"a.b"},{"type":"function","name":"a_b"}],"input":[{"type":"function_call","name":"a/b","call_id":"one"}]});
+        let names = allocate(&descriptors(&input, false), &input);
+        assert_eq!(names["a_b"], "a_b");
+        assert_ne!(names["a.b"], "a_b");
+        assert_ne!(names["a/b"], names["a.b"]);
+        assert_eq!(response_name_map(&input, false)[&names["a/b"]], "a/b");
+    }
+    #[test]
+    fn direct_declaration_wins_and_call_ids_do_not_steal_exact_ids() {
+        let input = json!({"tools":[{"type":"namespace","name":"fs","tools":[{"type":"function","name":"read","description":"child"}]},{"type":"function","name":"fs__read","description":"direct"}],"input":[{"type":"function_call","name":"fs__read","call_id":"a.b","arguments":"{}"},{"type":"function_call","name":"fs__read","call_id":"a_b","arguments":"{}"}]});
+        let mut out = json!({});
+        let (ids, _) = translate(&input, &mut out, false);
+        assert_eq!(out["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(out["tools"][0]["description"], "direct");
+        assert_eq!(ids["a_b"], "a_b");
+        assert_ne!(ids["a.b"], "a_b");
+    }
 }

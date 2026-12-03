@@ -1,7 +1,9 @@
 use super::{HomeClient, HomeError, Result, resp::Frame};
+use crate::core::{CredentialSnapshot, ExecutionError};
 use bytes::Bytes;
 use serde_json::Value;
-use std::{collections::BTreeMap, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 impl HomeClient {
     pub async fn kv_delete(&self, keys: &[&str], cancel: &CancellationToken) -> Result<i64> {
@@ -174,6 +176,284 @@ impl HomeClient {
         }
         let bytes = self.dynamic_get("refresh", request, cancel).await?;
         Ok(serde_json::from_slice(&bytes)?)
+    }
+    pub async fn refresh_credential(
+        &self,
+        credential: Arc<CredentialSnapshot>,
+        cancel: &CancellationToken,
+    ) -> std::result::Result<Arc<CredentialSnapshot>, ExecutionError> {
+        use http::{HeaderMap, StatusCode};
+        use serde_json::Value;
+        let fail = |status: StatusCode, message: String, body: Bytes| ExecutionError {
+            status,
+            message: message.into(),
+            body,
+            headers: HeaderMap::new(),
+            retry_after: None,
+            request_scoped: true,
+            stream_truncated: false,
+            transient_rate_limit: false,
+            accepted: false,
+        };
+        if !self.heartbeat_ok()
+            || self
+                .dispatch_fenced
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "home control center unavailable".into(),
+                Bytes::new(),
+            ));
+        }
+        let mut index = credential.auth_index.trim().to_owned();
+        if index.is_empty() {
+            let seed = if let Some(seed) = credential
+                .attributes
+                .get("auth_index_seed")
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+            {
+                format!("auth_index_seed:{seed}")
+            } else {
+                let provider = credential.provider.trim().to_lowercase();
+                let path = ["path", "source"]
+                    .into_iter()
+                    .filter_map(|key| credential.attributes.get(key))
+                    .map(|value| value.trim())
+                    .find(|value| !value.is_empty())
+                    .or_else(|| {
+                        (!credential.file_name.trim().is_empty())
+                            .then_some(credential.file_name.trim())
+                    })
+                    .unwrap_or(credential.id.trim());
+                let kind = credential
+                    .metadata
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or(&provider);
+                if path.to_ascii_lowercase().ends_with(".json") && !kind.is_empty() {
+                    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.into());
+                    let mut clean = std::path::PathBuf::new();
+                    for component in absolute.components() {
+                        match component {
+                            std::path::Component::CurDir => {}
+                            std::path::Component::ParentDir => {
+                                clean.pop();
+                            }
+                            other => clean.push(other.as_os_str()),
+                        }
+                    }
+                    format!("{}:{}", kind.to_lowercase(), clean.display())
+                } else if let Some(key) = credential
+                    .attributes
+                    .get("api_key")
+                    .map(|value| value.trim())
+                    .filter(|value| !value.is_empty())
+                {
+                    let prefix = if credential
+                        .attributes
+                        .get("compat_name")
+                        .is_some_and(|value| !value.trim().is_empty())
+                        || provider == "openai-compatibility"
+                    {
+                        "openai-compatibility"
+                    } else {
+                        match provider.as_str() {
+                            "gemini" => "gemini-api-key",
+                            "gemini-interactions" => "interactions-api-key",
+                            "codex" => "codex-api-key",
+                            "xai" => "xai-api-key",
+                            "claude" => "claude-api-key",
+                            "meta" => "meta-api-key",
+                            _ => "",
+                        }
+                    };
+                    if prefix.is_empty() {
+                        if credential.id.trim().is_empty() {
+                            String::new()
+                        } else {
+                            format!("id:{}", credential.id.trim())
+                        }
+                    } else {
+                        let base = credential
+                            .attributes
+                            .get("base_url")
+                            .map(|value| value.trim())
+                            .unwrap_or("");
+                        let mut seed = format!("{prefix}:{base}+{key}");
+                        if let Some(pool) = credential
+                            .metadata
+                            .get("connection_pool")
+                            .filter(|value| value.is_object())
+                        {
+                            seed.push_str("\0pool:");
+                            if let Some(enabled) = pool["enabled"].as_bool() {
+                                seed.push_str(if enabled { "true" } else { "false" });
+                            }
+                            seed.push('\0');
+                            seed.push_str(pool["idle-conn-timeout"].as_str().unwrap_or("").trim());
+                            seed.push('\0');
+                            if let Some(max) = pool["max-idle-conns-per-host"].as_i64() {
+                                seed.push_str(&max.to_string());
+                            }
+                        }
+                        seed
+                    }
+                } else if credential.id.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("id:{}", credential.id.trim())
+                }
+            };
+            if !seed.is_empty() {
+                index = format!("{:x}", Sha256::digest(seed.as_bytes()));
+                index.truncate(16);
+            }
+        }
+        if index.is_empty() {
+            return Err(fail(
+                StatusCode::BAD_GATEWAY,
+                "home refresh: auth_index is empty".into(),
+                Bytes::new(),
+            ));
+        }
+        let access_token = ["access_token", "accessToken"]
+            .into_iter()
+            .find_map(|key| {
+                credential
+                    .metadata
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            })
+            .or_else(|| {
+                ["token", "Token"].into_iter().find_map(|key| {
+                    let token = credential.metadata.get(key)?;
+                    ["access_token", "accessToken"].into_iter().find_map(|key| {
+                        token
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                    })
+                })
+            });
+        let access_hash =
+            access_token.map(|token| format!("{:x}", Sha256::digest(token.as_bytes())));
+        let mut response = match self
+            .refresh_auth(&index, access_hash.as_deref(), cancel)
+            .await
+        {
+            Ok(response) => response,
+            Err(HomeError::Cancelled) => {
+                return Err(fail(
+                    StatusCode::REQUEST_TIMEOUT,
+                    "request cancelled".into(),
+                    Bytes::new(),
+                ));
+            }
+            Err(HomeError::Fenced) => {
+                return Err(fail(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "home control center unavailable".into(),
+                    Bytes::new(),
+                ));
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Home credential refresh failed");
+                return Err(fail(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "home refresh temporarily unavailable".into(),
+                    Bytes::new(),
+                ));
+            }
+        };
+        if let Some(detail) = response.get("error").filter(|value| !value.is_null()) {
+            let code = detail
+                .get("type")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| detail.get("code").and_then(Value::as_str))
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if let Some(upstream) = detail.get("upstream") {
+                let status = upstream
+                    .get("status")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u16::try_from(value).ok())
+                    .and_then(|value| StatusCode::from_u16(value).ok())
+                    .unwrap_or(StatusCode::BAD_GATEWAY);
+                let body = match upstream.get("body") {
+                    Some(Value::String(value)) => {
+                        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, value)
+                            .map(Bytes::from)
+                            .unwrap_or_else(|_| Bytes::copy_from_slice(value.as_bytes()))
+                    }
+                    Some(Value::Array(values)) => Bytes::from(
+                        values
+                            .iter()
+                            .filter_map(Value::as_u64)
+                            .filter_map(|value| u8::try_from(value).ok())
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => Bytes::new(),
+                };
+                return Err(fail(
+                    status,
+                    String::from_utf8_lossy(&body).into_owned(),
+                    body,
+                ));
+            }
+            let status = match code.as_str() {
+                "authentication_error"
+                | "unauthorized"
+                | "invalid_grant"
+                | "refresh_token_expired"
+                | "refresh_token_revoked"
+                | "refresh_token_reused" => StatusCode::UNAUTHORIZED,
+                "model_not_found" => StatusCode::NOT_FOUND,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            };
+            let message = match status {
+                StatusCode::UNAUTHORIZED => "credential unauthorized",
+                StatusCode::NOT_FOUND => "credential refresh target not found",
+                _ => "credential refresh temporarily unavailable",
+            };
+            return Err(fail(status, message.into(), Bytes::new()));
+        }
+        let returned_index = response
+            .get("auth_index")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(Arc::from)
+            .unwrap_or_else(|| Arc::from(index));
+        let updated = match response.get_mut("auth") {
+            Some(auth) => auth.take(),
+            None => response,
+        };
+        let mut refreshed: CredentialSnapshot = serde_json::from_value(updated).map_err(|_| {
+            fail(
+                StatusCode::BAD_GATEWAY,
+                "home returned invalid auth payload".into(),
+                Bytes::new(),
+            )
+        })?;
+        if refreshed.disabled || refreshed.status.eq_ignore_ascii_case("disabled") {
+            return Err(fail(
+                StatusCode::UNAUTHORIZED,
+                "credential unauthorized".into(),
+                Bytes::new(),
+            ));
+        }
+        refreshed.auth_index = returned_index;
+        refreshed.file_name = credential.file_name.clone();
+        Ok(Arc::new(refreshed))
     }
     pub async fn aicode_token(
         &self,

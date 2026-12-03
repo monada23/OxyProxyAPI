@@ -428,7 +428,7 @@ impl S3Store {
     pub async fn refresh_claim(&self, key: &str) -> Result<bool> {
         self.probe_conditional().await?;
         let claimed = self
-            .create_once(&self.refresh_key(key, "claim")?, b"pending")
+            .create_once(&self.refresh_key(key, "claim")?, b"{\"stage\":\"pending\"}")
             .await?;
         if claimed {
             self.claims.lock().await.insert(key.into());
@@ -436,21 +436,23 @@ impl S3Store {
         Ok(claimed)
     }
     pub async fn refresh_read(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let (status, _, bytes) = self
-            .send(
-                Method::GET,
-                &self.refresh_key(key, "receipt")?,
-                HeaderMap::new(),
-                Bytes::new(),
-            )
-            .await?;
-        if status.is_success() {
-            return Ok(Some(bytes.to_vec()));
-        }
-        if status != StatusCode::NOT_FOUND {
-            return Err(RuntimeError::Storage(format!(
-                "S3 refresh read returned {status}"
-            )));
+        for kind in ["receipt", "dispatch"] {
+            let (status, _, bytes) = self
+                .send(
+                    Method::GET,
+                    &self.refresh_key(key, kind)?,
+                    HeaderMap::new(),
+                    Bytes::new(),
+                )
+                .await?;
+            if status.is_success() {
+                return Ok(Some(bytes.to_vec()));
+            }
+            if status != StatusCode::NOT_FOUND {
+                return Err(RuntimeError::Storage(format!(
+                    "S3 refresh read returned {status}"
+                )));
+            }
         }
         let (status, _, _) = self
             .send(
@@ -470,9 +472,40 @@ impl S3Store {
             "S3 refresh claim read returned {status}"
         )))
     }
-    pub async fn refresh_complete(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        if !self.claims.lock().await.remove(key) {
+    pub async fn refresh_mark_dispatched(&self, key: &str) -> Result<()> {
+        if !self.claims.lock().await.contains(key) {
             return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
+        }
+        if !self
+            .create_once(
+                &self.refresh_key(key, "dispatch")?,
+                b"{\"stage\":\"dispatched\"}",
+            )
+            .await?
+        {
+            return Err(RuntimeError::Storage(
+                "refresh dispatch marker already exists".into(),
+            ));
+        }
+        Ok(())
+    }
+    pub async fn refresh_complete(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        let mut claims = self.claims.lock().await;
+        if !claims.contains(key) {
+            return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
+        }
+        let (status, _, _) = self
+            .send(
+                Method::HEAD,
+                &self.refresh_key(key, "dispatch")?,
+                HeaderMap::new(),
+                Bytes::new(),
+            )
+            .await?;
+        if !status.is_success() {
+            return Err(RuntimeError::Storage(
+                "refresh claim was not dispatched".into(),
+            ));
         }
         if !self
             .create_once(&self.refresh_key(key, "receipt")?, bytes)
@@ -482,10 +515,12 @@ impl S3Store {
                 "refresh receipt already exists".into(),
             ));
         }
+        claims.remove(key);
         Ok(())
     }
     pub async fn refresh_release_before_send(&self, key: &str) -> Result<()> {
-        if !self.claims.lock().await.remove(key) {
+        let mut claims = self.claims.lock().await;
+        if !claims.contains(key) {
             return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
         }
         let (status, _, _) = self
@@ -503,6 +538,33 @@ impl S3Store {
         }
         let (status, _, _) = self
             .send(
+                Method::HEAD,
+                &self.refresh_key(key, "dispatch")?,
+                HeaderMap::new(),
+                Bytes::new(),
+            )
+            .await?;
+        if status.is_success() {
+            let (status, _, _) = self
+                .send(
+                    Method::DELETE,
+                    &self.refresh_key(key, "dispatch")?,
+                    HeaderMap::new(),
+                    Bytes::new(),
+                )
+                .await?;
+            if !status.is_success() {
+                return Err(RuntimeError::Storage(format!(
+                    "refresh dispatch delete returned {status}"
+                )));
+            }
+        } else if status != StatusCode::NOT_FOUND {
+            return Err(RuntimeError::Storage(
+                "refresh dispatch marker status unknown".into(),
+            ));
+        }
+        let (status, _, _) = self
+            .send(
                 Method::DELETE,
                 &self.refresh_key(key, "claim")?,
                 HeaderMap::new(),
@@ -514,6 +576,7 @@ impl S3Store {
                 "refresh claim delete returned {status}"
             )));
         }
+        claims.remove(key);
         Ok(())
     }
 }

@@ -274,34 +274,68 @@ impl ClaudeState {
         owner: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<String>, ExecutionError> {
-        let mut ids = Vec::new();
+        let mut ids = std::collections::HashSet::new();
+        let mut ordinary = std::collections::HashSet::new();
         for message in body["messages"].as_array().into_iter().flatten() {
-            for block in message["content"].as_array().into_iter().flatten() {
-                if let Some(id) = advisor_id(block) {
-                    if !ids.iter().any(|v| v == id) {
-                        ids.push(id.to_owned());
+            let content = &message["content"];
+            if let Some(parts) = content.as_array() {
+                for part in parts {
+                    if part["type"] == "tool_use" {
+                        if let Some(id) = part["id"].as_str() {
+                            ordinary.insert(id.trim().to_owned());
+                        }
+                    }
+                    if let Some(id) = advisor_id(part) {
+                        ids.insert(id.trim().to_owned());
                     }
                 }
+            } else if let Some(id) = advisor_id(content) {
+                ids.insert(id.trim().to_owned());
             }
         }
-        let mut foreign = Vec::new();
+        let mut foreign = std::collections::HashSet::new();
         let mut unknown = Vec::new();
         for id in ids {
+            if id.is_empty() {
+                continue;
+            }
             match self.advisor_owner(&id, cancel).await? {
-                Some(recorded) if recorded != owner => foreign.push(id),
+                Some(recorded) if recorded != owner => {
+                    foreign.insert(id);
+                }
                 None => unknown.push(id),
                 _ => {}
             }
         }
         if let Some(messages) = body["messages"].as_array_mut() {
-            for message in messages.iter_mut() {
-                if let Some(parts) = message["content"].as_array_mut() {
-                    parts.retain(|part| {
-                        advisor_id(part).is_none_or(|id| !foreign.iter().any(|v| v == id))
+            messages.retain_mut(|message| {
+                let content = &mut message["content"];
+                if let Some(parts) = content.as_array_mut() {
+                    parts.retain_mut(|part| {
+                        let Some(id) = advisor_id(part).map(|s| s.trim().to_owned()) else {
+                            return true;
+                        };
+                        if !foreign.contains(&id) {
+                            return true;
+                        }
+                        if part["type"] != "tool_result" || !ordinary.contains(&id) {
+                            return false;
+                        }
+                        if let Some(inner) = part["content"].as_array_mut() {
+                            inner.retain(|p| p["type"] != "advisor_redacted_result");
+                            if inner.is_empty() {
+                                part["content"] = json!("");
+                            }
+                        } else {
+                            part["content"] = json!("");
+                        }
+                        true
                     });
+                    !parts.is_empty()
+                } else {
+                    advisor_id(content).is_none_or(|id| !foreign.contains(id.trim()))
                 }
-            }
-            messages.retain(|m| !m["content"].as_array().is_some_and(Vec::is_empty));
+            });
         }
         Ok(unknown)
     }
@@ -518,6 +552,35 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .clone()
+        );
+    }
+}
+
+#[cfg(test)]
+mod advisor_tests {
+    use super::*;
+    #[tokio::test]
+    async fn foreign_nested_advisor_does_not_destroy_ordinary_tool_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ClaudeState::Local(Arc::new(
+            BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+        ));
+        let cancel = CancellationToken::new();
+        store
+            .remember_advisor("shared", "foreign", &cancel)
+            .await
+            .unwrap();
+        let mut body = json!({"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"shared","name":"ordinary","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"shared","content":[{"type":"text","text":"keep"},{"type":"advisor_redacted_result","data":"secret"}]}]}]});
+        assert!(
+            store
+                .strip_advisors(&mut body, "current", &cancel)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            body["messages"][1]["content"][0]["content"],
+            json!([{"type":"text","text":"keep"}])
         );
     }
 }

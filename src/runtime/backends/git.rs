@@ -507,37 +507,37 @@ impl GitStore {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let name = Self::journal_ref(key, "receipt")?;
-        if let Some(oid) = self.remote_ref(&state.repo, &name)? {
-            let mut options = FetchOptions::new();
-            options.remote_callbacks(self.callbacks());
-            state
-                .repo
-                .find_remote("origin")
-                .map_err(error)?
-                .fetch(&[&format!("{name}:{name}")], Some(&mut options), None)
-                .map_err(error)?;
-            return Ok(Some(
+        for kind in ["receipt", "dispatch"] {
+            let name = Self::journal_ref(key, kind)?;
+            if let Some(oid) = self.remote_ref(&state.repo, &name)? {
+                let mut options = FetchOptions::new();
+                options.remote_callbacks(self.callbacks());
                 state
                     .repo
-                    .find_commit(oid)
+                    .find_remote("origin")
                     .map_err(error)?
-                    .message_bytes()
-                    .to_vec(),
-            ));
+                    .fetch(&[&format!("{name}:{name}")], Some(&mut options), None)
+                    .map_err(error)?;
+                return Ok(Some(
+                    state
+                        .repo
+                        .find_commit(oid)
+                        .map_err(error)?
+                        .message_bytes()
+                        .to_vec(),
+                ));
+            }
         }
         Ok(self
             .remote_ref(&state.repo, &Self::journal_ref(key, "claim")?)?
             .map(|_| b"{\"stage\":\"pending\"}".to_vec()))
     }
-    pub fn refresh_complete(&self, key: &str, receipt: &[u8]) -> Result<()> {
-        if self
+    pub fn refresh_mark_dispatched(&self, key: &str) -> Result<()> {
+        let mut claims = self
             .claims
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .remove(key)
-            .is_none()
-        {
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !claims.contains_key(key) {
             return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
         }
         let _lock = self.lock_file()?;
@@ -545,6 +545,34 @@ impl GitStore {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let name = Self::journal_ref(key, "dispatch")?;
+        if self.remote_ref(&state.repo, &name)?.is_some() {
+            return Err(RuntimeError::Storage(
+                "refresh dispatch marker already exists".into(),
+            ));
+        }
+        self.publish_journal(&state, &name, "{\"stage\":\"dispatched\"}")?;
+        Ok(())
+    }
+    pub fn refresh_complete(&self, key: &str, receipt: &[u8]) -> Result<()> {
+        let mut claims = self
+            .claims
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !claims.contains_key(key) {
+            return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
+        }
+        let _lock = self.lock_file()?;
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let dispatch = Self::journal_ref(key, "dispatch")?;
+        if self.remote_ref(&state.repo, &dispatch)?.is_none() {
+            return Err(RuntimeError::Storage(
+                "refresh claim was not dispatched".into(),
+            ));
+        }
         let name = Self::journal_ref(key, "receipt")?;
         if self.remote_ref(&state.repo, &name)?.is_some() {
             return Err(RuntimeError::Storage(
@@ -557,14 +585,16 @@ impl GitStore {
             std::str::from_utf8(receipt)
                 .map_err(|_| RuntimeError::Invalid("receipt is not UTF-8".into()))?,
         )?;
+        claims.remove(key);
         Ok(())
     }
     pub fn refresh_release_before_send(&self, key: &str) -> Result<()> {
-        let owned = self
+        let mut claims = self
             .claims
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .remove(key)
+            .unwrap_or_else(|poison| poison.into_inner());
+        let owned = *claims
+            .get(key)
             .ok_or_else(|| RuntimeError::Invalid("refresh claim is not owned".into()))?;
         let _lock = self.lock_file()?;
         let state = self
@@ -576,7 +606,7 @@ impl GitStore {
             .is_some()
         {
             return Err(RuntimeError::Storage(
-                "refresh receipt already exists".into(),
+                "refresh claim already completed".into(),
             ));
         }
         let name = Self::journal_ref(key, "claim")?;
@@ -587,11 +617,21 @@ impl GitStore {
         }
         let mut options = PushOptions::new();
         options.remote_callbacks(self.callbacks());
+        let dispatch = Self::journal_ref(key, "dispatch")?;
+        let mut removals = vec![format!(":{name}")];
+        if self.remote_ref(&state.repo, &dispatch)?.is_some() {
+            removals.insert(0, format!(":{dispatch}"));
+        }
         state
             .repo
             .find_remote("origin")
             .map_err(error)?
-            .push(&[&format!(":{name}")], Some(&mut options))
-            .map_err(error)
+            .push(
+                &removals.iter().map(String::as_str).collect::<Vec<_>>(),
+                Some(&mut options),
+            )
+            .map_err(error)?;
+        claims.remove(key);
+        Ok(())
     }
 }

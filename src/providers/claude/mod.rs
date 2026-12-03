@@ -836,6 +836,9 @@ impl ClaudeProvider {
         credential: Arc<CredentialSnapshot>,
         cancel: CancellationToken,
     ) -> Result<Arc<CredentialSnapshot>, ExecutionError> {
+        if let ClaudeState::Home(client) = &self.state {
+            return client.refresh_credential(credential, &cancel).await;
+        }
         if wire::attr(&credential, "refresh_token").is_empty()
             && wire::attr(&credential, "refreshToken").is_empty()
         {
@@ -968,6 +971,9 @@ impl ClaudeProvider {
         credential: Arc<CredentialSnapshot>,
         cancel: CancellationToken,
     ) -> Result<Arc<CredentialSnapshot>, ExecutionError> {
+        if let ClaudeState::Home(client) = &self.state {
+            return client.refresh_credential(credential, &cancel).await;
+        }
         if !wire::oauth(&credential) {
             return Ok(credential);
         }

@@ -258,8 +258,9 @@ impl PostgresStore {
                     .unwrap_or_else(|| b"{\"stage\":\"pending\"}".to_vec())
             }))
     }
-    pub async fn refresh_complete(&self, key: &str, receipt: &[u8]) -> Result<()> {
-        if !self.claims.lock().await.remove(key) {
+    pub async fn refresh_mark_dispatched(&self, key: &str) -> Result<()> {
+        let mut claims = self.claims.lock().await;
+        if !claims.contains(key) {
             return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
         }
         let count = self
@@ -271,19 +272,20 @@ impl PostgresStore {
                     "UPDATE {} SET receipt=$2 WHERE id=$1 AND receipt IS NULL",
                     self.table("auth_store_refresh_journal")
                 ),
-                &[&key, &receipt],
+                &[&key, &b"{\"stage\":\"dispatched\"}".as_slice()],
             )
             .await
             .map_err(error)?;
         if count != 1 {
             return Err(RuntimeError::Storage(
-                "refresh receipt already completed or claim missing".into(),
+                "refresh claim missing or already dispatched".into(),
             ));
         }
         Ok(())
     }
-    pub async fn refresh_release_before_send(&self, key: &str) -> Result<()> {
-        if !self.claims.lock().await.remove(key) {
+    pub async fn refresh_complete(&self, key: &str, receipt: &[u8]) -> Result<()> {
+        let mut claims = self.claims.lock().await;
+        if !claims.contains(key) {
             return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
         }
         let count = self
@@ -292,10 +294,10 @@ impl PostgresStore {
             .await
             .execute(
                 &format!(
-                    "DELETE FROM {} WHERE id=$1 AND receipt IS NULL",
+                    "UPDATE {} SET receipt=$2 WHERE id=$1 AND receipt=$3",
                     self.table("auth_store_refresh_journal")
                 ),
-                &[&key],
+                &[&key, &receipt, &b"{\"stage\":\"dispatched\"}".as_slice()],
             )
             .await
             .map_err(error)?;
@@ -304,6 +306,33 @@ impl PostgresStore {
                 "refresh receipt already completed or claim missing".into(),
             ));
         }
+        claims.remove(key);
+        Ok(())
+    }
+    pub async fn refresh_release_before_send(&self, key: &str) -> Result<()> {
+        let mut claims = self.claims.lock().await;
+        if !claims.contains(key) {
+            return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
+        }
+        let count = self
+            .client
+            .lock()
+            .await
+            .execute(
+                &format!(
+                    "DELETE FROM {} WHERE id=$1 AND (receipt IS NULL OR receipt=$2)",
+                    self.table("auth_store_refresh_journal")
+                ),
+                &[&key, &b"{\"stage\":\"dispatched\"}".as_slice()],
+            )
+            .await
+            .map_err(error)?;
+        if count != 1 {
+            return Err(RuntimeError::Storage(
+                "refresh claim completed or missing".into(),
+            ));
+        }
+        claims.remove(key);
         Ok(())
     }
 }

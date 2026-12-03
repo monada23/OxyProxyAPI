@@ -598,10 +598,11 @@ impl HomeClient {
             }
             result
         });
-        ready();
         let processing = async {
             self.finish_rebalance(&cancel).await?;
+            ready();
             loop { tokio::select! {
+                biased;
                 _ = cancel.cancelled() => return Ok(()),
                 _ = tokio::time::sleep_until(report_at) => {if let Err(error)=self.report_latency(chrono::Utc::now(),&cancel).await{tracing::debug!(%error,"Home latency report failed");}report_at=tokio::time::Instant::now()+Duration::from_secs(60);},
                 frame = receiver.recv() => {

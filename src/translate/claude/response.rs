@@ -110,15 +110,22 @@ impl ResponseState {
     ) -> Self {
         let mut restored_names = BTreeMap::new();
         if let Ok(value) = serde_json::from_slice::<Value>(&original) {
-            for tool in array(&value["tools"]) {
-                let name = tool
-                    .pointer("/function/name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_else(|| text(&tool["name"]));
-                if !name.is_empty() {
-                    restored_names
-                        .entry(sanitize_name(name))
-                        .or_insert_with(|| name.to_owned());
+            if source == "openai-response" {
+                restored_names = super::responses_tools::response_name_map(
+                    &value,
+                    super::client_tool_search_enabled(),
+                );
+            } else {
+                for tool in array(&value["tools"]) {
+                    let name = tool
+                        .pointer("/function/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_else(|| text(&tool["name"]));
+                    if !name.is_empty() {
+                        restored_names
+                            .entry(sanitize_name(name))
+                            .or_insert_with(|| name.to_owned());
+                    }
                 }
             }
         }

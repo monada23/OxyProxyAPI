@@ -303,3 +303,25 @@ async fn native_loopback_execute_gzip_usage_and_custom_count() {
     );
     server.abort();
 }
+
+#[test]
+fn advanced_responses_requests_match_go() {
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "fixtures/compat/claude/advanced_requests.json"
+    ))
+    .unwrap();
+    for fixture in fixtures.as_array().unwrap() {
+        let actual = claude::translate_request_with_options(
+            "openai-response",
+            "claude-test",
+            Bytes::from(fixture["input"].to_string()),
+            true,
+            &context("openai-response"),
+            None,
+            false,
+        )
+        .unwrap();
+        let actual: Value = serde_json::from_slice(&actual.body).unwrap();
+        assert_eq!(actual, fixture["output"], "{}", fixture["name"]);
+    }
+}

@@ -38,7 +38,12 @@ async fn postgres_roundtrip_native_schema() {
         store.refresh_read(&key).await.unwrap().unwrap(),
         br#"{"stage":"pending"}"#
     );
-    let receipt = br#"{"access_token":"next"}"#;
+    store.refresh_mark_dispatched(&key).await.unwrap();
+    assert_eq!(
+        store.refresh_read(&key).await.unwrap().unwrap(),
+        br#"{"stage":"dispatched"}"#
+    );
+    let receipt = br#"{"value":{"access_token":"next"}}"#;
     store.refresh_complete(&key, receipt).await.unwrap();
     assert_eq!(store.refresh_read(&key).await.unwrap().unwrap(), receipt);
     let (client, connection) = config

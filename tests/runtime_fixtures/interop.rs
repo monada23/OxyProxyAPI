@@ -229,13 +229,18 @@ async fn s3_real_http_conditionals_mirror_and_refresh_journal() {
         store.refresh_read(&key).await.unwrap().unwrap(),
         br#"{"stage":"pending"}"#
     );
+    store.refresh_mark_dispatched(&key).await.unwrap();
+    assert_eq!(
+        store.refresh_read(&key).await.unwrap().unwrap(),
+        br#"{"stage":"dispatched"}"#
+    );
     store
-        .refresh_complete(&key, br#"{"stage":"complete"}"#)
+        .refresh_complete(&key, br#"{"value":{"stage":"complete"}}"#)
         .await
         .unwrap();
     assert_eq!(
         store.refresh_read(&key).await.unwrap().unwrap(),
-        br#"{"stage":"complete"}"#
+        br#"{"value":{"stage":"complete"}}"#
     );
     store.bootstrap(None).await.unwrap();
     assert_eq!(

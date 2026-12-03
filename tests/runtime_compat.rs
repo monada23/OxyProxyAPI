@@ -64,20 +64,20 @@ async fn refresh_preserves_unknown_and_rejects_stale() {
     assert_eq!(refreshed.metadata["siwc"]["secret"], "preserved");
     assert_eq!(refreshed.metadata["access_token"], "new");
 }
-#[test]
-fn refresh_journal_crash_claim_never_replays() {
+#[tokio::test]
+async fn refresh_journal_crash_claim_never_replays() {
     let root = tempfile::tempdir().unwrap();
     let key = "a".repeat(64);
     let journal = RefreshJournal::open(root.path().into()).unwrap();
-    assert!(journal.claim(&key).unwrap());
+    assert!(journal.claim(&key).await.unwrap());
     drop(journal);
     let journal = RefreshJournal::open(root.path().into()).unwrap();
-    assert!(!journal.claim(&key).unwrap());
+    assert!(!journal.claim(&key).await.unwrap());
     assert_eq!(
-        journal.read(&key).unwrap().unwrap(),
+        journal.read(&key).await.unwrap().unwrap(),
         b"{\"stage\":\"pending\"}"
     );
-    assert!(journal.release_before_send(&key).is_err());
+    assert!(journal.release_before_send(&key).await.is_err());
 }
 #[test]
 fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
@@ -378,6 +378,7 @@ fn git_actual_bare_remote_selected_paths_and_journal() {
     let key = "b".repeat(64);
     assert!(store.refresh_claim(&key).unwrap());
     assert!(!store.refresh_claim(&key).unwrap());
+    store.refresh_mark_dispatched(&key).unwrap();
     store
         .refresh_complete(&key, b"{\"access_token\":\"rotated\"}")
         .unwrap();
@@ -438,6 +439,12 @@ fn realtime_public_ip_filter_unmaps_ipv4_mapped_ipv6() {
         );
     }
 }
+#[path = "runtime_fixtures/certificate.rs"]
+mod certificate_interop;
+#[path = "runtime_fixtures/home_refresh.rs"]
+mod home_refresh_interop;
+#[path = "runtime_fixtures/journal.rs"]
+mod journal_interop;
 #[path = "runtime_fixtures/lifecycle.rs"]
 mod lifecycle_interop;
 #[path = "runtime_fixtures/wsrelay.rs"]

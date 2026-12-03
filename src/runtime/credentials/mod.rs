@@ -1,5 +1,7 @@
+pub mod journal;
 use super::{Result, RuntimeError, atomic_write, private_directory, secure_options};
 use crate::core::CredentialSnapshot;
+pub use journal::{FileJournal, RefreshJournal};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -797,75 +799,5 @@ impl Credentials {
             .get(&path)
             .cloned()
             .ok_or(RuntimeError::StaleCredential)
-    }
-}
-
-pub struct RefreshJournal {
-    directory: PathBuf,
-    owned: Mutex<HashSet<String>>,
-}
-impl RefreshJournal {
-    pub fn open(directory: PathBuf) -> Result<Self> {
-        private_directory(&directory)?;
-        Ok(Self {
-            directory,
-            owned: Mutex::new(HashSet::new()),
-        })
-    }
-    fn path(&self, key: &str) -> Result<PathBuf> {
-        if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(RuntimeError::Invalid("invalid refresh journal key".into()));
-        }
-        Ok(self.directory.join(key))
-    }
-    pub fn claim(&self, key: &str) -> Result<bool> {
-        use std::io::Write;
-        let path = self.path(key)?;
-        match secure_options().create_new(true).write(true).open(path) {
-            Ok(mut file) => {
-                file.write_all(b"{\"stage\":\"pending\"}")?;
-                file.sync_all()?;
-                std::fs::File::open(&self.directory)?.sync_all()?;
-                self.owned
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .insert(key.into());
-                Ok(true)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-            Err(error) => Err(error.into()),
-        }
-    }
-    pub fn read(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        match std::fs::read(self.path(key)?) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-    pub fn complete(&self, key: &str, receipt: &[u8]) -> Result<()> {
-        if !self
-            .owned
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .remove(key)
-        {
-            return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
-        }
-        let _: Value = serde_json::from_slice(receipt)?;
-        atomic_write(&self.path(key)?, receipt)
-    }
-    pub fn release_before_send(&self, key: &str) -> Result<()> {
-        if !self
-            .owned
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .remove(key)
-        {
-            return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
-        }
-        std::fs::remove_file(self.path(key)?)?;
-        std::fs::File::open(&self.directory)?.sync_all()?;
-        Ok(())
     }
 }
