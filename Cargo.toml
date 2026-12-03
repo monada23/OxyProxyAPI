@@ -7,7 +7,7 @@ license = "MIT"
 description = "Rust implementation of the CLIProxyAPI wire and configuration contracts"
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "multipart", "tokio", "ws", "query"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "multipart", "tokio", "ws", "query", "original-uri"] }
 async-trait = { version = "0.1", default-features = false }
 async-compression = { version = "=0.4.54", default-features = false, features = ["tokio", "gzip"] }
 base64 = { version = "0.22", default-features = false, features = ["std"] }

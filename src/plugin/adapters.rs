@@ -1,30 +1,47 @@
-use std::sync::Arc;
-use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 use super::{NativePlugin, PluginError, PluginRegistration};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 pub struct PluginAdapter {
     pub native: NativePlugin,
     pub registration: PluginRegistration,
 }
 impl PluginAdapter {
-    pub async fn register(native: NativePlugin, cancellation: CancellationToken, yaml: &[u8]) -> Result<Arc<Self>, PluginError> {
+    pub async fn register(
+        native: NativePlugin,
+        cancellation: CancellationToken,
+        yaml: &[u8],
+    ) -> Result<Arc<Self>, PluginError> {
         let registration = native.register(cancellation, yaml).await?;
-        Ok(Arc::new(Self { native, registration }))
+        Ok(Arc::new(Self {
+            native,
+            registration,
+        }))
     }
 
     /// Calls the native capability with the source RPC request shape. Open JSON
     /// retains provider/plugin-owned fields rather than projecting a lossy AST.
-    pub async fn invoke(&self, cancel: CancellationToken, method: &str, mut request: Value) -> Result<Value, PluginError> {
+    pub async fn invoke(
+        &self,
+        cancel: CancellationToken,
+        method: &str,
+        mut request: Value,
+    ) -> Result<Value, PluginError> {
         let capability = match method {
             "model.register" => "model_registrar",
             "model.static" | "model.for_auth" => "model_provider",
-            "auth.identifier" | "auth.parse" | "auth.login.start" | "auth.login.poll" | "auth.refresh" => "auth_provider",
+            "auth.identifier" | "auth.parse" | "auth.login.start" | "auth.login.poll"
+            | "auth.refresh" => "auth_provider",
             "frontend_auth.identifier" | "frontend_auth.authenticate" => "frontend_auth_provider",
             "scheduler.pick" | "scheduler.pick.cancel" => "scheduler",
             "scheduler.continuity" => "scheduler_continuity",
             "model.route" => "model_router",
-            "executor.identifier" | "executor.execute" | "executor.execute_stream" | "executor.count_tokens" | "executor.http_request" => "executor",
+            "executor.identifier"
+            | "executor.execute"
+            | "executor.execute_stream"
+            | "executor.count_tokens"
+            | "executor.http_request" => "executor",
             "request.translate" => "request_translator",
             "request.normalize" => "request_normalizer",
             "request.intercept_before" | "request.intercept_after" => "request_interceptor",
@@ -39,59 +56,166 @@ impl PluginAdapter {
             "usage.handle" => "usage_plugin",
             "command_line.register" | "command_line.execute" => "command_line_plugin",
             "management.register" | "management.handle" => "management_api",
-            "quota.identifier" | "quota.describe" | "quota.fetch" | "quota.reset" => "quota_provider",
+            "quota.identifier" | "quota.describe" | "quota.fetch" | "quota.reset" => {
+                "quota_provider"
+            }
             "plugin.quiesce" | "plugin.reconfigure" | "plugin.shutdown" => "",
             _ => return Err(PluginError::Call(format!("unknown plugin method {method}"))),
         };
         let caps = &self.registration.capabilities;
         if !capability.is_empty() && caps.get(capability).and_then(Value::as_bool) != Some(true) {
-            return Err(PluginError::Call(format!("plugin does not declare {capability}")));
+            return Err(PluginError::Call(format!(
+                "plugin does not declare {capability}"
+            )));
         }
         let schema = self.registration.schema_version;
-        let object = request.as_object_mut().ok_or_else(|| PluginError::Call("RPC request must be an object".into()))?;
-        if method == "frontend_auth.authenticate" && schema >= 7 && ["frontend_auth_provider_omit_body", "frontend_auth_omit_body"].into_iter().any(|name| caps.get(name).and_then(Value::as_bool) == Some(true)) {
-            object.remove("Body"); object.remove("DecodedBody");
+        let object = request
+            .as_object_mut()
+            .ok_or_else(|| PluginError::Call("RPC request must be an object".into()))?;
+        if method == "frontend_auth.authenticate"
+            && schema >= 7
+            && [
+                "frontend_auth_provider_omit_body",
+                "frontend_auth_omit_body",
+            ]
+            .into_iter()
+            .any(|name| caps.get(name).and_then(Value::as_bool) == Some(true))
+        {
+            object.remove("Body");
+            object.remove("DecodedBody");
         }
-        if matches!(method, "request.intercept_before" | "request.intercept_after") && schema >= 7 {
-            let flag = if method.ends_with("before") { "request_interceptor_omit_body_before" } else { "request_interceptor_omit_body_after" };
-            if caps.get(flag).and_then(Value::as_bool) == Some(true) { object.remove("Body"); }
+        if matches!(
+            method,
+            "request.intercept_before" | "request.intercept_after"
+        ) && schema >= 7
+        {
+            let flag = if method.ends_with("before") {
+                "request_interceptor_omit_body_before"
+            } else {
+                "request_interceptor_omit_body_after"
+            };
+            if caps.get(flag).and_then(Value::as_bool) == Some(true) {
+                object.remove("Body");
+            }
         }
-        if method == "response.intercept_stream_chunk" && object.get("ChunkIndex").and_then(Value::as_i64).is_some_and(|index| index >= 0) {
-            if schema >= 3 { object.remove("OriginalRequest"); object.remove("RequestBody"); }
-            if schema >= 5 { object.remove("HistoryChunks"); }
+        if method == "response.intercept_stream_chunk"
+            && object
+                .get("ChunkIndex")
+                .and_then(Value::as_i64)
+                .is_some_and(|index| index >= 0)
+        {
+            if schema >= 3 {
+                object.remove("OriginalRequest");
+                object.remove("RequestBody");
+            }
+            if schema >= 5 {
+                object.remove("HistoryChunks");
+            }
         }
-        if method == "websocket.response_event" && schema < 4 { return Err(PluginError::Call("WebSocket observer requires schema 4".into())); }
-        if method == "scheduler.pick" && schema >= 11 && caps.get("scheduler_pick_cancel").and_then(Value::as_bool) == Some(true) {
-            let selection_id = object.entry("SelectionID").or_insert_with(|| Value::String(uuid::Uuid::new_v4().to_string())).clone();
+        if method == "websocket.response_event" && schema < 4 {
+            return Err(PluginError::Call(
+                "WebSocket observer requires schema 4".into(),
+            ));
+        }
+        if method == "scheduler.pick"
+            && schema >= 11
+            && caps.get("scheduler_pick_cancel").and_then(Value::as_bool) == Some(true)
+        {
+            let selection_id = object
+                .entry("SelectionID")
+                .or_insert_with(|| Value::String(uuid::Uuid::new_v4().to_string()))
+                .clone();
             let plugin_meta = object.get("Plugin").cloned().unwrap_or(Value::Null);
             let native = self.native.clone();
             let watched = cancel.clone();
             let notifier = tokio::spawn(async move {
                 watched.cancelled().await;
-                let notification = json!({"Plugin":plugin_meta,"SelectionID":selection_id,"Reason":"canceled"});
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), native.rpc::<Value>(CancellationToken::new(), "scheduler.pick.cancel", &notification)).await;
+                let notification =
+                    json!({"Plugin":plugin_meta,"SelectionID":selection_id,"Reason":"canceled"});
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    native.rpc::<Value>(
+                        CancellationToken::new(),
+                        "scheduler.pick.cancel",
+                        &notification,
+                    ),
+                )
+                .await;
             });
             let result = self.native.rpc(cancel.clone(), method, &request).await;
-            if !cancel.is_cancelled() { notifier.abort(); }
+            if !cancel.is_cancelled() {
+                notifier.abort();
+            }
             return result;
         }
         self.native.rpc(cancel, method, &request).await
     }
 
-    pub async fn execute_stream(&self, bridge: &Arc<super::stream::StreamBridge>, cancel: CancellationToken, request: Value) -> Result<super::stream::PluginStream, PluginError> {
-        if self.registration.capabilities.get("executor").and_then(Value::as_bool) != Some(true) { return Err(PluginError::Call("plugin does not declare executor".into())); }
+    pub async fn execute_stream(
+        &self,
+        bridge: &Arc<super::stream::StreamBridge>,
+        cancel: CancellationToken,
+        request: Value,
+    ) -> Result<super::stream::PluginStream, PluginError> {
+        if self
+            .registration
+            .capabilities
+            .get("executor")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(PluginError::Call("plugin does not declare executor".into()));
+        }
         bridge.execute_stream(&self.native, cancel, request).await
     }
 
-    pub async fn patch_body(&self, cancel: CancellationToken, before: bool, body: &[u8]) -> Result<Value, PluginError> {
-        let flags = if before { ["request_body_patcher_before", "request_interceptor_patch_body_before"] } else { ["request_body_patcher_after", "request_interceptor_patch_body_after"] };
-        if self.registration.schema_version < 8 || !flags.into_iter().any(|flag| self.registration.capabilities.get(flag).and_then(Value::as_bool) == Some(true)) {
-            return Err(PluginError::Call("plugin does not declare body patch capability".into()));
+    pub async fn patch_body(
+        &self,
+        cancel: CancellationToken,
+        before: bool,
+        body: &[u8],
+    ) -> Result<Value, PluginError> {
+        let flags = if before {
+            [
+                "request_body_patcher_before",
+                "request_interceptor_patch_body_before",
+            ]
+        } else {
+            [
+                "request_body_patcher_after",
+                "request_interceptor_patch_body_after",
+            ]
+        };
+        if self.registration.schema_version < 8
+            || !flags.into_iter().any(|flag| {
+                self.registration
+                    .capabilities
+                    .get(flag)
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            })
+        {
+            return Err(PluginError::Call(
+                "plugin does not declare body patch capability".into(),
+            ));
         }
-        let method = if before { "request.patch_body_before" } else { "request.patch_body_after" };
+        let method = if before {
+            "request.patch_body_before"
+        } else {
+            "request.patch_body_after"
+        };
         let response = self.native.call(cancel, method, body).await?;
         let envelope: super::RpcEnvelope = serde_json::from_slice(&response)?;
-        if !envelope.ok { return Err(envelope.error.unwrap_or_else(|| super::RpcError { code: "plugin_error".into(), message: "plugin returned an error".into(), ..super::RpcError::default() }).into()); }
+        if !envelope.ok {
+            return Err(envelope
+                .error
+                .unwrap_or_else(|| super::RpcError {
+                    code: "plugin_error".into(),
+                    message: "plugin returned an error".into(),
+                    ..super::RpcError::default()
+                })
+                .into());
+        }
         Ok(envelope.result.unwrap_or(Value::Null))
     }
 }

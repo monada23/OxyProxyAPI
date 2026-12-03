@@ -1,4 +1,10 @@
-use std::{io, pin::Pin, sync::Arc, task::{Context, Poll}, time::Instant};
+use std::{
+    io,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::Instant,
+};
 
 use axum::body::Body;
 use bytes::Bytes;
@@ -8,8 +14,16 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::{Admission, AttemptOutcome, AttemptStart, CredentialLease, ExecutionError, ExecutionObservation, ExecutionResponse, PreparedExecution, RequestContext, Settlement, UsageRecord};
-use crate::{providers::ProviderExecutor, runtime::{RuntimeError, RuntimeTasks}, scheduler::Scheduler, store::{PriceBook, Store, StoreError}};
+use super::{
+    Admission, AttemptOutcome, AttemptStart, CredentialLease, ExecutionError, ExecutionObservation,
+    ExecutionResponse, PreparedExecution, RequestContext, Settlement, UsageRecord,
+};
+use crate::{
+    providers::ProviderExecutor,
+    runtime::{RuntimeError, RuntimeTasks},
+    scheduler::Scheduler,
+    store::{PriceBook, Store, StoreError},
+};
 
 const BODY_CAPACITY: usize = 16;
 
@@ -40,11 +54,20 @@ impl ExecutionTask {
     ) -> Result<Self, StoreError> {
         let accounting = match ledger {
             Some((store, admission)) => {
-                if context.key_id != Some(admission.key_id) || context.request_id != admission.request_id {
+                if context.key_id != Some(admission.key_id)
+                    || context.request_id != admission.request_id
+                {
                     return Err(StoreError::Conflict("admission_mismatch".into()));
                 }
                 let prices = store.price_book().await?;
-                let pricing_revision = prices.find(&lease.credential.provider, &prepared.upstream_model, &prepared.service_tier, &prepared.operation).map(|price| (price.id, price.revision));
+                let pricing_revision = prices
+                    .find(
+                        &lease.credential.provider,
+                        &prepared.upstream_model,
+                        &prepared.service_tier,
+                        &prepared.operation,
+                    )
+                    .map(|price| (price.id, price.revision));
                 let attempt = AttemptStart {
                     attempt_id: Uuid::new_v4(),
                     admission,
@@ -57,14 +80,28 @@ impl ExecutionTask {
                     pricing_revision,
                     now: chrono::Utc::now().timestamp(),
                 };
-                store.start_attempt_with_prices(attempt.clone(), prices.clone()).await?;
-                Some(Accounting { store, attempt, prices, execution_id: Uuid::new_v4() })
+                store
+                    .start_attempt_with_prices(attempt.clone(), prices.clone())
+                    .await?;
+                Some(Accounting {
+                    store,
+                    attempt,
+                    prices,
+                    execution_id: Uuid::new_v4(),
+                })
             }
             None if context.key_id.is_some() => return Err(StoreError::Closed),
             None => None,
         };
         let observation = prepared.observation.get_or_insert_default().clone();
-        Ok(Self { scheduler, lease, context, observation, accounting, count_tokens: prepared.operation.as_ref() == "count_tokens" })
+        Ok(Self {
+            scheduler,
+            lease,
+            context,
+            observation,
+            accounting,
+            count_tokens: prepared.operation.as_ref() == "count_tokens",
+        })
     }
 
     pub async fn execute(
@@ -78,7 +115,11 @@ impl ExecutionTask {
         let shutdown = tasks.cancel.clone();
         let (reply, response) = oneshot::channel();
         tasks.spawn(self.run(provider, prepared, cancel, shutdown, reply));
-        let result = response.await.unwrap_or_else(|_| Err(task_error("execution task stopped before returning response headers")));
+        let result = response.await.unwrap_or_else(|_| {
+            Err(task_error(
+                "execution task stopped before returning response headers",
+            ))
+        });
         let _ = guard.disarm();
         result
     }
@@ -91,7 +132,12 @@ impl ExecutionTask {
         shutdown: CancellationToken,
         reply: oneshot::Sender<Result<ExecutionResponse, ExecutionError>>,
     ) -> crate::runtime::Result<()> {
-        let execution = provider.execute(prepared, self.lease.credential.clone(), self.context.clone(), cancel.clone());
+        let execution = provider.execute(
+            prepared,
+            self.lease.credential.clone(),
+            self.context.clone(),
+            cancel.clone(),
+        );
         tokio::pin!(execution);
         let response = tokio::select! {
             response = &mut execution => response,
@@ -107,7 +153,7 @@ impl ExecutionTask {
                     stream_truncated: error.stream_truncated,
                     transient_rate_limit: error.transient_rate_limit,
                     accepted: error.accepted,
-                    error_message: Some(Arc::from(error.message.as_str())),
+                    error_message: Some(Arc::from(&*error.message)),
                     ..Default::default()
                 };
                 let settlement = self.finish(outcome).await;
@@ -117,7 +163,10 @@ impl ExecutionTask {
             Ok(response) => {
                 let mut input = response.body.into_data_stream();
                 let (sender, receiver) = mpsc::channel(BODY_CAPACITY);
-                let response_body = ForwardedBody { receiver, cancel: cancel.clone() };
+                let response_body = ForwardedBody {
+                    receiver,
+                    cancel: cancel.clone(),
+                };
                 let status = response.status;
                 let _ = reply.send(Ok(ExecutionResponse {
                     status,
@@ -134,7 +183,9 @@ impl ExecutionTask {
                         _ = cancel.cancelled() => break,
                         chunk = input.next() => chunk,
                     };
-                    let Some(chunk) = chunk else { break; };
+                    let Some(chunk) = chunk else {
+                        break;
+                    };
                     let chunk = chunk.map_err(io::Error::other);
                     stream_error |= chunk.is_err();
                     let sent = tokio::select! {
@@ -143,7 +194,9 @@ impl ExecutionTask {
                         _ = cancel.cancelled() => false,
                         sent = sender.send(chunk) => sent.is_ok(),
                     };
-                    if !sent || stream_error { break; }
+                    if !sent || stream_error {
+                        break;
+                    }
                 }
                 drop(input);
                 let outcome = AttemptOutcome {
@@ -172,8 +225,13 @@ impl ExecutionTask {
         let result = if let Some(accounting) = self.accounting {
             let attempt = accounting.attempt;
             let completed_at = chrono::Utc::now().timestamp();
-            let mut records = Vec::with_capacity(observed.additional.len() + usize::from(observed.terminal && observed.primary_detail.is_some()));
-            if observed.terminal && let Some(detail) = observed.primary_detail {
+            let mut records = Vec::with_capacity(
+                observed.additional.len()
+                    + usize::from(observed.terminal && observed.primary_detail.is_some()),
+            );
+            if observed.terminal
+                && let Some(detail) = observed.primary_detail
+            {
                 records.push(UsageRecord {
                     execution_id: accounting.execution_id,
                     parent_attempt_id: attempt.attempt_id,
@@ -193,7 +251,15 @@ impl ExecutionTask {
                 });
             }
             for usage in observed.additional {
-                let pricing_revision = accounting.prices.find(&attempt.provider, &usage.model, &usage.service_tier, &usage.operation).map(|price| (price.id, price.revision));
+                let pricing_revision = accounting
+                    .prices
+                    .find(
+                        &attempt.provider,
+                        &usage.model,
+                        &usage.service_tier,
+                        &usage.operation,
+                    )
+                    .map(|price| (price.id, price.revision));
                 records.push(UsageRecord {
                     execution_id: usage.execution_id,
                     parent_attempt_id: attempt.attempt_id,
@@ -212,16 +278,23 @@ impl ExecutionTask {
                     detail: usage.detail,
                 });
             }
-            accounting.store.settle(Settlement {
-                attempt_id: attempt.attempt_id,
-                key_id: attempt.admission.key_id,
-                records,
-                completed_at,
-                accepted: outcome.accepted,
-                failed: !outcome.success,
-            }).await.map_err(|error| RuntimeError::Storage(error.to_string()))
-        } else { Ok(()) };
-        self.scheduler.complete_at(self.lease, outcome, Instant::now());
+            accounting
+                .store
+                .settle(Settlement {
+                    attempt_id: attempt.attempt_id,
+                    key_id: attempt.admission.key_id,
+                    records,
+                    completed_at,
+                    accepted: outcome.accepted,
+                    failed: !outcome.success,
+                })
+                .await
+                .map_err(|error| RuntimeError::Storage(error.to_string()))
+        } else {
+            Ok(())
+        };
+        self.scheduler
+            .complete_at(self.lease, outcome, Instant::now());
         result
     }
 }
@@ -237,7 +310,9 @@ impl Stream for ForwardedBody {
     }
 }
 impl Drop for ForwardedBody {
-    fn drop(&mut self) { self.cancel.cancel(); }
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 fn task_error(message: &str) -> ExecutionError {

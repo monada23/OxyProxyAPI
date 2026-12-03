@@ -33,12 +33,31 @@ impl ExecutionObservation {
     }
 
     pub fn replace_primary_detail(&self, detail: Value) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).primary_detail = Some(detail);
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .primary_detail = Some(detail);
     }
 
-    pub fn publish_additional(&self, model: Arc<str>, service_tier: Arc<str>, operation: Arc<str>, detail: Value) -> Uuid {
+    pub fn publish_additional(
+        &self,
+        model: Arc<str>,
+        service_tier: Arc<str>,
+        operation: Arc<str>,
+        detail: Value,
+    ) -> Uuid {
         let execution_id = Uuid::new_v4();
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).additional.push(AdditionalUsage { execution_id, model, service_tier, operation, detail });
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .additional
+            .push(AdditionalUsage {
+                execution_id,
+                model,
+                service_tier,
+                operation,
+                detail,
+            });
         execution_id
     }
 

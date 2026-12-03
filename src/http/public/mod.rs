@@ -1,13 +1,13 @@
 pub mod completions;
 pub mod errors;
 pub mod models;
-pub mod sse;
 pub mod responses;
+pub mod sse;
 
+use super::common::json_response;
 use axum::{Router, body::Body, response::Response, routing::get};
 use http::StatusCode;
 use serde_json::json;
-use super::common::json_response;
 
 pub fn basic_routes() -> Router {
     Router::new()

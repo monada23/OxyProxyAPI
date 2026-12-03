@@ -2,12 +2,19 @@ pub mod execution;
 mod observation;
 pub use observation::{AdditionalUsage, ExecutionObservation, ObservedUsage};
 
-use std::{collections::{BTreeMap, HashSet}, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::{Duration, Instant}};
 use axum::body::Body;
 use bytes::Bytes;
 use http::{HeaderMap, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 pub type ProviderId = Arc<str>;
@@ -162,7 +169,7 @@ pub struct ExecutionResponse {
 #[error("{message}")]
 pub struct ExecutionError {
     pub status: StatusCode,
-    pub message: String,
+    pub message: Box<str>,
     pub body: Bytes,
     pub headers: HeaderMap,
     pub retry_after: Option<Duration>,

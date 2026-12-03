@@ -1,27 +1,48 @@
-use std::ops::DerefMut;
-use http_body_util::BodyExt;
 use super::{ClientKey, Transport, TransportError, TransportRequest, TransportResponse};
 use axum::body::Body;
 use http::{HeaderMap, Method, StatusCode};
+use http_body_util::BodyExt;
+use std::ops::DerefMut;
 use tokio_util::sync::CancellationToken;
 use wreq::header::OrigHeaderMap;
 
 pub enum WebSocketUpgrade {
-    Connected { socket: wreq::ws::WebSocket, headers: HeaderMap },
+    Connected {
+        socket: wreq::ws::WebSocket,
+        headers: HeaderMap,
+    },
     Rejected(TransportResponse),
 }
 
 impl Transport {
-    pub async fn websocket(&self, request: TransportRequest, cancel: CancellationToken) -> Result<WebSocketUpgrade, TransportError> {
+    pub async fn websocket(
+        &self,
+        request: TransportRequest,
+        cancel: CancellationToken,
+    ) -> Result<WebSocketUpgrade, TransportError> {
         if request.method != Method::GET || !request.body.is_empty() {
-            return Err(TransportError::Invalid("WebSocket HTTP/1 handshake requires GET and an empty body".into()));
+            return Err(TransportError::Invalid(
+                "WebSocket HTTP/1 handshake requires GET and an empty body".into(),
+            ));
         }
-        let profile = request.tls.as_ref().map_or(request.profile, |tls| tls.profile);
-        let client = self.client(ClientKey { profile, proxy: request.proxy, tls: request.tls, pool: request.pool })?;
+        let profile = request
+            .tls
+            .as_ref()
+            .map_or(request.profile, |tls| tls.profile);
+        let client = self.client(ClientKey {
+            profile,
+            proxy: request.proxy,
+            tls: request.tls,
+            pool: request.pool,
+        })?;
         let mut ordered = OrigHeaderMap::new();
-        for name in request.ordered_headers { ordered.insert(name); }
+        for name in request.ordered_headers {
+            ordered.insert(name);
+        }
         let mut builder = client.websocket(request.uri).headers(request.headers);
-        if !ordered.is_empty() { builder = builder.orig_headers(ordered); }
+        if !ordered.is_empty() {
+            builder = builder.orig_headers(ordered);
+        }
         let timeout = request.timeout.or(self.config.request_timeout);
         tokio::select! {
             biased;

@@ -7,21 +7,32 @@ pub struct SseDecoder {
 }
 
 impl SseDecoder {
-    pub fn push(&mut self, bytes: &[u8]) { self.pending.extend_from_slice(bytes); }
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.pending.extend_from_slice(bytes);
+    }
 
     pub fn next_frame(&mut self) -> Option<Bytes> {
         while self.scan < self.pending.len() {
             let i = self.scan;
             let remaining = &self.pending[i..];
-            let delimiter = if remaining.starts_with(b"\n\n") { 2 }
-                else if remaining.starts_with(b"\r\n\r\n") { 4 }
-                else if remaining.starts_with(b"\r\r") { 2 }
-                else { 0 };
+            let delimiter = if remaining.starts_with(b"\n\n") {
+                2
+            } else if remaining.starts_with(b"\r\n\r\n") {
+                4
+            } else if remaining.starts_with(b"\r\r") {
+                2
+            } else {
+                0
+            };
             if delimiter != 0 {
                 self.scan = 0;
-                return Some(self.pending.split_to(i+delimiter).freeze());
+                return Some(self.pending.split_to(i + delimiter).freeze());
             }
-            if (remaining[0] == b'\r' && remaining.len() < 4 && b"\r\n\r\n".starts_with(remaining)) || remaining == b"\n" { return None; }
+            if (remaining[0] == b'\r' && remaining.len() < 4 && b"\r\n\r\n".starts_with(remaining))
+                || remaining == b"\n"
+            {
+                return None;
+            }
             self.scan += 1;
         }
         None
@@ -39,7 +50,9 @@ pub fn event_data(frame: &[u8]) -> Vec<u8> {
     for line in frame.split(|b| *b == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         if let Some(value) = line.strip_prefix(b"data:") {
-            if !first { data.push(b'\n'); }
+            if !first {
+                data.push(b'\n');
+            }
             data.extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
             first = false;
         }
