@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  contracts:
+    name: Build and contract tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential clang cmake libclang-dev perl pkg-config
+
+      - name: Set up pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Build package and run consumer contracts
+        run: >-
+          cargo test --locked
+          --test compat_config
+          --test compat_management
+          --test compat_protocols
+          --test scheduler_contract
+          --test key_groups
+          --test key_quota
+          --test public_quota_acceptance
