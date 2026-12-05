@@ -41,7 +41,10 @@ impl Config {
     }
 
     /// Project only the first document's identity; keep disk bytes and their ETag untouched.
-    pub fn project_server_id(bytes: &[u8], fallback: &str) -> Result<(Vec<u8>, String), ConfigError> {
+    pub fn project_server_id(
+        bytes: &[u8],
+        fallback: &str,
+    ) -> Result<(Vec<u8>, String), ConfigError> {
         super::stream::project_server_id(bytes, fallback)
     }
 
@@ -72,7 +75,16 @@ impl Config {
                     fields.get(key)
                 }
                 None if value.is_some() => None,
-                _ => return Err(ConfigError::InvalidConfig(if value.is_none() { "not_found" } else { "invalid_path" }.into())),
+                _ => {
+                    return Err(ConfigError::InvalidConfig(
+                        if value.is_none() {
+                            "not_found"
+                        } else {
+                            "invalid_path"
+                        }
+                        .into(),
+                    ));
+                }
             };
         }
         if value.is_none() && target.is_none() {
@@ -87,7 +99,11 @@ impl Config {
         let edited = if merge && let Some(update) = update.as_ref() {
             super::stream::patch_v8(projected, path, target.unwrap_or(&Value::Null), update)?
         } else {
-            let path = if value.is_none() { &path[..delete_depth] } else { path };
+            let path = if value.is_none() {
+                &path[..delete_depth]
+            } else {
+                path
+            };
             Self::edit_management(&projected, path, update.as_ref(), false)?
         };
         let bytes = Self::prepare_v8_management(&edited)?;
@@ -485,34 +501,65 @@ pub(super) const KEY_FAMILIES: [(&str, &str); 8] = [
 ];
 
 const GROUP_FIELDS: [&str; 10] = [
-    "priority", "prefix", "proxy-url", "headers", "models", "excluded-models",
-    "disable-cooling", "request-retry", "request-scoped-errors", "connection-pool",
+    "priority",
+    "prefix",
+    "proxy-url",
+    "headers",
+    "models",
+    "excluded-models",
+    "disable-cooling",
+    "request-retry",
+    "request-scoped-errors",
+    "connection-pool",
 ];
 
 pub(super) fn group_legacy_keys(keys: &Value, provider: &str) -> Value {
-    Value::Array(keys.as_array().into_iter().flatten().enumerate().map(|(index, entry)| {
-        let mut key = entry.as_object().cloned().unwrap_or_default();
-        if provider == "openai-compatibility" {
-            let entries = key.remove("api-key-entries").unwrap_or_else(|| Value::Array(Vec::new()));
-            key.insert("keys".into(), entries);
-            return Value::Object(key);
-        }
-        let mut group = Map::new();
-        group.insert("name".into(), Value::String(format!("{provider}-{}", index + 1)));
-        let fields: Vec<_> = key.keys().filter(|field| {
-            field.as_str() == "base-url" || GROUP_FIELDS.contains(&field.as_str())
-                || (matches!(provider, "gemini" | "interactions") && field.as_str() == "allow-vertex-signatures")
-        }).cloned().collect();
-        for field in fields {
-            group.insert(field.clone(), key.remove(&field).expect("existing group field"));
-        }
-        group.insert("keys".into(), Value::Array(vec![Value::Object(key)]));
-        Value::Object(group)
-    }).collect())
+    Value::Array(
+        keys.as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, entry)| {
+                let mut key = entry.as_object().cloned().unwrap_or_default();
+                if provider == "openai-compatibility" {
+                    let entries = key
+                        .remove("api-key-entries")
+                        .unwrap_or_else(|| Value::Array(Vec::new()));
+                    key.insert("keys".into(), entries);
+                    return Value::Object(key);
+                }
+                let mut group = Map::new();
+                group.insert(
+                    "name".into(),
+                    Value::String(format!("{provider}-{}", index + 1)),
+                );
+                let fields: Vec<_> = key
+                    .keys()
+                    .filter(|field| {
+                        field.as_str() == "base-url"
+                            || GROUP_FIELDS.contains(&field.as_str())
+                            || (matches!(provider, "gemini" | "interactions")
+                                && field.as_str() == "allow-vertex-signatures")
+                    })
+                    .cloned()
+                    .collect();
+                for field in fields {
+                    group.insert(
+                        field.clone(),
+                        key.remove(&field).expect("existing group field"),
+                    );
+                }
+                group.insert("keys".into(), Value::Array(vec![Value::Object(key)]));
+                Value::Object(group)
+            })
+            .collect(),
+    )
 }
 
 fn delete_layout_path(root: &mut Value, path: &[&str]) {
-    let Some(fields) = root.as_object_mut() else { return };
+    let Some(fields) = root.as_object_mut() else {
+        return;
+    };
     if path.len() == 1 {
         fields.remove(path[0]);
     } else if let Some(child) = fields.get_mut(path[0]) {
@@ -528,13 +575,17 @@ pub(super) fn normalize_layout_aliases(root: &mut Value) {
         let parts: Vec<_> = old.split('.').collect();
         if get_path(root, &parts).is_some_and(Value::is_null) {
             for (alias, current) in super::typed::paths("aliases") {
-                if alias.starts_with(&format!("{old}.")) && get_path(root, &current.split('.').collect::<Vec<_>>()).is_none() {
+                if alias.starts_with(&format!("{old}."))
+                    && get_path(root, &current.split('.').collect::<Vec<_>>()).is_none()
+                {
                     set_path(root, &current.split('.').collect::<Vec<_>>(), Value::Null);
                 }
             }
             delete_layout_path(root, &parts);
             for (_, current) in super::typed::paths("paths") {
-                if current.starts_with(&format!("{old}.")) && get_path(root, &current.split('.').collect::<Vec<_>>()).is_none() {
+                if current.starts_with(&format!("{old}."))
+                    && get_path(root, &current.split('.').collect::<Vec<_>>()).is_none()
+                {
                     set_path(root, &current.split('.').collect::<Vec<_>>(), Value::Null);
                 }
             }
@@ -553,7 +604,9 @@ pub(super) fn normalize_layout_aliases(root: &mut Value) {
     for (old, current) in super::typed::paths("shared") {
         let old: Vec<_> = old.split('.').collect();
         let current: Vec<_> = current.split('.').collect();
-        if get_path(root, &old).is_some_and(|value| value.is_null() || value.as_object().is_some_and(Map::is_empty)) {
+        if get_path(root, &old)
+            .is_some_and(|value| value.is_null() || value.as_object().is_some_and(Map::is_empty))
+        {
             if get_path(root, &current).is_none() {
                 set_path(root, &current, Value::Object(Map::new()));
             }
@@ -676,7 +729,7 @@ fn apply_defaults(root: &mut Value) {
         ),
         (
             "remote-management.panel-github-repository",
-            Value::from("https://github.com/router-for-me/Cli-Proxy-API-Management-Center"),
+            Value::from("https://github.com/monada23/OxyProxyAPI-WebUI"),
         ),
         (
             "credential-in-flight",
