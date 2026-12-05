@@ -1,3 +1,6 @@
+mod file;
+pub(crate) use file::serve_file;
+
 use axum::{body::Body, extract::Request, middleware::Next, response::Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
@@ -166,6 +169,28 @@ pub fn filtered_upstream_headers(source: &HeaderMap) -> HeaderMap {
         result.append(name.clone(), value.clone());
     }
     result
+}
+
+pub fn downstream_headers_after_interceptors(
+    base: &HeaderMap,
+    current: &HeaderMap,
+    passthrough: bool,
+) -> HeaderMap {
+    let current = filtered_upstream_headers(current);
+    if passthrough {
+        return current;
+    }
+    let base = filtered_upstream_headers(base);
+    let mut changed = HeaderMap::new();
+    for name in current.keys() {
+        if base.get_all(name).iter().eq(current.get_all(name).iter()) {
+            continue;
+        }
+        for value in current.get_all(name) {
+            changed.append(name.clone(), value.clone());
+        }
+    }
+    changed
 }
 
 pub fn authentication_candidates(

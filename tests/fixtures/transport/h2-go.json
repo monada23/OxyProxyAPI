@@ -1,0 +1,47 @@
+{
+  "header_block": "418c1d665c75267b0f5988b90f4f83458f63b858a4a840e62a3fc4d8321600ff874085f2b4a6b10901785f8b1d75d0620d263d4c7441ea4085f6b503427f017a5c013450839bd9ab7a8dc475a74a6b589418b525812e0f",
+  "headers": [
+    [
+      ":authority",
+      "api.anthropic.com"
+    ],
+    [
+      ":method",
+      "POST"
+    ],
+    [
+      ":path",
+      "/v1/messages?trace=1"
+    ],
+    [
+      ":scheme",
+      "https"
+    ],
+    [
+      "x-first",
+      "x"
+    ],
+    [
+      "content-type",
+      "application/json"
+    ],
+    [
+      "z-last",
+      "z"
+    ],
+    [
+      "content-length",
+      "4"
+    ],
+    [
+      "accept-encoding",
+      "gzip"
+    ],
+    [
+      "user-agent",
+      "Go-http-client/2.0"
+    ]
+  ],
+  "preface": "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a",
+  "settings_frame": "000018040000000000000200000000000400400000000500004000000600a00000"
+}

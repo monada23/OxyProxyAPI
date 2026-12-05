@@ -591,12 +591,7 @@ impl WebSocketResponse {
                     }
                 }
                 // server didn't reply with a protocol
-                (Some(_), None) => {
-                    return Err(Error::upgrade(format!(
-                        "missing protocol: {:?}",
-                        self.protocols
-                    )));
-                }
+                (Some(_), None) => {}
                 // we didn't request any protocols, but got one anyway
                 (None, Some(_)) => {
                     return Err(Error::upgrade(format!("invalid protocol: {protocol:?}")));

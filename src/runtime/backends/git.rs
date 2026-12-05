@@ -147,22 +147,20 @@ impl GitStore {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let branch_ref = format!("refs/heads/{}", state.branch);
-        let advertised = self.remote_ref(&state.repo, &branch_ref)?;
-        if advertised.is_none() && self.config.branch.is_empty() && state.repo.head().is_err() {
-            let mut remote = state.repo.find_remote("origin").map_err(error)?;
-            let connection = remote
-                .connect_auth(Direction::Fetch, Some(self.callbacks()), None)
-                .map_err(error)?;
-            let selected = connection
-                .list()
-                .map_err(error)?
-                .iter()
-                .find(|head| head.name() == "HEAD")
-                .and_then(|head| head.symref_target())
-                .map(str::to_owned);
-            drop(connection);
-            drop(remote);
+        if self.config.branch.trim().is_empty() {
+            let selected = {
+                let mut remote = state.repo.find_remote("origin").map_err(error)?;
+                let connection = remote
+                    .connect_auth(Direction::Fetch, Some(self.callbacks()), None)
+                    .map_err(error)?;
+                connection
+                    .list()
+                    .map_err(error)?
+                    .iter()
+                    .find(|head| head.name() == "HEAD")
+                    .and_then(|head| head.symref_target())
+                    .map(str::to_owned)
+            };
             if let Some(selected) =
                 selected.and_then(|name| name.strip_prefix("refs/heads/").map(str::to_owned))
             {
@@ -187,16 +185,31 @@ impl GitStore {
                     None,
                 )
                 .map_err(error)?;
-            let target = state.repo.find_object(oid, None).map_err(error)?;
-            let head = state.repo.head().ok().and_then(|head| head.target());
-            if head != Some(oid) {
+            let head = state
+                .repo
+                .find_reference(&branch_ref)
+                .ok()
+                .and_then(|head| head.target());
+            let switching = state
+                .repo
+                .head()
+                .ok()
+                .and_then(|head| head.name().ok().map(str::to_owned))
+                .as_deref()
+                != Some(branch_ref.as_str());
+            if head != Some(oid) || switching {
                 if let Some(head) = head {
+                    if !switching && state.repo.graph_descendant_of(head, oid).map_err(error)? {
+                        state.base = Some(oid);
+                        return Ok(());
+                    }
                     if !state.repo.graph_descendant_of(oid, head).map_err(error)? {
                         return Err(RuntimeError::Storage(
                             "Git branch diverged from remote".into(),
                         ));
                     }
                 }
+                let target = state.repo.find_object(oid, None).map_err(error)?;
                 let mut checkout = git2::build::CheckoutBuilder::new();
                 checkout.safe();
                 state
@@ -209,13 +222,24 @@ impl GitStore {
                     .map_err(error)?;
                 state.repo.set_head(&branch_ref).map_err(error)?;
             }
-            drop(target);
             state.base = Some(oid);
-        } else if state.repo.head().is_ok() {
-            return Err(RuntimeError::Storage(
-                "configured remote branch does not exist".into(),
-            ));
         } else {
+            let has_branches = {
+                let mut remote = state.repo.find_remote("origin").map_err(error)?;
+                let connection = remote
+                    .connect_auth(Direction::Fetch, Some(self.callbacks()), None)
+                    .map_err(error)?;
+                connection
+                    .list()
+                    .map_err(error)?
+                    .iter()
+                    .any(|head| head.name().starts_with("refs/heads/"))
+            };
+            if has_branches {
+                return Err(RuntimeError::Storage(
+                    "configured remote branch does not exist".into(),
+                ));
+            }
             state.repo.set_head(&branch_ref).map_err(error)?;
         }
         if self.mirror.config_path.is_file() {
@@ -288,7 +312,7 @@ impl GitStore {
         let mut previous = Vec::new();
         for (relative, bytes) in changes {
             let path = self.mirror.root.join(relative);
-            previous.push((path.clone(), std::fs::read(&path).ok()));
+            previous.push((path.clone(), std::fs::read(&path).ok(), bytes.as_deref()));
             match bytes {
                 Some(bytes) => {
                     atomic_write(&path, bytes)?;
@@ -383,7 +407,10 @@ impl GitStore {
                 Ok(())
             }
             Err(error) => {
-                for (path, bytes) in previous {
+                for (path, bytes, installed) in previous {
+                    if std::fs::read(&path).ok().as_deref() != installed {
+                        continue;
+                    }
                     match bytes {
                         Some(bytes) => {
                             atomic_write(&path, &bytes)?;
@@ -411,6 +438,17 @@ impl GitStore {
             "Update auth credentials",
         )
     }
+    pub fn save_auth_bytes(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.mirror.auth_path(name)?;
+        let value: Value = serde_json::from_slice(bytes)?;
+        if !value.is_object() {
+            return Err(RuntimeError::Invalid("credential must be an object".into()));
+        }
+        self.save_paths(
+            &[(Path::new("auths").join(name), Some(bytes.to_vec()))],
+            "Update auth credentials",
+        )
+    }
     pub fn delete_auth(&self, name: &str) -> Result<()> {
         self.mirror.auth_path(name)?;
         self.save_paths(
@@ -419,7 +457,7 @@ impl GitStore {
         )
     }
     pub fn save_config(&self, bytes: &[u8]) -> Result<()> {
-        crate::config::Config::parse_yaml(bytes)
+        let bytes = crate::config::Config::prepare_upload(bytes)
             .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
         self.save_paths(
             &[(PathBuf::from("config/config.yaml"), Some(bytes.to_vec()))],

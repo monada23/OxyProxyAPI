@@ -1,0 +1,26 @@
+{
+  "error_bodies": [
+    {
+      "body": "\u003chtml\u003e\u003ctitle\u003eA \u0026amp; B \u0026eacute; \u0026#x80;\u003c/title\u003e\u003c/html\u003e",
+      "content_type": "text/html",
+      "summary": "A \u0026 B é €"
+    },
+    {
+      "body": "\u003chtml\u003esecret user data\u003c/html\u003e",
+      "content_type": "text/html",
+      "summary": "[html body omitted]"
+    },
+    {
+      "body": "{\"error\":{\"message\":\"ya29.secret-token expired\"}}",
+      "content_type": "application/json",
+      "summary": "[REDACTED] expired"
+    },
+    {
+      "body": "bad input sk-0123456789abcdefghijkl",
+      "content_type": "text/plain",
+      "summary": "bad input [REDACTED]"
+    }
+  ],
+  "request": "=== API REQUEST 1 ===\nTimestamp: 2026-12-03T00:00:00Z\nUpstream URL: https://upstream.invalid/v1\nHTTP Method: POST\nAuth: provider=test, auth_id=credential-id, label=primary, type=api_key value=1234...7890\n\nHeaders:\nAuthorization: Bearer abcd...mnop\n\nBody:\nhello\n\n",
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

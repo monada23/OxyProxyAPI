@@ -39,6 +39,11 @@ fn context(source: &str) -> Arc<RequestContext> {
         target_format: Arc::from("codex"),
         session_id: None,
         parent_session_id: None,
+        execution_session_id: None,
+        translation_hooks: None,
+        caller_scope: Arc::from(""),
+        client_key_hash: None,
+        request_capture: None,
     })
 }
 fn provider() -> CodexProvider {
@@ -48,6 +53,7 @@ fn provider() -> CodexProvider {
         None,
         Arc::new(json!({})),
         Arc::new(Catalogs::embedded().unwrap()),
+        None,
     )
 }
 fn credential(base: &str) -> Arc<CredentialSnapshot> {
@@ -85,7 +91,7 @@ fn frames(raw: &[u8]) -> Vec<Value> {
     let mut out = Vec::new();
     while let Some(frame) = decoder.next_frame() {
         let payload = codex::event_data(&frame);
-        if payload.is_empty() {
+        if payload.trim_ascii().is_empty() {
             continue;
         }
         let mut value = if payload == b"[DONE]" {
@@ -494,4 +500,370 @@ async fn siwc_codex_client_partition_and_hosted_image_validation_are_local() {
             .status,
         StatusCode::BAD_REQUEST
     );
+}
+
+fn websocket_credential(base: &str) -> Arc<CredentialSnapshot> {
+    let mut credential = (*credential(base)).clone();
+    credential
+        .attributes
+        .insert("websockets".into(), "true".into());
+    credential.proxy_url = Arc::from("direct");
+    Arc::new(credential)
+}
+fn websocket_context(id: &str) -> Arc<RequestContext> {
+    let mut value = (*context("openai-response")).clone();
+    value.target_format = Arc::from("codex-websocket");
+    value.execution_session_id = Some(Arc::from(id));
+    Arc::new(value)
+}
+fn native_request(payload: Value, stream: bool) -> oxyproxy_api::core::ExecutionRequest {
+    request_from_value(
+        "gpt-5.4",
+        serde_json::to_vec(&payload).unwrap().into(),
+        Arc::from("openai-response"),
+        Arc::from("openai-response"),
+        stream,
+    )
+}
+#[tokio::test]
+async fn ws426_uses_frozen_http_fallback_and_required_ws_never_falls_back() {
+    use axum::routing::get;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = bodies.clone();
+    let app=Router::new().route("/responses",get(||async{StatusCode::UPGRADE_REQUIRED}).post(move|body:Bytes|{let calls=seen.clone();let bodies=captured.clone();async move{calls.fetch_add(1,Ordering::SeqCst);bodies.lock().unwrap().push(serde_json::from_slice(&body).unwrap());([(http::header::CONTENT_TYPE,"text/event-stream")],"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"fallback\",\"output\":[],\"status\":\"completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n")}}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let credential = websocket_credential(&format!("http://{}", listener.local_addr().unwrap()));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = provider();
+    for required in [false, true] {
+        let context = websocket_context(if required { "required" } else { "fallback" });
+        let mut request = native_request(
+            json!({"input":"hello","previous_response_id":"previous","x_unknown":{"keep":true}}),
+            false,
+        );
+        request
+            .metadata
+            .insert("required_upstream_websocket".into(), json!(required));
+        let prepared = provider
+            .prepare(
+                request,
+                credential.clone(),
+                context.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let state = match prepared.state.as_ref().unwrap() {
+            oxyproxy_api::providers::PreparedState::Codex(state) => state,
+            _ => panic!("wrong prepared state"),
+        };
+        assert!(state.websocket_request.is_some());
+        let frozen: Value = serde_json::from_slice(&state.http_payload).unwrap();
+        assert!(frozen.get("type").is_none());
+        assert!(frozen.get("previous_response_id").is_none());
+        assert_eq!(frozen["x_unknown"], json!({"keep":true}));
+        let result = provider
+            .execute(
+                prepared,
+                credential.clone(),
+                context,
+                CancellationToken::new(),
+            )
+            .await;
+        if required {
+            match result {
+                Err(error) => {
+                    assert_eq!(error.status, StatusCode::UPGRADE_REQUIRED);
+                    assert!(!error.accepted)
+                }
+                Ok(_) => panic!("required websocket unexpectedly fell back"),
+            }
+        } else {
+            let body = result.unwrap().body.collect().await.unwrap().to_bytes();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap()["id"],
+                "fallback"
+            );
+            assert_eq!(bodies.lock().unwrap()[0], frozen);
+        }
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    task.abort();
+}
+#[tokio::test]
+async fn retained_websocket_turns_share_one_connection_and_normalize_response_done() {
+    use axum::{
+        extract::ws::{Message, WebSocketUpgrade},
+        routing::get,
+    };
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let connections = Arc::new(AtomicUsize::new(0));
+    let connected = connections.clone();
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let received = requests.clone();
+    let app=Router::new().route("/responses",get(move|ws:WebSocketUpgrade|{let connected=connected.clone();let requests=received.clone();async move{ws.on_upgrade(move|mut socket|async move{connected.fetch_add(1,Ordering::SeqCst);for turn in 1..=2{let message=socket.recv().await.unwrap().unwrap();let value:Value=serde_json::from_slice(&message.into_data()).unwrap();requests.lock().unwrap().push(value);for event in [json!({"type":"response.created","response":{"id":format!("turn-{turn}"),"model":"gpt-5.4"}}),json!({"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":format!("item-{turn}"),"role":"assistant","content":[{"type":"output_text","text":format!("answer-{turn}")}]}}),json!({"type":"response.done","response":{"id":format!("turn-{turn}"),"status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}})]{socket.send(Message::Text(event.to_string().into())).await.unwrap();}}})}}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let credential = websocket_credential(&format!("http://{}", listener.local_addr().unwrap()));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = provider();
+    let context = websocket_context("shared");
+    for turn in 1..=2 {
+        let mut payload = json!({"input":"hello"});
+        if turn == 2 {
+            payload["previous_response_id"] = json!("turn-1")
+        }
+        let prepared = provider
+            .prepare(
+                native_request(payload, false),
+                credential.clone(),
+                context.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let response = provider
+            .execute(
+                prepared,
+                credential.clone(),
+                context.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let body: Value =
+            serde_json::from_slice(&response.body.collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["id"], format!("turn-{turn}"));
+        assert_eq!(body["output"][0]["id"], format!("item-{turn}"));
+    }
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        requests.lock().unwrap()[1]["previous_response_id"],
+        "turn-1"
+    );
+    provider.close_execution_session("shared");
+    task.abort();
+}
+#[tokio::test]
+async fn websocket_body_drop_cancels_upstream_and_dial_failure_is_not_accepted() {
+    use axum::{
+        extract::ws::{Message, WebSocketUpgrade},
+        routing::get,
+    };
+    use std::sync::Mutex;
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+    let closed = Arc::new(Mutex::new(Some(closed_tx)));
+    let app = Router::new().route(
+        "/responses",
+        get(move |ws: WebSocketUpgrade| {
+            let closed = closed.clone();
+            async move {
+                ws.on_upgrade(move |mut socket| async move {
+                    let _ = socket.recv().await;
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({"type":"response.created","response":{"id":"active"}})
+                                .to_string()
+                                .into(),
+                        ))
+                        .await;
+                    while let Some(Ok(message)) = socket.recv().await {
+                        if matches!(message, Message::Close(_)) {
+                            break;
+                        }
+                    }
+                    if let Some(tx) = closed.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                })
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let credential = websocket_credential(&format!("http://{address}"));
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = provider();
+    let context = websocket_context("drop");
+    let mut prepared = provider
+        .prepare(
+            native_request(json!({"input":"hello"}), true),
+            credential.clone(),
+            context.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let observation = ExecutionObservation::default();
+    prepared.observation = Some(observation.clone());
+    let response = provider
+        .execute(prepared, credential, context, CancellationToken::new())
+        .await
+        .unwrap();
+    drop(response.body);
+    tokio::time::timeout(std::time::Duration::from_secs(2), closed_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    let observed = observation.take();
+    assert!(observed.accepted);
+    assert!(!observed.terminal);
+    assert!(observed.primary_detail.is_none());
+    task.abort();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let credential = websocket_credential(&format!("http://{}", listener.local_addr().unwrap()));
+    drop(listener);
+    let context = websocket_context("dial-failure");
+    let prepared = provider
+        .prepare(
+            native_request(json!({"input":"hello"}), true),
+            credential.clone(),
+            context.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    match provider
+        .execute(prepared, credential, context, CancellationToken::new())
+        .await
+    {
+        Err(error) => assert!(!error.accepted),
+        Ok(_) => panic!("dial failure unexpectedly succeeded"),
+    }
+}
+#[tokio::test]
+async fn local_count_does_not_require_siwc_credentials_or_upstream() {
+    let provider = provider();
+    let mut credential = (*credential("http://127.0.0.1:1")).clone();
+    credential.attributes.remove("api_key");
+    credential.metadata.insert("use_siwc".into(), json!(true));
+    let credential = Arc::new(credential);
+    let mut request = native_request(json!({"input":"你好 <|endoftext|>"}), false);
+    request.operation = Arc::from("count_tokens");
+    let context = context("openai-response");
+    let prepared = provider
+        .prepare(
+            request,
+            credential.clone(),
+            context.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let response = provider
+        .execute(prepared, credential, context, CancellationToken::new())
+        .await
+        .unwrap();
+    let value: Value =
+        serde_json::from_slice(&response.body.collect().await.unwrap().to_bytes()).unwrap();
+    assert!(value["response"]["usage"]["input_tokens"].as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn interrupt_control_is_delivered_during_backpressured_retained_turn() {
+    use axum::{
+        extract::ws::{Message, WebSocketUpgrade},
+        routing::get,
+    };
+    use std::sync::Mutex;
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let ready = Arc::new(Mutex::new(Some(ready_tx)));
+    let app=Router::new().route("/responses",get(move|ws:WebSocketUpgrade|{let ready=ready.clone();async move{ws.on_upgrade(move|mut socket|async move{let _=socket.recv().await.unwrap().unwrap();socket.send(Message::Text(json!({"type":"response.created","response":{"id":"active","model":"gpt-5.4"}}).to_string().into())).await.unwrap();if let Some(tx)=ready.lock().unwrap().take(){let _=tx.send(());}let control=socket.recv().await.unwrap().unwrap();let control:Value=serde_json::from_slice(&control.into_data()).unwrap();assert_eq!(control["type"],"response.interrupt");assert_eq!(control["response_id"],"active");socket.send(Message::Text(json!({"type":"response.incomplete","response":{"id":"active","status":"incomplete","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}).to_string().into())).await.unwrap();})}}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let credential = websocket_credential(&format!("http://{}", listener.local_addr().unwrap()));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = provider();
+    let context = websocket_context("interrupt");
+    let mut prepared = provider
+        .prepare(
+            native_request(json!({"input":"hello"}), true),
+            credential.clone(),
+            context.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let observation = ExecutionObservation::default();
+    prepared.observation = Some(observation.clone());
+    let response = provider
+        .execute(prepared, credential, context, CancellationToken::new())
+        .await
+        .unwrap();
+    let (created_tx, created_rx) = tokio::sync::oneshot::channel();
+    let reader = tokio::spawn(async move {
+        use futures_util::StreamExt;
+        let mut stream = response.body.into_data_stream();
+        let mut body = Vec::new();
+        let mut created = Some(created_tx);
+        while let Some(bytes) = stream.next().await {
+            let bytes = bytes.unwrap();
+            if String::from_utf8_lossy(&bytes).contains("response.created") {
+                if let Some(tx) = created.take() {
+                    let _ = tx.send(());
+                }
+            }
+            body.extend_from_slice(&bytes);
+        }
+        body
+    });
+    ready_rx.await.unwrap();
+    created_rx.await.unwrap();
+    provider
+        .send_execution_control(
+            "interrupt",
+            Bytes::from_static(br#"{"type":"response.interrupt","response_id":"active"}"#),
+            CancellationToken::new(),
+            None,
+        )
+        .await
+        .unwrap();
+    let body = reader.await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("response.incomplete"));
+    let observed = observation.take();
+    assert!(observed.accepted && observed.terminal);
+    assert!(observed.primary_detail.is_some());
+    provider.close_auth_execution_sessions("credential-fixed");
+    server.abort();
+}
+
+#[test]
+fn meta_signed_history_keeps_native_payload_and_resolves_deployment_aliases() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let mut envelope = vec![0; 45 + 1024];
+    envelope[..5].copy_from_slice(&[0x43, 0xe3, 0xda, 0x0e, 1]);
+    let signature = format!("{}.Route1", URL_SAFE_NO_PAD.encode(envelope));
+    for model in [
+        "muse",
+        "muse-spark-1.3",
+        "muse_wonder",
+        "openai-compatible/muse-spark-1.3",
+        "router:meta-muse-wonder:thinking",
+    ] {
+        for upstream in [model, "deployment-alias"] {
+            let body = json!({"model":model,"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"retained","signature":signature},{"type":"text","text":"answer"}]}]});
+            let translated = codex::translate_request(
+                "claude",
+                upstream,
+                serde_json::to_vec(&body).unwrap().into(),
+                false,
+                &context("claude"),
+                None,
+            )
+            .unwrap();
+            let value: Value = serde_json::from_slice(&translated.body).unwrap();
+            assert_eq!(
+                value["input"][0]["encrypted_content"], signature,
+                "{model} via {upstream}"
+            );
+            assert_eq!(value["model"], upstream);
+        }
+    }
 }

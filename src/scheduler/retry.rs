@@ -42,6 +42,11 @@ impl RetryState {
         request.excluded.clear();
         request.excluded.extend(self.excluded().cloned());
     }
+    /// Outer bootstrap redispatch must retain the request-wide credential round budget.
+    pub(crate) fn restart_round(&mut self) {
+        self.attempted.clear();
+        self.round_attempts = 0;
+    }
     pub fn record_attempt(&mut self, credential: &CredentialSnapshot) {
         if self.attempted.insert(Arc::clone(&credential.id)) {
             self.round_attempts += 1;
@@ -54,6 +59,11 @@ impl RetryState {
         !self.stopped
             && self.round <= self.credential_round_limit(credential)
             && !self.attempted.contains(&credential.id)
+            && !self.exhausted.contains(&credential.id)
+    }
+    pub(crate) fn eligible_next_round(&self, credential: &CredentialSnapshot) -> bool {
+        !self.stopped
+            && self.round.saturating_add(1) <= self.credential_round_limit(credential)
             && !self.exhausted.contains(&credential.id)
     }
     pub fn round_full(&self) -> bool {
@@ -74,7 +84,7 @@ impl RetryState {
         }
         if !credentials
             .iter()
-            .any(|c| next <= self.credential_round_limit(c) && !self.exhausted.contains(&c.id))
+            .any(|c| self.eligible_next_round(c))
         {
             self.stopped = true;
             return false;
@@ -101,14 +111,18 @@ impl RetryState {
             && !outcome.accepted
     }
     fn credential_round_limit(&self, credential: &CredentialSnapshot) -> u32 {
-        credential
-            .metadata
-            .get("request_retry")
-            .and_then(|v| {
-                v.as_u64()
-                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-            })
-            .map(|n| n.min(u64::from(u32::MAX)) as u32)
-            .unwrap_or(self.config.request_retry)
+        credential_round_limit(credential, self.config.request_retry)
     }
+}
+
+pub(super) fn credential_round_limit(credential: &CredentialSnapshot, default: u32) -> u32 {
+    credential
+        .metadata
+        .get("request_retry")
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .map(|n| n.min(u64::from(u32::MAX)) as u32)
+        .unwrap_or(default)
 }

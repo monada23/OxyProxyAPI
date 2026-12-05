@@ -1,0 +1,179 @@
+{
+  "cases": [
+    {
+      "auth_id": "envelope-fixture-a",
+      "input": {
+        "requestType": "agent",
+        "requestId": "fixed-request",
+        "request": {
+          "sessionId": "session-1",
+          "labels": {
+            "cascade_id": "native:cascade",
+            "trajectory_id": "native:trajectory",
+            "root_cascade_id": "native:cascade",
+            "request_id": "native:trajectory-1",
+            "subagent_type": "agent:research",
+            "via_remote_control": "true",
+            "x:internal": "drop"
+          },
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "text": "thinking"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "tool",
+                    "response": {
+                      "ok": true
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "thinking"
+                }
+              ],
+              "role": "model"
+            },
+            {
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "tool",
+                    "response": {
+                      "ok": true
+                    }
+                  }
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "labels": {
+            "cascade_id": "native-cascade",
+            "last_step_index": "2",
+            "model_enum": "MODEL_FIXTURE",
+            "request_id": "native-trajectory-1",
+            "root_cascade_id": "native-cascade",
+            "subagent_type": "agent_research",
+            "trajectory_id": "native-trajectory",
+            "used_claude": "false",
+            "used_claude_conservative": "true",
+            "used_non_gemini_model": "false"
+          },
+          "sessionId": "9103728023480786805"
+        },
+        "requestId": "fixed-request",
+        "requestType": "agent",
+        "userAgent": "antigravity"
+      }
+    },
+    {
+      "auth_id": "envelope-fixture-b",
+      "input": {
+        "requestType": "agent",
+        "requestId": "fixed-child",
+        "request": {
+          "sessionId": "session-2",
+          "labels": {
+            "cascade_id": "child",
+            "root_cascade_id": "root",
+            "parent_cascade_id": "parent",
+            "trajectory_id": "child-trajectory"
+          },
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "output": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "labels": {
+            "cascade_id": "child",
+            "last_step_index": "0",
+            "model_enum": "MODEL_FIXTURE",
+            "parent_cascade_id": "parent",
+            "request_id": "child-trajectory-0",
+            "root_cascade_id": "root",
+            "trajectory_id": "child-trajectory",
+            "used_claude": "false",
+            "used_claude_conservative": "false",
+            "used_non_gemini_model": "false"
+          },
+          "sessionId": "7071834996910082205"
+        },
+        "requestId": "fixed-child",
+        "requestType": "custom_agent",
+        "userAgent": "antigravity"
+      }
+    },
+    {
+      "auth_id": "envelope-fixture-c",
+      "input": {
+        "requestType": "chat",
+        "requestId": "fixed-chat",
+        "request": {
+          "sessionId": "session-3",
+          "labels": {
+            "team": "fixture",
+            "client_event_time_ms": "1"
+          },
+          "contents": []
+        }
+      },
+      "output": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [],
+          "labels": {
+            "team": "fixture"
+          },
+          "sessionId": "946056655272532294"
+        },
+        "requestId": "fixed-chat",
+        "requestType": "chat",
+        "userAgent": "antigravity"
+      }
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

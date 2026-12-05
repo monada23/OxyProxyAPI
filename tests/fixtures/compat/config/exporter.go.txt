@@ -1,0 +1,130 @@
+package config
+
+import (
+ "encoding/base64"
+ "encoding/json"
+ "fmt"
+ "os"
+ "strings"
+ "testing"
+ "unicode/utf16"
+)
+
+func TestOxyProxyFixtureExport(t *testing.T) {
+ t.Setenv("OXY_CONFIG_EXPORT_SECRET", uploadTestPlaintextSecret)
+ type fixture struct { Name string `json:"name"`; Input []byte `json:"input"`; ParseOK bool `json:"parse_ok"`; PrepareOK bool `json:"prepare_ok"`; Error string `json:"error,omitempty"`; Prepared []byte `json:"prepared,omitempty"` }
+ const id = "server: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n"
+ const key = "management: {secret-key: upload-plaintext-secret}\n"
+ const hash = "$2a$10$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+ binary := func(s string) string { return "!!binary " + base64.StdEncoding.EncodeToString([]byte(s)) }
+ cases := []struct{name, raw string}{
+  {"legacy", "# operator note\nport: 8317 # keep\nremote-management:\n  secret-key: upload-plaintext-secret\n"},
+  {"v8", "# note\n"+key},
+  {"flow root", "{management: {secret-key: upload-plaintext-secret}, port: 8317}\n"},
+  {"block secret", "management:\n  secret-key: |-\n    upload-plaintext-secret\nport: 8317\n"},
+  {"multiline secret", "management:\n  secret-key: |\n    line-one\n    line-two\nport: 8317\n"},
+  {"empty", " \n"}, {"invalid", "port: ["}, {"null root", "null\n"},
+  {"invalid later", "port: 1\n---\n["},
+  {"long secret", "management: {secret-key: "+strings.Repeat("s",73)+"}\n"},
+  {"bad weight", "gemini-api-key: [{api-key: x, weight: '0'}]\n"},
+  {"oversized weight", "gemini-api-key: [{api-key: x, weight: 1000001}]\n"},
+  {"disabled weight", "gemini-api-key: [{api-key: x, weight: -1}]\n"},
+  {"null server container", "server: null\n"},
+  {"invalid routing container", "routing: false\n"},
+  {"null routing container", "routing: null\n"},
+  {"bell comment", "management: {secret-key: \"pre\\apost\"}\n# pre\\apost\n"},
+  {"zero width comment", "management: {secret-key: \"pre\\u200bpost\"}\n# pre\\u200bpost\n"},
+  {"CR stream", "# note\rport: 8317\rmanagement: {secret-key: upload-plaintext-secret}\r---\rarchive: unchanged\r"},
+  {"NEL stream", "# note\u0085port: 8317\u0085management: {secret-key: upload-plaintext-secret}\u0085---\u0085archive: unchanged\u0085"},
+  {"LS stream", "# note\u2028port: 8317\u2028management: {secret-key: upload-plaintext-secret}\u2028---\u2028archive: unchanged\u2028"},
+  {"PS stream", "# note\u2029port: 8317\u2029management: {secret-key: upload-plaintext-secret}\u2029---\u2029archive: unchanged\u2029"},
+  {"72 byte UTF8", "management: {secret-key: "+strings.Repeat("密",24)+"}\n"},
+  {"bad UUID", "server: {server-id: wrong}\n"},
+  {"nil UUID", "server: {server-id: 00000000-0000-0000-0000-000000000000}\n"},
+  {"integer UUID", "server: {server-id: 123}\n"},
+  {"canonical UUID", "server: {server-id: ' 69EC4306-978F-4DAE-8365-5409C17985FC '}\n"},
+  {"null UUID", "server: {server-id: null}\n"},
+  {"short secret", id+"management: {secret-key: '10'}\n"},
+  {"section secret", id+"management: {secret-key: management}\n"},
+  {"null string secret", id+"management: {secret-key: 'null'}\n---\ncopy: null\n"},
+  {"settled", id+"# keep\nmanagement: {secret-key: '"+hash+"'}\n"},
+  {"fake hash", id+"management: {secret-key: '$2a$invalid'}\n"},
+  {"stale legacy", "remote-management: {secret-key: stale-secret}\n"+key},
+  {"stale legacy hashed", "remote-management: {secret-key: stale-secret}\nmanagement: {secret-key: '"+hash+"'}\n"},
+  {"different leaf conflict", "remote-management: {allow-remote: true, secret-key: stale-secret}\nmanagement: {secret-key: '"+hash+"'}\n"},
+  {"mapping anchor", "defaults: &m {secret-key: upload-plaintext-secret}\nmanagement: *m\n"},
+  {"scalar anchor", "password: &p upload-plaintext-secret\nmanagement: {secret-key: *p}\n"},
+  {"shared anchor", "management: &m {secret-key: upload-plaintext-secret}\nother: *m\n"},
+  {"merge secret", "defaults: &m {secret-key: upload-plaintext-secret}\nmanagement: {<<: *m}\n"},
+  {"root merge secret", "defaults: &m {management: {secret-key: upload-plaintext-secret}}\n<<: *m\n"},
+  {"shadowed secret", "default: &m {management: {secret-key: wrong-to-upload}}\n<<: *m\nmanagement: {secret-key: ''}\n"},
+  {"later secret", "port: 8317\n---\n"+key},
+  {"later malformed secret", "port: 8317\n---\nmanagement: {secret-key: [wrong]}\n"},
+  {"cross document alias", "port: 8317\nextra: &marker value\n---\nextra: *marker\n"},
+  {"cycle", "<<: [{shadowed: &loop [*loop]}]\nshadowed: safe\n"},
+  {"later cycle", "port: 8317\n---\n<<: [{shadowed: &loop [*loop]}]\nshadowed: safe\n"},
+  {"later duplicate", "port: 8317\n---\n<<: {nested: {x: one, x: two}}\nnested: ok\n"},
+  {"later alias duplicate", "port: 8317\n---\n<<: {nested: {x: &k x, *k : two}}\nnested: ok\n"},
+  {"later binary duplicate", "port: 8317\n---\n<<: [{nested: [{x: one, !!binary eA== : two}]}]\nnested: ok\n"},
+  {"later binary alias duplicate", "port: 8317\n---\n<<: {nested: {x: &k !!binary eA==, *k : two}}\nnested: ok\n"},
+  {"anchor redefinition", "port: 8317\n---\n<<: {nested: {first: &k alpha, *k : one, second: &k !!binary YmV0YQ==, *k : two}}\nnested: ok\n"},
+  {"binary keys", binary("management")+": {"+binary("secret-key")+": upload-plaintext-secret}\n"},
+  {"binary alias keys", "section: &section "+binary("management")+"\nfield: &field "+binary("secret-key")+"\n*section: {*field: upload-plaintext-secret}\n"},
+  {"plain binary duplicate", "port: 8317\n---\nmanagement: {}\n"+binary("management")+": {}\n"},
+  {"invalid shadowed null", key+"---\ncopy: safe\n<<: {copy: !!null prefix-upload-plaintext-secret-suffix}\n"},
+  {"invalid quoted shadowed null", key+"---\ncopy: safe\n<<: {copy: !!null \"prefix-\\x75pload-plaintext-secret-suffix\"}\n"},
+  {"invalid merge", "port: 8317\n---\n<<: [safe]\n"},
+  {"suffix", "# 🌎\r\nport: 8317\r\n... # keep end\n# later\n---\r\n{other: '🌍   keep'}\r\n"},
+  {"alias ID keys", "key: &key server\nid-key: &idkey server-id\none: &redef { note: first }\n*key:\n  !!merge '<<': *redef\n  *idkey : &id ' 69EC4306-978F-4DAE-8365-5409C17985FC ' # identity\nfirst: *redef\nold-id: *id\ntwo: &redef { note: second }\nsecond: *redef\n"},
+ }
+ for _, br := range []struct{name, text string}{{"NEL", "\u0085"}, {"LS", "\u2028"}, {"PS", "\u2029"}} {
+  for _, style := range []struct{name, raw string}{{"double", "\"one%s  two\""}, {"single", "'one%s  two'"}, {"literal", "|+\n  one%s  two%s"}, {"folded", ">+\n  one%s  two%s"}, {"plain", "one%s  two"}} {
+   body := strings.ReplaceAll(style.raw, "%s", br.text)
+   cases = append(cases, struct{name, raw string}{br.name+" "+style.name+" scalar", "port: 8317\nvalue: "+body+"\n"})
+  }
+ }
+ for _, extra := range []struct{name, text string}{
+  {"verbatim", "Authorization: Bearer upload-plaintext-secret\n"},
+  {"escaped", "Authorization: \"Bearer \\x75pload-plaintext-secret\"\n"},
+  {"binary", "Authorization: "+binary("Bearer upload-plaintext-secret")+"\n"},
+  {"env alias", "header: &header 'Bearer ${OXY_CONFIG_EXPORT_SECRET}'\nAuthorization: *header\n"},
+  {"escaped key", "\"prefix-\\x75pload-plaintext-secret\": true\n"},
+  {"raw anchor", "extra: &prefix-upload-plaintext-secret safe\n"},
+  {"comment", "# upload-plaintext-secret\n"},
+  {"escaped comment", "# upload-plaintext-secret\n"},
+  {"inline comment", "port: 8317 # upload-plaintext-secret\n"},
+  {"end marker comment", "... # upload-plaintext-secret\n"},
+  {"postamble", "...\n# archive: upload-plaintext-secret\n"},
+  {"base64 comment", "# "+base64.StdEncoding.EncodeToString([]byte("upload-plaintext-secret"))+"\n"},
+ } { cases = append(cases, struct{name, raw string}{extra.name, key+"--- # retained\r\n"+extra.text}) }
+ cases = append(cases, struct{name, raw string}{"expanded candidate", "management: {secret-key: '${OXY_CONFIG_EXPORT_SECRET}'}\n---\nAuthorization: Bearer upload-plaintext-secret\n"})
+ cases = append(cases, struct{name, raw string}{"multiline archived", "management:\n  secret-key: |\n    line-one\n    line-two\n# line-one\n# line-two\n"})
+ cases = append(cases, struct{name, raw string}{"encoded hash overlap", "management: {secret-key: JDJhJDEwJEFB}\n---\nmanagement: {secret-key: "+binary(hash)+"}\n"})
+ for _, tc := range []struct{name, value string; depth int}{{"node amplification", "small",17},{"byte amplification", strings.Repeat("x",256<<10),9}} {
+  var raw strings.Builder
+  fmt.Fprintf(&raw,"port: 8317\n---\n<<:\n  a0: &a0 %s\n",tc.value)
+  for i:=1;i<=tc.depth;i++ { fmt.Fprintf(&raw,"  a%d: &a%d [*a%d, *a%d]\n",i,i,i-1,i-1) }
+  for i:=0;i<=tc.depth;i++ { fmt.Fprintf(&raw,"a%d: shadowed\n",i) }
+  cases=append(cases,struct{name,raw string}{tc.name,raw.String()})
+ }
+ var fixtures []fixture
+ for _, tc := range cases {
+  for _, encoding := range []string{"utf8","bom","utf16le","utf16be"} {
+   raw:=[]byte(tc.raw)
+   switch encoding {
+   case "bom": raw=append([]byte{0xef,0xbb,0xbf},raw...)
+   case "utf16le", "utf16be":
+    raw=[]byte{0xff,0xfe}; if encoding=="utf16be" {raw=[]byte{0xfe,0xff}}
+    for _,u:=range utf16.Encode([]rune(tc.raw)) { if encoding=="utf16le" {raw=append(raw,byte(u),byte(u>>8))} else {raw=append(raw,byte(u>>8),byte(u))} }
+   }
+   _,parseErr:=DecodeFirstConfigDocument(raw)
+   out,err:=PrepareConfigBytesForUploadWithOptional(raw,false)
+   row:=fixture{Name:tc.name+"/"+encoding,Input:raw,ParseOK:parseErr==nil,PrepareOK:err==nil,Prepared:out}
+   if err!=nil {row.Error=err.Error()}
+   fixtures=append(fixtures,row)
+  }
+ }
+ data,err:=json.MarshalIndent(struct{Source string `json:"source"`; Cases []fixture `json:"cases"`}{"1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",fixtures},"","  ")
+ if err!=nil {t.Fatal(err)}
+ if err=os.WriteFile(os.Getenv("OXY_FIXTURE_OUT"),data,0600);err!=nil {t.Fatal(err)}
+}

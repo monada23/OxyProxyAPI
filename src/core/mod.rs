@@ -1,6 +1,16 @@
+pub mod coordinator;
+mod credential;
 pub mod execution;
+pub(crate) mod home_execution;
+mod inflight;
+pub mod lifecycle;
 mod observation;
-pub use observation::{AdditionalUsage, ExecutionObservation, ObservedUsage};
+pub(crate) mod plugin_execution;
+pub mod presentation;
+pub(crate) mod request_scoped;
+pub mod stream_preparation;
+pub mod usage_publication;
+pub use observation::{AdditionalUsage, ExecutionObservation, ExecutionPhase, ObservedUsage};
 
 use axum::body::Body;
 use bytes::Bytes;
@@ -47,6 +57,11 @@ pub struct RequestContext {
     pub target_format: Arc<str>,
     pub session_id: Option<Arc<str>>,
     pub parent_session_id: Option<Arc<str>>,
+    pub execution_session_id: Option<Arc<str>>,
+    pub translation_hooks: Option<Arc<crate::plugin::TranslationHooks>>,
+    pub caller_scope: Arc<str>,
+    pub client_key_hash: Option<[u8; 32]>,
+    pub request_capture: Option<Arc<crate::logging::RequestCapture>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -114,6 +129,7 @@ pub struct AttemptOutcome {
     pub credential_scoped: bool,
     pub error_code: Option<Arc<str>>,
     pub error_message: Option<Arc<str>>,
+    pub response_headers: HeaderMap,
 }
 
 #[derive(Clone, Debug)]
@@ -166,7 +182,14 @@ pub struct ExecutionResponse {
     pub metadata: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ReplayDisposition {
+    #[default]
+    Never,
+    StructuredRejection,
+}
+
+#[derive(Clone, Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct ExecutionError {
     pub status: StatusCode,
@@ -175,9 +198,26 @@ pub struct ExecutionError {
     pub headers: HeaderMap,
     pub retry_after: Option<Duration>,
     pub request_scoped: bool,
+    pub credential_scoped: bool,
     pub stream_truncated: bool,
     pub transient_rate_limit: bool,
     pub accepted: bool,
+    pub replay: ReplayDisposition,
+}
+
+impl ExecutionError {
+    pub(crate) fn from_body_error(mut source: &(dyn std::error::Error + 'static)) -> Option<Self> {
+        loop {
+            if let Some(error) = source.downcast_ref::<Self>() {
+                return Some(error.clone());
+            }
+            source = source
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::get_ref)
+                .map(|error| error as &(dyn std::error::Error + 'static))
+                .or_else(|| source.source())?;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

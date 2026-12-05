@@ -13,12 +13,16 @@ use std::{
 };
 use tower::ServiceExt;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct MockOperations {
     seen: Arc<Mutex<Vec<LegacyOperation>>>,
+    config: Mutex<Option<ConfigManager>>,
 }
 
 impl LegacyOperations for MockOperations {
+    fn decorate_config(&self, config: serde_json::Value) -> serde_json::Value {
+        config
+    }
     fn execute(
         &self,
         operation: LegacyOperation,
@@ -33,11 +37,23 @@ impl LegacyOperations for MockOperations {
         })
     }
 
-    fn config_changed(
+    fn commit_config(
         &self,
-        _snapshot: oxyproxy_api::config::ConfigSnapshot,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
-        Box::pin(async { Ok(()) })
+        expected_etag: Option<String>,
+        bytes: Vec<u8>,
+    ) -> Pin<
+        Box<
+            dyn Future<
+                    Output = Result<
+                        oxyproxy_api::config::ConfigSnapshot,
+                        oxyproxy_api::config::ConfigWriteError,
+                    >,
+                > + Send
+                + '_,
+        >,
+    > {
+        let manager = self.config.lock().unwrap().clone().unwrap();
+        Box::pin(async move { manager.replace(expected_etag.as_deref(), &bytes) })
     }
 }
 
@@ -45,6 +61,7 @@ fn state(directory: &tempfile::TempDir, operations: Arc<MockOperations>) -> Lega
     let path = directory.path().join("config.yaml");
     std::fs::write(path.clone(), b"config-version: 8\nserver:\n  port: 8317\n")
         .expect("seed config");
+    *operations.config.lock().unwrap() = Some(ConfigManager::open(&path).unwrap());
     LegacyState::new(
         ConfigManager::open(path).expect("config manager"),
         operations,
@@ -100,4 +117,25 @@ async fn v8_etag_fences_patch_and_preserves_runtime_callback_order() {
     assert_eq!(patch.status(), StatusCode::OK);
     let body = to_bytes(patch.into_body(), usize::MAX).await.expect("body");
     assert!(body.windows(6).any(|window| window == b"status"));
+}
+
+#[tokio::test]
+async fn authorized_management_response_uses_source_server_id_header() {
+    use axum::extract::ConnectInfo;
+    use oxyproxy_api::http::legacy::{ManagementAuth, ManagementAuthConfig};
+    let auth = ManagementAuth::new(ManagementAuthConfig {
+        available: true,
+        env_secret: Some("secret".into()),
+        server_id: Some("server-id".into()),
+        ..Default::default()
+    });
+    let router = auth.protect(axum::Router::new().route("/", axum::routing::get(|| async { "ok" })));
+    let mut request = Request::builder()
+        .uri("/")
+        .header("authorization", "Bearer secret")
+        .body(Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo("127.0.0.1:1234".parse::<std::net::SocketAddr>().unwrap()));
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.headers().get("X-CPA-SERVER-ID").unwrap(), "server-id");
 }

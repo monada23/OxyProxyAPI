@@ -1,0 +1,147 @@
+{
+  "cases": [
+    {
+      "name": "gemini",
+      "input": {
+        "attributes": {
+          "api_key": "shared-key",
+          "source": "config:gemini[one]"
+        },
+        "auth_index": "",
+        "id": "gemini-one",
+        "metadata": {},
+        "provider": "gemini"
+      },
+      "expected": "e2edf27623e5a1bf"
+    },
+    {
+      "name": "duplicate source",
+      "input": {
+        "attributes": {
+          "api_key": "shared-key",
+          "source": "config:gemini[two]"
+        },
+        "auth_index": "",
+        "id": "gemini-two",
+        "metadata": {},
+        "provider": "gemini"
+      },
+      "expected": "e2edf27623e5a1bf"
+    },
+    {
+      "name": "alternate base",
+      "input": {
+        "attributes": {
+          "api_key": " shared-key ",
+          "base_url": " https://alt.example.com "
+        },
+        "auth_index": "",
+        "id": "gemini-one",
+        "metadata": {},
+        "provider": "GeMiNi"
+      },
+      "expected": "b7f3850707a6b1da"
+    },
+    {
+      "name": "compatibility",
+      "input": {
+        "attributes": {
+          "api_key": "shared-key",
+          "compat_name": "bohe"
+        },
+        "auth_index": "",
+        "id": "compatible",
+        "metadata": {},
+        "provider": "bohe"
+      },
+      "expected": "60951f7d6732afdf"
+    },
+    {
+      "name": "meta",
+      "input": {
+        "attributes": {
+          "api_key": "meta-secret",
+          "base_url": "https://api.meta.ai/v1",
+          "prefix": "fast-",
+          "proxy_url": "socks5://127.0.0.1:1080"
+        },
+        "auth_index": "",
+        "id": "meta-one",
+        "metadata": {},
+        "provider": "meta"
+      },
+      "expected": "6f12c767f431312f"
+    },
+    {
+      "name": "explicit seed",
+      "input": {
+        "attributes": {
+          "api_key": "ignored",
+          "auth_index_seed": " account\u0000credential "
+        },
+        "auth_index": "",
+        "id": "id",
+        "metadata": {},
+        "provider": "meta"
+      },
+      "expected": "704fc9733c067fb0"
+    },
+    {
+      "name": "preserved index",
+      "input": {
+        "attributes": {},
+        "auth_index": "  trusted-index  ",
+        "id": "id",
+        "metadata": {},
+        "provider": "meta"
+      },
+      "expected": "trusted-index"
+    },
+    {
+      "name": "relay",
+      "input": {
+        "attributes": {},
+        "auth_index": "",
+        "id": "aistudio-channel",
+        "metadata": {},
+        "provider": "aistudio"
+      },
+      "expected": "98a92a7f465be5bc"
+    },
+    {
+      "name": "explicit pool zero",
+      "input": {
+        "attributes": {
+          "api_key": "key"
+        },
+        "auth_index": "",
+        "id": "id",
+        "metadata": {
+          "connection_pool": {
+            "enabled": false,
+            "idle-conn-timeout": " 5m ",
+            "max-idle-conns-per-host": 0
+          }
+        },
+        "provider": "codex"
+      },
+      "expected": "ab6e62d0195018e3"
+    },
+    {
+      "name": "empty pool",
+      "input": {
+        "attributes": {
+          "api_key": "key"
+        },
+        "auth_index": "",
+        "id": "id",
+        "metadata": {
+          "connection_pool": {}
+        },
+        "provider": "codex"
+      },
+      "expected": "f8283fa3c9ece54a"
+    }
+  ],
+  "source": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

@@ -1,0 +1,114 @@
+{
+  "cooldowns": [
+    {
+      "backoff_level": 0,
+      "http_status": 429,
+      "model_key": "gpt-5.4",
+      "reason": "quota",
+      "scope": "model"
+    }
+  ],
+  "failed": 1,
+  "model_quotas": {
+    "gpt-5.4": {
+      "signals": {
+        "Retry-After": "60",
+        "X-Codex-Primary-Used-Percent": "100"
+      }
+    }
+  },
+  "quota": {
+    "signals": {
+      "Retry-After": "60",
+      "X-Codex-Primary-Used-Percent": "100"
+    }
+  },
+  "quota_blocked": true,
+  "recent_requests": [
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 0,
+      "success": 0
+    },
+    {
+      "failed": 1,
+      "success": 1
+    }
+  ],
+  "recovery_stage": "quota_blocked",
+  "renewal_state": "awaiting_first_renewal",
+  "status": "error",
+  "success": 1,
+  "unavailable": true
+}

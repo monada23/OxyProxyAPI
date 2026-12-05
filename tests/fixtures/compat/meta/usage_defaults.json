@@ -1,0 +1,111 @@
+{
+  "cases": [
+    {
+      "input": {
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 2
+        }
+      },
+      "output": {
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 2,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "input_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "input": {
+        "response": {
+          "usage": {
+            "input_tokens_details": null,
+            "output_tokens_details": 3
+          }
+        }
+      },
+      "output": {
+        "response": {
+          "usage": {
+            "input_tokens_details": {
+              "cached_tokens": 0
+            },
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "input": {
+        "response": {
+          "usage": {
+            "input_tokens_details": {
+              "cached_tokens": null,
+              "other": true
+            },
+            "output_tokens_details": {
+              "reasoning_tokens": null
+            }
+          }
+        }
+      },
+      "output": {
+        "response": {
+          "usage": {
+            "input_tokens_details": {
+              "cached_tokens": 0,
+              "other": true
+            },
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "input": {
+        "usage": {
+          "input_tokens_details": {
+            "cached_tokens": 7
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      },
+      "output": {
+        "usage": {
+          "input_tokens_details": {
+            "cached_tokens": 7
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "input": {
+        "object": "response.compaction",
+        "usage": {
+          "input_tokens": 1
+        }
+      },
+      "output": {
+        "object": "response.compaction",
+        "usage": {
+          "input_tokens": 1
+        }
+      }
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

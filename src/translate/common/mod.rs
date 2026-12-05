@@ -7,3 +7,4 @@ pub mod thinking;
 pub mod thinking_apply;
 pub mod thinking_fields;
 pub mod thinking_pipeline;
+pub mod vertex_partial_args;

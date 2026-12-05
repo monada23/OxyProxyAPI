@@ -98,7 +98,7 @@ impl HomeClient {
         let body = serde_json::to_vec(request)?;
         let raw = self
             .pooled(
-                &self.command_pool,
+                &super::Pool::new(1),
                 &[b"GET", b"plugin-sync", &body],
                 Duration::from_secs(120),
                 cancel,
@@ -107,6 +107,17 @@ impl HomeClient {
             .bytes()?
             .ok_or(HomeError::NotFound)?;
         Ok(serde_json::from_slice(&raw)?)
+    }
+    pub async fn plugin_status(&self, payload: &[u8], cancel: &CancellationToken) -> Result<()> {
+        self.pooled(
+            &super::Pool::new(1),
+            &[b"RPUSH", b"plugin-status", payload],
+            Duration::from_secs(10),
+            cancel,
+        )
+        .await?
+        .integer()?;
+        Ok(())
     }
     pub async fn authorize_local_executor(
         &self,
@@ -151,7 +162,7 @@ impl HomeClient {
             .ok_or(HomeError::NotFound)?;
         let reply: Value = serde_json::from_slice(&reply)?;
         if !reply["error"].is_null() {
-            return Err(HomeError::Server(serde_json::to_string(&reply["error"])?));
+            return Err(HomeError::SchedulerContinuity(reply["error"].clone()));
         }
         let handled = reply["handled"].as_bool().ok_or_else(|| {
             HomeError::Protocol("scheduler continuity response missing handled".into())
@@ -191,9 +202,11 @@ impl HomeClient {
             headers: HeaderMap::new(),
             retry_after: None,
             request_scoped: true,
+            credential_scoped: false,
             stream_truncated: false,
             transient_rate_limit: false,
             accepted: false,
+            replay: Default::default(),
         };
         if !self.heartbeat_ok()
             || self

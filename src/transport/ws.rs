@@ -39,7 +39,14 @@ impl Transport {
         for name in request.ordered_headers {
             ordered.insert(name);
         }
-        let mut builder = client.websocket(request.uri).headers(request.headers);
+        let mut headers = request.headers;
+        let protocols: Vec<String> = headers.get_all("sec-websocket-protocol").iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(',')).map(str::trim).filter(|value| !value.is_empty())
+            .map(str::to_owned).collect();
+        headers.remove("sec-websocket-protocol");
+        let mut builder = client.websocket(request.uri).headers(headers);
+        if !protocols.is_empty() { builder = builder.protocols(protocols); }
         if !ordered.is_empty() {
             builder = builder.orig_headers(ordered);
         }

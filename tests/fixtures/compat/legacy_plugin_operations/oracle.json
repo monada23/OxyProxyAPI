@@ -1,0 +1,392 @@
+{
+  "responses": {
+    "config": {
+      "body": {
+        "enabled": true,
+        "mode": "safe",
+        "priority": 7,
+        "unknown": {
+          "retained": true
+        }
+      },
+      "status": 200
+    },
+    "delete": {
+      "body": {
+        "configured_removed": true,
+        "file_deleted": true,
+        "id": "fixture",
+        "path": "$PLUGINS/darwin/arm64/fixture-v1.2.0.dylib",
+        "restart_required": false,
+        "status": "deleted"
+      },
+      "status": 200
+    },
+    "delete_discovered": {
+      "body": {
+        "configured_removed": false,
+        "file_deleted": true,
+        "id": "fixture",
+        "path": "$PLUGINS/fixture-v1.2.0.dylib",
+        "restart_required": false,
+        "status": "deleted"
+      },
+      "status": 200
+    },
+    "enabled": {
+      "body": {
+        "status": "ok"
+      },
+      "status": 200
+    },
+    "install": {
+      "body": {
+        "id": "fixture",
+        "install_type": "direct",
+        "path": "$PLUGINS/darwin/arm64/fixture-v1.2.0.dylib",
+        "plugins_enabled": true,
+        "restart_required": false,
+        "source_id": "official",
+        "source_name": "Official",
+        "source_url": "$STORE/registry.json",
+        "status": "installed",
+        "version": "1.2.0"
+      },
+      "status": 200
+    },
+    "list_v0": {
+      "body": {
+        "plugins": [
+          {
+            "config_fields": [
+              {
+                "default": "\u0026lt;safe\u0026gt;",
+                "description": "Run mode",
+                "enum_values": [
+                  "safe",
+                  "fast"
+                ],
+                "name": "mode",
+                "type": "enum"
+              }
+            ],
+            "configured": true,
+            "effective_enabled": true,
+            "enabled": true,
+            "id": "fixture",
+            "logo": "logo.svg",
+            "menus": [
+              {
+                "description": "Quota page",
+                "menu": "Plugin \u0026lt;Dashboard\u0026gt;",
+                "path": "/v0/resource/plugins/fixture/dashboard"
+              }
+            ],
+            "metadata": {
+              "author": "fixture",
+              "config_fields": [
+                {
+                  "default": "\u0026lt;safe\u0026gt;",
+                  "description": "Run mode",
+                  "enum_values": [
+                    "safe",
+                    "fast"
+                  ],
+                  "name": "mode",
+                  "type": "enum"
+                }
+              ],
+              "github_repository": "https://github.com/example/fixture",
+              "logo": "logo.svg",
+              "name": "Plugin \u0026lt;Fixture\u0026gt;",
+              "version": "1.2.0"
+            },
+            "oauth_provider": "",
+            "path": "$PLUGINS/fixture-v1.2.0.dylib",
+            "quota_provider": "fixture-quota",
+            "registered": true,
+            "supports_oauth": false,
+            "supports_quota": true
+          }
+        ],
+        "plugins_dir": "$PLUGINS",
+        "plugins_enabled": true
+      },
+      "status": 200
+    },
+    "list_v8": {
+      "body": {
+        "plugins": [
+          {
+            "config_fields": [
+              {
+                "default": "\u0026lt;safe\u0026gt;",
+                "description": "Run mode",
+                "enum_values": [
+                  "safe",
+                  "fast"
+                ],
+                "name": "mode",
+                "type": "enum"
+              }
+            ],
+            "configured": true,
+            "effective_enabled": true,
+            "enabled": true,
+            "id": "fixture",
+            "logo": "logo.svg",
+            "menus": [
+              {
+                "description": "Quota page",
+                "menu": "Plugin \u0026lt;Dashboard\u0026gt;",
+                "path": "/v0/resource/plugins/fixture/dashboard"
+              }
+            ],
+            "metadata": {
+              "author": "fixture",
+              "config_fields": [
+                {
+                  "default": "\u0026lt;safe\u0026gt;",
+                  "description": "Run mode",
+                  "enum_values": [
+                    "safe",
+                    "fast"
+                  ],
+                  "name": "mode",
+                  "type": "enum"
+                }
+              ],
+              "github_repository": "https://github.com/example/fixture",
+              "logo": "logo.svg",
+              "name": "Plugin \u0026lt;Fixture\u0026gt;",
+              "version": "1.2.0"
+            },
+            "oauth_provider": "",
+            "path": "$PLUGINS/fixture-v1.2.0.dylib",
+            "priority": 7,
+            "quota_provider": "fixture-quota",
+            "registered": true,
+            "supports_oauth": false,
+            "supports_quota": true
+          }
+        ],
+        "plugins_dir": "$PLUGINS",
+        "plugins_enabled": true
+      },
+      "status": 200
+    },
+    "patch": {
+      "body": {
+        "status": "ok"
+      },
+      "status": 200
+    },
+    "patched_config": {
+      "body": {
+        "enabled": true,
+        "extra": {
+          "x": 1
+        },
+        "mode": "fast",
+        "priority": 7
+      },
+      "status": 200
+    },
+    "providers": {
+      "body": {
+        "providers": [
+          {
+            "display_name": "Native quota",
+            "plugin_id": "fixture",
+            "provider": "fixture-quota",
+            "supported_providers": [
+              "codex"
+            ],
+            "supports_reset": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    "put": {
+      "body": {
+        "status": "ok"
+      },
+      "status": 200
+    },
+    "quota_credential": {
+      "body": {
+        "groups": [
+          {
+            "buckets": [
+              {
+                "description": "exhausted",
+                "remainingFraction": 0,
+                "window": "day"
+              },
+              {
+                "remainingFraction": 0.75,
+                "window": "week"
+              }
+            ],
+            "displayName": "Requests"
+          }
+        ],
+        "serverTimeOffsetMs": 42,
+        "subscription": {
+          "plan": "Pro",
+          "tierName": "Team"
+        },
+        "summary": [
+          {
+            "currency": "USD",
+            "format": "currency",
+            "key": "balance",
+            "label": "Balance",
+            "value": 12.5
+          }
+        ]
+      },
+      "status": 200
+    },
+    "quota_credential_reset": {
+      "body": {
+        "auth_index": "$AUTH_INDEX",
+        "message": "reset by native",
+        "status": "ok"
+      },
+      "status": 200
+    },
+    "quota_fetch": {
+      "body": {
+        "groups": [
+          {
+            "buckets": [
+              {
+                "description": "exhausted",
+                "remainingFraction": 0,
+                "window": "day"
+              },
+              {
+                "remainingFraction": 0.75,
+                "window": "week"
+              }
+            ],
+            "displayName": "Requests"
+          }
+        ],
+        "serverTimeOffsetMs": 42,
+        "subscription": {
+          "plan": "Pro",
+          "tierName": "Team"
+        },
+        "summary": [
+          {
+            "currency": "USD",
+            "format": "currency",
+            "key": "balance",
+            "label": "Balance",
+            "value": 12.5
+          }
+        ]
+      },
+      "status": 200
+    },
+    "quota_get": {
+      "body": {
+        "groups": [
+          {
+            "buckets": [
+              {
+                "description": "exhausted",
+                "remainingFraction": 0,
+                "window": "day"
+              },
+              {
+                "remainingFraction": 0.75,
+                "window": "week"
+              }
+            ],
+            "displayName": "Requests"
+          }
+        ],
+        "serverTimeOffsetMs": 42,
+        "subscription": {
+          "plan": "Pro",
+          "tierName": "Team"
+        },
+        "summary": [
+          {
+            "currency": "USD",
+            "format": "currency",
+            "key": "balance",
+            "label": "Balance",
+            "value": 12.5
+          }
+        ]
+      },
+      "status": 200
+    },
+    "quota_reset": {
+      "body": {
+        "auth_index": "$AUTH_INDEX",
+        "message": "reset by native",
+        "status": "ok"
+      },
+      "status": 200
+    },
+    "reenabled": {
+      "body": {
+        "status": "ok"
+      },
+      "status": 200
+    },
+    "store": {
+      "body": {
+        "plugins": [
+          {
+            "auth_configured": false,
+            "auth_required": false,
+            "author": "fixture",
+            "configured": true,
+            "description": "Native fixture",
+            "effective_enabled": true,
+            "enabled": true,
+            "id": "fixture",
+            "install_source_status": "assumed",
+            "install_type": "direct",
+            "installed": true,
+            "installed_version": "1.2.0",
+            "name": "Fixture",
+            "path": "$PLUGINS/fixture-v1.2.0.dylib",
+            "platforms": [
+              {
+                "goarch": "arm64",
+                "goos": "darwin"
+              }
+            ],
+            "registered": true,
+            "repository": "",
+            "source_id": "official",
+            "source_name": "Official",
+            "source_url": "$STORE/registry.json",
+            "store_id": "official/fixture",
+            "update_available": false,
+            "version": "1.2.0"
+          }
+        ],
+        "plugins_dir": "$PLUGINS",
+        "plugins_enabled": true,
+        "sources": [
+          {
+            "id": "official",
+            "name": "Official",
+            "url": "$STORE/registry.json"
+          }
+        ]
+      },
+      "status": 200
+    }
+  },
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

@@ -29,6 +29,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 mod ledger;
+mod phases;
 mod statistics;
 use ledger::migrate_usage_parts;
 use ledger::{
@@ -492,6 +493,26 @@ impl ScopeInfo {
 }
 
 #[derive(Clone, Debug)]
+pub struct PhaseStart {
+    pub execution_id: Uuid,
+    pub parent_attempt_id: Uuid,
+    pub model: Arc<str>,
+    pub service_tier: Arc<str>,
+    pub operation: Arc<str>,
+    pub now: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PhaseCompletion {
+    pub execution_id: Uuid,
+    pub accepted: bool,
+    pub terminal: bool,
+    pub failed: bool,
+    pub primary: bool,
+    pub additional_execution_ids: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug)]
 struct Reconcile {
     execution_id: Uuid,
     cost_ticks: i64,
@@ -609,6 +630,15 @@ enum Command {
     Start {
         request: AttemptStart,
         prices: Option<PriceBook>,
+        reply: Reply<()>,
+    },
+    BeginPhase {
+        phase: PhaseStart,
+        reply: Reply<()>,
+    },
+    SettlePhases {
+        settlement: Settlement,
+        completions: Vec<PhaseCompletion>,
         reply: Reply<()>,
     },
     Settle {
@@ -957,6 +987,22 @@ impl Store {
         })
         .await
     }
+    pub async fn begin_phase(&self, phase: PhaseStart) -> Result<(), StoreError> {
+        self.send(|reply| Command::BeginPhase { phase, reply })
+            .await
+    }
+    pub async fn settle_phases(
+        &self,
+        settlement: Settlement,
+        completions: Vec<PhaseCompletion>,
+    ) -> Result<(), StoreError> {
+        self.send(|reply| Command::SettlePhases {
+            settlement,
+            completions,
+            reply,
+        })
+        .await
+    }
     pub async fn settle(&self, settlement: Settlement) -> Result<(), StoreError> {
         self.send(|reply| Command::Settle { settlement, reply })
             .await
@@ -1123,6 +1169,9 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
       CREATE TABLE IF NOT EXISTS reconciliation_audit(key_id INTEGER NOT NULL, execution_id TEXT NOT NULL, cost_usd INTEGER NOT NULL, reason TEXT NOT NULL, reconciled_at INTEGER NOT NULL, PRIMARY KEY(key_id,execution_id));
       CREATE TABLE IF NOT EXISTS quota_resets(id INTEGER PRIMARY KEY AUTOINCREMENT,key_id INTEGER NOT NULL REFERENCES client_keys(id),counter_kind TEXT NOT NULL,old_generation INTEGER NOT NULL,new_generation INTEGER NOT NULL,reset_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS attempt_price_books(attempt_id TEXT PRIMARY KEY REFERENCES attempts(attempt_id),book TEXT NOT NULL,scope_revision INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS execution_phases(execution_id TEXT PRIMARY KEY,parent_attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),model TEXT NOT NULL,service_tier TEXT NOT NULL,operation TEXT NOT NULL,started_at INTEGER NOT NULL,pricing_id INTEGER,pricing_revision INTEGER,accepted INTEGER,terminal INTEGER,failed INTEGER,selected_primary INTEGER,FOREIGN KEY(pricing_id,pricing_revision) REFERENCES price_revisions(price_id,revision));
+      CREATE INDEX IF NOT EXISTS execution_phases_attempt ON execution_phases(parent_attempt_id);
+      CREATE TABLE IF NOT EXISTS execution_phase_children(execution_id TEXT PRIMARY KEY,phase_execution_id TEXT NOT NULL REFERENCES execution_phases(execution_id));
       CREATE TABLE IF NOT EXISTS liability_blocks(attempt_id TEXT PRIMARY KEY REFERENCES attempts(attempt_id),key_id INTEGER NOT NULL REFERENCES client_keys(id));
       CREATE TABLE IF NOT EXISTS settlement_deliveries(attempt_id TEXT PRIMARY KEY REFERENCES attempts(attempt_id),digest BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS usage_daily(key_id INTEGER NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, successes INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0, charged_usd INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(key_id,day));
@@ -1135,6 +1184,8 @@ fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
       CREATE UNIQUE INDEX IF NOT EXISTS active_price_identity ON prices(provider_id,upstream_model,service_tier,operation) WHERE active=1;
       CREATE INDEX IF NOT EXISTS credential_group_id ON credential_group_members(credential_id);
     "#)?;
+    // Older databases may contain the entire short secret in this display-only field.
+    tx.execute("UPDATE client_keys SET key_prefix='[redacted]' WHERE length(key_prefix)<=8", [])?;
     let has_present = {
         let mut q = tx.prepare("PRAGMA table_info(client_keys)")?;
         q.query_map([], |r| r.get::<_, String>(1))?
@@ -1255,6 +1306,23 @@ fn dispatch(conn: &mut Connection, command: Command, faulted_keys: &mut HashSet<
                 } else {
                     ledger::persist_failed_settlement(conn, &settlement)
                 };
+            }
+            run!(reply, result);
+        }
+        Command::BeginPhase { phase, reply } => run!(reply, phases::begin_phase(conn, phase)),
+        Command::SettlePhases {
+            mut settlement,
+            completions,
+            reply,
+        } => {
+            let original = settlement.clone();
+            let result = ledger::settle_phases(conn, &mut settlement, completions.clone());
+            if matches!(
+                &result,
+                Err(StoreError::Storage(_) | StoreError::Accounting)
+            ) {
+                faulted_keys.insert(original.key_id);
+                let _ = ledger::persist_failed_phases(conn, original, completions);
             }
             run!(reply, result);
         }
@@ -1634,7 +1702,11 @@ fn hash_secret(secret: &str) -> Vec<u8> {
     Sha256::digest(secret.as_bytes()).to_vec()
 }
 fn prefix(secret: &str) -> String {
-    secret.chars().take(8).collect()
+    if secret.chars().count() <= 8 {
+        "[redacted]".into()
+    } else {
+        secret.chars().take(8).collect()
+    }
 }
 fn validate_expiry(expires: Option<String>) -> Result<Option<i64>, StoreError> {
     expires

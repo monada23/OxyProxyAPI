@@ -1,0 +1,290 @@
+{
+  "cases": [
+    {
+      "caller": "",
+      "conversation_session": "same",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "prompt_cache_key": "same",
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "prompt",
+      "session_key": ""
+    },
+    {
+      "caller": "caller-a",
+      "conversation_session": "same",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "prompt_cache_key": "same",
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "prompt",
+      "session_key": "caller:1bb2f624760cce05:prompt-cache:same"
+    },
+    {
+      "caller": "caller-b",
+      "conversation_session": "same",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "prompt_cache_key": "same",
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "prompt",
+      "session_key": "caller:2b23c61d3bd148e1:prompt-cache:same"
+    },
+    {
+      "caller": "",
+      "conversation_session": "",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "client_metadata": {
+          "x-codex-window-id": "window"
+        },
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "window",
+      "session_key": ""
+    },
+    {
+      "caller": "caller-a",
+      "conversation_session": "",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "client_metadata": {
+          "x-codex-window-id": "window"
+        },
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "window",
+      "session_key": "caller:1bb2f624760cce05:window:window"
+    },
+    {
+      "caller": "caller-b",
+      "conversation_session": "",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "client_metadata": {
+          "x-codex-window-id": "window"
+        },
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "window",
+      "session_key": "caller:2b23c61d3bd148e1:window:window"
+    },
+    {
+      "caller": "",
+      "conversation_session": "",
+      "format": "openai-response",
+      "headers": {
+        "Session-Id": [
+          "client"
+        ]
+      },
+      "input": {
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "header",
+      "session_key": ""
+    },
+    {
+      "caller": "caller-a",
+      "conversation_session": "",
+      "format": "openai-response",
+      "headers": {
+        "Session-Id": [
+          "client"
+        ]
+      },
+      "input": {
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "header",
+      "session_key": "caller:1bb2f624760cce05:session-id:client"
+    },
+    {
+      "caller": "caller-b",
+      "conversation_session": "",
+      "format": "openai-response",
+      "headers": {
+        "Session-Id": [
+          "client"
+        ]
+      },
+      "input": {
+        "input": []
+      },
+      "metadata": null,
+      "model": "grok-4.6",
+      "name": "header",
+      "session_key": "caller:2b23c61d3bd148e1:session-id:client"
+    },
+    {
+      "caller": "",
+      "conversation_session": "trusted",
+      "format": "claude",
+      "headers": null,
+      "input": {
+        "metadata": {
+          "user_id": "user_account_session_deadbeef"
+        },
+        "messages": []
+      },
+      "metadata": {
+        "execution_session_id": "trusted"
+      },
+      "model": "grok-4.6",
+      "name": "claude",
+      "session_key": ""
+    },
+    {
+      "caller": "caller-a",
+      "conversation_session": "trusted",
+      "format": "claude",
+      "headers": null,
+      "input": {
+        "metadata": {
+          "user_id": "user_account_session_deadbeef"
+        },
+        "messages": []
+      },
+      "metadata": {
+        "execution_session_id": "trusted"
+      },
+      "model": "grok-4.6",
+      "name": "claude",
+      "session_key": "caller:1bb2f624760cce05:claude:deadbeef:agent:main"
+    },
+    {
+      "caller": "caller-b",
+      "conversation_session": "trusted",
+      "format": "claude",
+      "headers": null,
+      "input": {
+        "metadata": {
+          "user_id": "user_account_session_deadbeef"
+        },
+        "messages": []
+      },
+      "metadata": {
+        "execution_session_id": "trusted"
+      },
+      "model": "grok-4.6",
+      "name": "claude",
+      "session_key": "caller:2b23c61d3bd148e1:claude:deadbeef:agent:main"
+    },
+    {
+      "caller": "",
+      "conversation_session": "trusted",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "input": []
+      },
+      "metadata": {
+        "execution_session_id": "trusted"
+      },
+      "model": "grok-4.6",
+      "name": "trusted",
+      "session_key": "execution:trusted"
+    },
+    {
+      "caller": "caller-a",
+      "conversation_session": "trusted",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "input": []
+      },
+      "metadata": {
+        "execution_session_id": "trusted"
+      },
+      "model": "grok-4.6",
+      "name": "trusted",
+      "session_key": "execution:trusted"
+    },
+    {
+      "caller": "caller-b",
+      "conversation_session": "trusted",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "input": []
+      },
+      "metadata": {
+        "execution_session_id": "trusted"
+      },
+      "model": "grok-4.6",
+      "name": "trusted",
+      "session_key": "execution:trusted"
+    },
+    {
+      "caller": "",
+      "conversation_session": "9c5ab719-0b79-5bf6-b0af-dab46068a1e5",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "input": []
+      },
+      "metadata": {
+        "derived_session_id": "ctx:v1:root"
+      },
+      "model": "grok-4.6",
+      "name": "derived",
+      "session_key": ""
+    },
+    {
+      "caller": "caller-a",
+      "conversation_session": "9c5ab719-0b79-5bf6-b0af-dab46068a1e5",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "input": []
+      },
+      "metadata": {
+        "derived_session_id": "ctx:v1:root"
+      },
+      "model": "grok-4.6",
+      "name": "derived",
+      "session_key": ""
+    },
+    {
+      "caller": "caller-b",
+      "conversation_session": "9c5ab719-0b79-5bf6-b0af-dab46068a1e5",
+      "format": "openai-response",
+      "headers": null,
+      "input": {
+        "input": []
+      },
+      "metadata": {
+        "derived_session_id": "ctx:v1:root"
+      },
+      "model": "grok-4.6",
+      "name": "derived",
+      "session_key": ""
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

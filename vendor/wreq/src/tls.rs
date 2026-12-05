@@ -147,6 +147,14 @@ pub struct TlsOptions {
     /// **Default:** `Some([HTTP/2, HTTP/1.1])`
     pub alpn_protocols: Option<Cow<'static, [AlpnProtocol]>>,
 
+    /// Length-prefixed ALPN protocol IDs, overriding protocol and HTTP-version defaults.
+    ///
+    /// Each nonempty ID must be prefixed by its one-byte length. An empty buffer
+    /// disables ALPN. BoringSSL validates the encoded list before the handshake.
+    ///
+    /// **Default:** `None`
+    pub alpn_protocols_raw: Option<Bytes>,
+
     /// Application-Layer Protocol Settings (ALPS).
     ///
     /// Enables exchanging application-layer settings during the handshake
@@ -257,6 +265,10 @@ pub struct TlsOptions {
     ///
     /// **Default:** `None`
     pub sigalgs_list: Option<Cow<'static, str>>,
+    /// Certificate signature algorithms advertised separately from handshake signatures.
+    pub cert_sigalgs_list: Option<Cow<'static, str>>,
+    /// Explicit supported cipher-suite order across TLS versions.
+    pub cipher_order: Option<Cow<'static, [u16]>>,
 
     /// Cipher suite configuration string.
     ///
@@ -299,6 +311,15 @@ impl TlsOptionsBuilder {
         I: IntoIterator<Item = AlpnProtocol>,
     {
         self.config.alpn_protocols = Some(Cow::Owned(alpn.into_iter().collect()));
+        self
+    }
+
+    /// Sets an exact length-prefixed ALPN list, including arbitrary protocol IDs.
+    ///
+    /// This overrides HTTP-version preferences; an empty buffer disables ALPN.
+    #[inline]
+    pub fn alpn_protocols_raw(mut self, alpn: Bytes) -> Self {
+        self.config.alpn_protocols_raw = Some(alpn);
         self
     }
 
@@ -461,6 +482,24 @@ impl TlsOptionsBuilder {
         self
     }
 
+    /// Sets supported cipher-suite order across TLS versions.
+    pub fn cipher_order<T>(mut self, ids: T) -> Self
+    where
+        T: Into<Cow<'static, [u16]>>,
+    {
+        self.config.cipher_order = Some(ids.into());
+        self
+    }
+
+    /// Sets the certificate signature algorithms extension.
+    pub fn cert_sigalgs_list<T>(mut self, sigalgs: T) -> Self
+    where
+        T: Into<Cow<'static, str>>,
+    {
+        self.config.cert_sigalgs_list = Some(sigalgs.into());
+        self
+    }
+
     /// Sets the supported signature algorithms.
     #[inline]
     pub fn sigalgs_list<T>(mut self, sigalgs: T) -> Self
@@ -549,6 +588,7 @@ impl Default for TlsOptions {
     fn default() -> Self {
         TlsOptions {
             alpn_protocols: Some(Cow::Borrowed(&[AlpnProtocol::HTTP2, AlpnProtocol::HTTP1])),
+            alpn_protocols_raw: None,
             alps_protocols: None,
             alps_use_new_codepoint: false,
             session_ticket: true,
@@ -569,6 +609,8 @@ impl Default for TlsOptions {
             curves_list: None,
             cipher_list: None,
             sigalgs_list: None,
+            cert_sigalgs_list: None,
+            cipher_order: None,
             certificate_compressors: None,
             extension_permutation: None,
             aes_hw_override: None,

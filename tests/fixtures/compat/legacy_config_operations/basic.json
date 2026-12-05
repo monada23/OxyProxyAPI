@@ -1,0 +1,26 @@
+{
+  "settings": {
+    "method": "PUT",
+    "path": "/v0/management/debug",
+    "request": {
+      "value": true
+    },
+    "response": {
+      "status": "ok"
+    }
+  },
+  "api_keys": {
+    "method": "PATCH",
+    "path": "/v0/management/api-keys",
+    "request": {
+      "old": "old-key",
+      "new": "new-key"
+    },
+    "response": {
+      "status": "ok"
+    },
+    "persisted": [
+      "new-key"
+    ]
+  }
+}

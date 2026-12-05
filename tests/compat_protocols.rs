@@ -452,6 +452,73 @@ fn execution_observation_replaces_running_usage_and_retains_children() {
     assert!(observer.take().terminal);
 }
 
+#[tokio::test]
+async fn independent_inference_phases_retain_their_own_terminal_usage() {
+    use oxyproxy_api::core::ExecutionObservation;
+    let observer = ExecutionObservation::default();
+    let draft = observer
+        .begin_phase("draft-model".into(), "".into(), "generate".into())
+        .await
+        .unwrap();
+    draft.observation.mark_accepted();
+    draft
+        .observation
+        .replace_primary_detail(json!({"input_tokens": 10}));
+    draft.observation.mark_terminal();
+    let revision = observer
+        .begin_phase(
+            "revision-model".into(),
+            "priority".into(),
+            "generate".into(),
+        )
+        .await
+        .unwrap();
+    revision.observation.mark_accepted();
+    revision
+        .observation
+        .replace_primary_detail(json!({"input_tokens": 20}));
+    revision
+        .observation
+        .replace_primary_detail(json!({"input_tokens": 30}));
+    revision.observation.mark_terminal();
+    observer.select_primary(&revision).unwrap();
+    let snapshot = observer.take();
+    assert_eq!(snapshot.primary_phase, Some(revision.execution_id));
+    let details: Vec<_> = snapshot
+        .phases
+        .into_iter()
+        .map(|phase| {
+            let usage = phase.observation.take();
+            assert!(usage.accepted && usage.terminal);
+            (phase.model.to_string(), usage.primary_detail.unwrap())
+        })
+        .collect();
+    assert_eq!(
+        details,
+        vec![
+            ("draft-model".into(), json!({"input_tokens": 10})),
+            ("revision-model".into(), json!({"input_tokens": 30})),
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn execution_timing_retains_first_wire_byte_and_first_token_event() {
+    use oxyproxy_api::core::ExecutionObservation;
+    use std::time::Duration;
+    let observer = ExecutionObservation::default();
+    tokio::time::advance(Duration::from_millis(3)).await;
+    observer.observe_first_byte();
+    tokio::time::advance(Duration::from_millis(7)).await;
+    observer.observe_token_event();
+    tokio::time::advance(Duration::from_millis(20)).await;
+    observer.observe_first_byte();
+    observer.observe_token_event();
+    let usage = observer.take();
+    assert_eq!(usage.first_byte, Some(Duration::from_millis(3)));
+    assert_eq!(usage.first_token_event, Some(Duration::from_millis(10)));
+}
+
 #[test]
 fn payload_rules_match_go_oracle() {
     use oxyproxy_api::translate::common::payload::{self, PayloadInput};

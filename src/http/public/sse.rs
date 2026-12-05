@@ -11,6 +11,14 @@ impl SseDecoder {
         self.pending.extend_from_slice(bytes);
     }
 
+    pub(crate) fn push_bounded(&mut self, bytes: &[u8]) -> bool {
+        if self.pending.len().saturating_add(bytes.len()) > 8 << 20 {
+            return false;
+        }
+        self.push(bytes);
+        true
+    }
+
     pub fn next_frame(&mut self) -> Option<Bytes> {
         while self.scan < self.pending.len() {
             let i = self.scan;

@@ -176,6 +176,12 @@ impl CertStoreBuilder {
 #[derive(Clone)]
 pub struct CertStore(pub(in crate::tls) Arc<X509Store>);
 
+impl From<X509Store> for CertStore {
+    fn from(store: X509Store) -> Self {
+        Self(Arc::new(store))
+    }
+}
+
 impl CertStore {
     /// Creates a new [`CertStoreBuilder`].
     #[inline]

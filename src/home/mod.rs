@@ -19,7 +19,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +32,8 @@ pub enum HomeError {
     Protocol(String),
     #[error("Home rejected command: {0}")]
     Server(String),
+    #[error("Home rejected scheduler continuity")]
+    SchedulerContinuity(Value),
     #[error("Home JSON: {0}")]
     Json(#[from] serde_json::Error),
     #[error("Home dispatch fenced")]
@@ -101,6 +103,8 @@ pub struct HomeClient {
     command_pool: Pool,
     release_pool: Pool,
     dispatch_fenced: AtomicBool,
+    pending_dispatches: Mutex<usize>,
+    pending_changed: Notify,
     release_fenced: AtomicBool,
     heartbeat_ok: AtomicBool,
     ambiguous: AtomicBool,
@@ -110,6 +114,7 @@ pub struct HomeClient {
     cas_unsupported: AtomicBool,
     scheduler_protocol: AtomicI64,
     copilot_decisions: AtomicBool,
+    executions: Arc<ExecutionLifetime>,
     close: CancellationToken,
     pub cluster: Mutex<cluster::ClusterState>,
 }
@@ -122,6 +127,8 @@ impl HomeClient {
             transport,
             instance_id: uuid::Uuid::new_v4().to_string(),
             dispatch_fenced: AtomicBool::new(false),
+            pending_dispatches: Mutex::new(0),
+            pending_changed: Notify::new(),
             release_fenced: AtomicBool::new(false),
             heartbeat_ok: AtomicBool::new(false),
             ambiguous: AtomicBool::new(false),
@@ -131,6 +138,7 @@ impl HomeClient {
             cas_unsupported: AtomicBool::new(false),
             scheduler_protocol: AtomicI64::new(0),
             copilot_decisions: AtomicBool::new(false),
+            executions: Arc::new(ExecutionLifetime::default()),
             close: CancellationToken::new(),
             cluster: Mutex::new(cluster::ClusterState::default()),
         })
@@ -143,6 +151,10 @@ impl HomeClient {
         let mut next = Self::new(config, self.transport.clone());
         let mutable = Arc::get_mut(&mut next).expect("new client is uniquely owned");
         mutable.instance_id = self.instance_id.clone();
+        // Safe takeovers retain execution ownership and cumulative release state.
+        if !self.executions.cancel.is_cancelled() {
+            mutable.executions = self.executions.clone();
+        }
         mutable
             .takeover
             .store(self.takeover.load(Ordering::Acquire), Ordering::Release);
@@ -170,7 +182,55 @@ impl HomeClient {
         self.copilot_decisions.load(Ordering::Acquire)
     }
     pub fn fence_dispatch(&self) {
+        let _pending = self.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner());
         self.dispatch_fenced.store(true, Ordering::Release);
+    }
+    pub(crate) fn pending_dispatch(&self) -> PendingDispatch<'_> {
+        *self.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        PendingDispatch(self)
+    }
+    pub(crate) async fn wait_pending(&self) {
+        loop {
+            let changed = self.pending_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if *self.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner()) == 0 {
+                return;
+            }
+            changed.await;
+        }
+    }
+    pub(crate) fn execution_cancel(&self) -> CancellationToken {
+        self.executions.cancel.child_token()
+    }
+    pub(crate) fn track_execution(&self, cancel: &CancellationToken) -> Result<HomeExecutionGuard> {
+        let mut state = self.executions.state.lock().unwrap_or_else(|e| e.into_inner());
+        if self.executions.cancel.is_cancelled() {
+            return Err(HomeError::Cancelled);
+        }
+        state.next = state.next.checked_add(1)
+            .ok_or_else(|| HomeError::Protocol("Home execution sequence overflow".into()))?;
+        let id = state.next;
+        state.active.insert(id, cancel.clone());
+        Ok(HomeExecutionGuard { lifetime: self.executions.clone(), id })
+    }
+    pub(crate) async fn cancel_executions(&self) {
+        {
+            let state = self.executions.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.executions.cancel.cancel();
+            for cancel in state.active.values() {
+                cancel.cancel();
+            }
+        }
+        loop {
+            let changed = self.executions.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.executions.state.lock().unwrap_or_else(|e| e.into_inner()).active.is_empty() {
+                return;
+            }
+            changed.await;
+        }
     }
     pub fn close(&self) {
         self.fence_dispatch();
@@ -388,6 +448,21 @@ impl HomeClient {
             .integer()?;
         Ok(())
     }
+    pub(crate) async fn push_final_usage(
+        &self,
+        payload: &[u8],
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        self.pooled(
+            &self.command_pool,
+            &[b"LPUSH", b"usage", payload],
+            self.config.operation_timeout,
+            cancel,
+        )
+        .await?
+        .integer()?;
+        Ok(())
+    }
     pub async fn push_release(
         &self,
         frame: &release::ReleaseFrame,
@@ -547,6 +622,8 @@ impl HomeClient {
             receive: receive_cancel.clone(),
         };
         let mut report_at = tokio::time::Instant::now() + latency::initial_report_delay();
+        let applying_stop = CancellationToken::new();
+        let disconnected = applying_stop.clone();
         let reader = tokio::spawn(async move {
             let mut deadline = tokio::time::Instant::now() + client.config.heartbeat_timeout;
             let mut sampler = latency::SubscriptionSampler::new(&client.config.authority);
@@ -596,6 +673,7 @@ impl HomeClient {
             if result.is_err() {
                 client.release_fenced.store(true, Ordering::Release);
             }
+            disconnected.cancel();
             result
         });
         let processing = async {
@@ -613,7 +691,13 @@ impl HomeClient {
                             let payload = values[2].clone().bytes()?.ok_or_else(|| HomeError::Protocol("missing subscription payload".into()))?;
                             if channel.as_ref() == b"config" {
                                 if let Err(error) = self.update_capabilities(&payload) { tracing::warn!(%error,"ignored invalid Home config"); continue; }
-                                if let Err(error) = apply(payload).await { tracing::warn!(%error,"ignored failed Home config update"); }
+                                let applied = tokio::select! {
+                                    biased;
+                                    _ = cancel.cancelled() => return Ok(()),
+                                    _ = applying_stop.cancelled() => return Err(HomeError::Fenced),
+                                    result = apply(payload) => result,
+                                };
+                                if let Err(error) = applied { tracing::warn!(%error,"ignored failed Home config update"); }
                             } else if channel.as_ref() == b"cluster" { self.update_cluster(&payload)?; self.sync_balance(&cancel).await?; }
                             else if channel.as_ref() == b"rebalance" { self.execute_rebalance(&payload,&cancel).await?; }
                         }
@@ -735,6 +819,36 @@ pub fn force_home_runtime_config(config: &mut Value) {
     config["remote-management"]["disable-control-panel"] = Value::Bool(true);
     config["plugins"]["store-auth"] = Value::Null;
     config["kvstore"]["disabled"] = Value::Bool(true);
+}
+
+#[derive(Default)]
+struct ExecutionState {
+    next: u64,
+    active: BTreeMap<u64, CancellationToken>,
+}
+#[derive(Default)]
+struct ExecutionLifetime {
+    cancel: CancellationToken,
+    state: Mutex<ExecutionState>,
+    changed: Notify,
+}
+pub(crate) struct HomeExecutionGuard {
+    lifetime: Arc<ExecutionLifetime>,
+    id: u64,
+}
+impl Drop for HomeExecutionGuard {
+    fn drop(&mut self) {
+        self.lifetime.state.lock().unwrap_or_else(|e| e.into_inner()).active.remove(&self.id);
+        self.lifetime.changed.notify_waiters();
+    }
+}
+
+pub(crate) struct PendingDispatch<'a>(&'a HomeClient);
+impl Drop for PendingDispatch<'_> {
+    fn drop(&mut self) {
+        *self.0.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.pending_changed.notify_waiters();
+    }
 }
 
 struct SubscriptionLifetime {

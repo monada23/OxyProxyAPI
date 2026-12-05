@@ -1,0 +1,372 @@
+{
+  "cases": [
+    {
+      "hashes": [
+        ""
+      ],
+      "input": {
+        "request": {
+          "contents": []
+        }
+      },
+      "replay": {
+        "request": {
+          "contents": []
+        }
+      },
+      "restored": {
+        "request": {
+          "contents": []
+        }
+      }
+    },
+    {
+      "hashes": [
+        "03bd0b3914f5fa348cbdb085c38ca3143878cb96fb471ccf6af5d51a04dd3075",
+        "cef832c4a407cc1992651fb1f196a43f0f7fdc6647ce8b956fa540c7abb2e0d9",
+        "aede34f5ca3e1ed11f15d0d0e3e8f7beae28d1280f166aaaf1eaeacbda8fcab8",
+        "a986dedbe44588b9cb0c8190f6207625e6affe2d68c496f9410a8d6fc820d6b0",
+        "5ba30026da41c48e22a3f35c671a0147dea179b5e94261011070e09c242e3433"
+      ],
+      "input": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "parts": [
+                {
+                  "text": "same",
+                  "thought": true,
+                  "thoughtSignature": "first-native-signature"
+                },
+                {
+                  "text": "same",
+                  "thought": true,
+                  "thoughtSignature": "second-native-signature"
+                },
+                {
+                  "text": "same",
+                  "thoughtSignature": "visible-native-signature"
+                }
+              ],
+              "role": "model"
+            },
+            {
+              "parts": [
+                {
+                  "text": "next"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "parts": [
+                {
+                  "text": "same",
+                  "thought": true,
+                  "thoughtSignature": "later-native-signature"
+                }
+              ],
+              "role": "model"
+            }
+          ],
+          "systemInstruction": {
+            "parts": [
+              {
+                "text": "system"
+              }
+            ]
+          },
+          "toolConfig": {
+            "functionCallingConfig": {
+              "mode": "AUTO"
+            }
+          },
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "lookup",
+                  "parameters": {
+                    "properties": {
+                      "a": {
+                        "type": "string"
+                      },
+                      "z": {
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "replay": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "parts": [
+                {
+                  "text": "same",
+                  "thought": true
+                },
+                {
+                  "text": "same",
+                  "thought": true
+                },
+                {
+                  "text": "same"
+                }
+              ],
+              "role": "model"
+            },
+            {
+              "parts": [
+                {
+                  "text": "next"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "parts": [
+                {
+                  "text": "same",
+                  "thought": true
+                }
+              ],
+              "role": "model"
+            }
+          ],
+          "systemInstruction": {
+            "parts": [
+              {
+                "text": "system"
+              }
+            ]
+          },
+          "toolConfig": {
+            "functionCallingConfig": {
+              "mode": "AUTO"
+            }
+          },
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "lookup",
+                  "parameters": {
+                    "properties": {
+                      "a": {
+                        "type": "string"
+                      },
+                      "z": {
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "restored": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "parts": [
+                {
+                  "text": "same",
+                  "thought": true,
+                  "thoughtSignature": "first-native-signature"
+                },
+                {
+                  "text": "same",
+                  "thought": true,
+                  "thoughtSignature": "second-native-signature"
+                },
+                {
+                  "text": "same",
+                  "thoughtSignature": "visible-native-signature"
+                }
+              ],
+              "role": "model"
+            },
+            {
+              "parts": [
+                {
+                  "text": "next"
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "parts": [
+                {
+                  "text": "same",
+                  "thought": true,
+                  "thoughtSignature": "later-native-signature"
+                }
+              ],
+              "role": "model"
+            }
+          ],
+          "systemInstruction": {
+            "parts": [
+              {
+                "text": "system"
+              }
+            ]
+          },
+          "toolConfig": {
+            "functionCallingConfig": {
+              "mode": "AUTO"
+            }
+          },
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "lookup",
+                  "parameters": {
+                    "properties": {
+                      "a": {
+                        "type": "string"
+                      },
+                      "z": {
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "hashes": [
+        "",
+        "3de791d7d6b2e6987c0b2f146e3414b167770d24a559b325c06a683350ae00f3",
+        "575d0b1071f0f484b5a6ca0356a5d554484d2a88bc9aa10e9fb0a18f457e6338"
+      ],
+      "input": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "extra_content": {
+                    "google": {
+                      "other": true,
+                      "thought_signature": "ignored"
+                    }
+                  },
+                  "text": "hello"
+                }
+              ],
+              "role": " USER "
+            },
+            {
+              "parts": [
+                {
+                  "text": "answer",
+                  "thought_signature": "also-ignored"
+                }
+              ],
+              "role": "model"
+            }
+          ]
+        }
+      },
+      "replay": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "extra_content": {
+                    "google": {
+                      "other": true,
+                      "thought_signature": "ignored"
+                    }
+                  },
+                  "text": "hello"
+                }
+              ],
+              "role": " USER "
+            },
+            {
+              "parts": [
+                {
+                  "text": "answer"
+                }
+              ],
+              "role": "model"
+            }
+          ]
+        }
+      },
+      "restored": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "extra_content": {
+                    "google": {
+                      "other": true,
+                      "thought_signature": "ignored"
+                    }
+                  },
+                  "text": "hello"
+                }
+              ],
+              "role": " USER "
+            },
+            {
+              "parts": [
+                {
+                  "text": "answer",
+                  "thoughtSignature": "also-ignored"
+                }
+              ],
+              "role": "model"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

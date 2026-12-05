@@ -1,0 +1,420 @@
+[
+  {
+    "name": "complex",
+    "chunks": [
+      {
+        "name": "complex_tool",
+        "partialArgs": [
+          {
+            "jsonPath": "$.query",
+            "stringValue": "line1\n\"quoted\"\\slash\t",
+            "willContinue": true
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.query",
+            "stringValue": "end",
+            "willContinue": true
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.query"
+          },
+          {
+            "jsonPath": "$.count",
+            "numberValue": 0
+          },
+          {
+            "jsonPath": "$.enabled",
+            "boolValue": false
+          },
+          {
+            "jsonPath": "$.optional",
+            "nullValue": "NULL_VALUE"
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.nested.items[0].label",
+            "stringValue": "first",
+            "willContinue": true
+          },
+          {
+            "jsonPath": "$.nested.items[0].score",
+            "numberValue": 1.5
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.nested.items[0].label"
+          },
+          {
+            "jsonPath": "$.nested.items[1].label",
+            "stringValue": "second"
+          },
+          {
+            "jsonPath": "$.nested.items[1].active",
+            "boolValue": true
+          }
+        ],
+        "willContinue": true
+      },
+      {}
+    ]
+  },
+  {
+    "name": "interleaved",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.a",
+            "stringValue": "A",
+            "willContinue": true
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.b",
+            "stringValue": "B",
+            "willContinue": true
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.b",
+            "stringValue": "C",
+            "willContinue": false
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.a",
+            "stringValue": "D",
+            "willContinue": false
+          }
+        ],
+        "willContinue": true
+      },
+      {}
+    ]
+  },
+  {
+    "name": "ancestor",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.a.x",
+            "numberValue": 1
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.b",
+            "numberValue": 2
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.a.y",
+            "numberValue": 3
+          }
+        ],
+        "willContinue": true
+      },
+      {}
+    ]
+  },
+  {
+    "name": "reverse-array",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.items[1]",
+            "numberValue": 2
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.items[0]",
+            "numberValue": 1
+          }
+        ],
+        "willContinue": true
+      },
+      {}
+    ]
+  },
+  {
+    "name": "sparse",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.items[2]",
+            "numberValue": 3
+          }
+        ],
+        "willContinue": true
+      },
+      {}
+    ]
+  },
+  {
+    "name": "quoted",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$['\\u0061']",
+            "numberValue": 1
+          },
+          {
+            "jsonPath": "$[\"\\uD83D\\uDE00\"]",
+            "stringValue": "smile"
+          },
+          {
+            "jsonPath": "$['k\\'ey\\\\name']",
+            "boolValue": true
+          }
+        ],
+        "willContinue": false
+      }
+    ]
+  },
+  {
+    "name": "parameterless",
+    "chunks": [
+      {
+        "name": "fn",
+        "willContinue": false
+      }
+    ]
+  },
+  {
+    "name": "empty-partials-fallback",
+    "chunks": [
+      {
+        "name": "fn",
+        "args": {
+          "city": "Paris"
+        },
+        "partialArgs": []
+      }
+    ]
+  },
+  {
+    "name": "lexical-numbers",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.value",
+            "numberValue": "1.2300e+02"
+          },
+          {
+            "jsonPath": "$[\"😀\"]",
+            "stringValue": "你好\n\u0001"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "closed-empty",
+    "original": {
+      "tools": [
+        {
+          "name": "fn",
+          "input_schema": {
+            "type": "object",
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "translated": {
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "fn",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "_": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "_"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.reason",
+            "stringValue": "placeholder"
+          },
+          {
+            "jsonPath": "$._",
+            "boolValue": true
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.city",
+            "stringValue": "London"
+          }
+        ],
+        "willContinue": false
+      }
+    ]
+  },
+  {
+    "name": "injected-reason",
+    "original": {
+      "tools": [
+        {
+          "name": "fn",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "translated": {
+      "tools": [
+        {
+          "functionDeclarations": [
+            {
+              "name": "fn",
+              "parametersJsonSchema": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.reason",
+            "stringValue": "placeholder"
+          },
+          {
+            "jsonPath": "$._",
+            "boolValue": true
+          }
+        ],
+        "willContinue": true
+      },
+      {
+        "partialArgs": [
+          {
+            "jsonPath": "$.city",
+            "stringValue": "London"
+          }
+        ],
+        "willContinue": false
+      }
+    ]
+  },
+  {
+    "name": "max-array-index",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.items[1024]",
+            "numberValue": 3
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "max-depth",
+    "chunks": [
+      {
+        "name": "fn",
+        "partialArgs": [
+          {
+            "jsonPath": "$.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a",
+            "boolValue": true
+          }
+        ]
+      }
+    ]
+  }
+]

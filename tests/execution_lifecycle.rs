@@ -153,6 +153,11 @@ impl Fixture {
             target_format: "claude".into(),
             session_id: None,
             parent_session_id: None,
+            execution_session_id: None,
+            translation_hooks: None,
+            caller_scope: Arc::from(""),
+            client_key_hash: None,
+            request_capture: None,
         });
         let lease = self
             .scheduler

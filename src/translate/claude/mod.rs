@@ -1,7 +1,9 @@
 // Translated from CLIProxyAPI (MIT), revision 1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd.
+pub mod hooks;
 mod request;
 mod response;
 mod responses_tools;
+pub mod tool_input;
 use std::sync::atomic::{AtomicBool, Ordering};
 static CLIENT_TOOL_SEARCH: AtomicBool = AtomicBool::new(false);
 pub fn set_client_tool_search_enabled(enabled: bool) {
@@ -17,7 +19,8 @@ use crate::{
 };
 use bytes::Bytes;
 pub use response::{
-    ResponseState, SseDecoder, event_data, translate_count, translate_nonstream, translate_response,
+    ResponseState, SseDecoder, event_data, translate_count, translate_nonstream,
+    translate_nonstream_with_state, translate_response,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -113,9 +116,11 @@ pub(crate) fn error(message: impl Into<String>) -> ExecutionError {
         headers: http::HeaderMap::new(),
         retry_after: None,
         request_scoped: true,
+        credential_scoped: false,
         stream_truncated: false,
         transient_rate_limit: false,
         accepted: false,
+        replay: Default::default(),
     }
 }
 pub(crate) fn text(value: &Value) -> &str {

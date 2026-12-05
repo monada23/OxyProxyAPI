@@ -1,0 +1,262 @@
+{
+  "cases": [
+    {
+      "caller": "caller-a",
+      "input": {
+        "model": "grok-4.6",
+        "prompt_cache_key": "replay-final",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": {
+        "id": "resp_replay",
+        "model": "grok-4.6",
+        "object": "response",
+        "output": [
+          {
+            "encrypted_content": "DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m",
+            "summary": [],
+            "type": "reasoning"
+          },
+          {
+            "content": [
+              {
+                "text": "answer",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "cost_in_usd_ticks": 9007199254740993,
+          "input_tokens": 2,
+          "output_tokens": 1,
+          "total_tokens": 3,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "input_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "caller": "caller-a",
+      "input": {
+        "model": "grok-4.6",
+        "prompt_cache_key": "replay-final",
+        "input": [
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": "answer"
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": "next"
+          }
+        ]
+      },
+      "output": {
+        "id": "resp_replay",
+        "model": "grok-4.6",
+        "object": "response",
+        "output": [
+          {
+            "encrypted_content": "DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m",
+            "summary": [],
+            "type": "reasoning"
+          },
+          {
+            "content": [
+              {
+                "text": "answer",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "cost_in_usd_ticks": 9007199254740993,
+          "input_tokens": 2,
+          "output_tokens": 1,
+          "total_tokens": 3,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "input_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "caller": "caller-b",
+      "input": {
+        "model": "grok-4.6",
+        "prompt_cache_key": "replay-final",
+        "input": [
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": "answer"
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": "next"
+          }
+        ]
+      },
+      "output": {
+        "id": "resp_replay",
+        "model": "grok-4.6",
+        "object": "response",
+        "output": [
+          {
+            "encrypted_content": "DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m",
+            "summary": [],
+            "type": "reasoning"
+          },
+          {
+            "content": [
+              {
+                "text": "answer",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "cost_in_usd_ticks": 9007199254740993,
+          "input_tokens": 2,
+          "output_tokens": 1,
+          "total_tokens": 3,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "input_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      }
+    }
+  ],
+  "requests": [
+    {
+      "model": "grok-4.6",
+      "prompt_cache_key": "replay-final",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "hello"
+        }
+      ],
+      "stream": true,
+      "store": false,
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "instructions": ""
+    },
+    {
+      "model": "grok-4.6",
+      "prompt_cache_key": "replay-final",
+      "input": [
+        {
+          "type": "reasoning",
+          "summary": [],
+          "encrypted_content": "DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m"
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": "answer"
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": "next"
+        }
+      ],
+      "stream": true,
+      "store": false,
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "instructions": ""
+    },
+    {
+      "model": "grok-4.6",
+      "prompt_cache_key": "replay-final",
+      "input": [
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": "answer"
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": "next"
+        }
+      ],
+      "stream": true,
+      "store": false,
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "instructions": ""
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "terminal": {
+    "response": {
+      "id": "resp_replay",
+      "model": "grok-4.6",
+      "object": "response",
+      "output": [
+        {
+          "encrypted_content": "DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m",
+          "summary": [],
+          "type": "reasoning"
+        },
+        {
+          "content": [
+            {
+              "text": "answer",
+              "type": "output_text"
+            }
+          ],
+          "role": "assistant",
+          "type": "message"
+        }
+      ],
+      "status": "completed",
+      "usage": {
+        "cost_in_usd_ticks": 9007199254740993,
+        "input_tokens": 2,
+        "output_tokens": 1,
+        "total_tokens": 3
+      }
+    },
+    "type": "response.completed"
+  }
+}

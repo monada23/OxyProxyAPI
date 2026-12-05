@@ -41,26 +41,76 @@ pub(super) struct CredentialState {
     pub models: HashMap<Arc<str>, Layer>,
     credential: Layer,
     pub terminal: bool,
+    reset_at: Option<chrono::DateTime<chrono::Utc>>,
+    model_resets: HashMap<Arc<str>, chrono::DateTime<chrono::Utc>>,
+    wraps: HashMap<Arc<str>, super::source_state::SourceRecord>,
 }
 #[derive(Default)]
 pub(super) struct Layer {
     quota: Option<Instant>,
     non_quota: Option<Instant>,
     force: Option<Instant>,
+    quota_force: Option<Instant>,
+    non_auth: Option<Instant>,
+    credential_quota: bool,
     level: u32,
     sequence: u64,
     reason: CooldownReason,
+    source: Option<super::source_state::SourceRecord>,
 }
 impl Layer {
     fn deadline(&self, now: Instant) -> Option<Instant> {
-        [self.quota, self.non_quota, self.force]
-            .into_iter()
-            .flatten()
-            .filter(|t| *t > now)
-            .max()
+        [
+            self.quota,
+            self.non_quota,
+            self.non_auth,
+            self.force,
+            self.quota_force,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|t| *t > now)
+        .max()
     }
     fn quota_active(&self, now: Instant) -> bool {
         self.quota.is_some_and(|t| t > now)
+    }
+    fn quota_only(&self, now: Instant) -> bool {
+        if self.source.as_ref().is_some_and(|source| {
+            source.fields.get("status").and_then(serde_json::Value::as_str) == Some("disabled")
+        }) {
+            return false;
+        }
+        if self.deadline(now).is_none() {
+            return true;
+        }
+        if self.non_quota.is_some_and(|until| until > now)
+            || self.non_auth.is_some_and(|until| until > now)
+        {
+            return false;
+        }
+        let quota_force = self.quota_force.filter(|until| *until > now);
+        let quota = self.quota_active(now);
+        if !quota && quota_force.is_none() {
+            return false;
+        }
+        if quota && self.source.as_ref().is_some_and(|source| {
+            source.fields.get("quota").and_then(|quota| quota.get("reason"))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|reason| reason.trim().eq_ignore_ascii_case("cloudflare challenge"))
+        }) {
+            return false;
+        }
+        if let Some(force) = self.force.filter(|until| *until > now)
+            && quota_force.is_none_or(|until| force > until)
+        {
+            return quota && self.source.as_ref().is_none_or(|source| {
+                source.fields.get("last_error").is_none_or(|error| {
+                    error.get("http_status").and_then(serde_json::Value::as_u64) == Some(429)
+                })
+            });
+        }
+        true
     }
     fn apply(
         &mut self,
@@ -78,7 +128,7 @@ impl Layer {
         }
         let force = outcome.error_code.as_deref() == Some("force_cooldown");
         if disabled && !force {
-            *self = Self::default();
+            self.clear_ordinary();
             return;
         }
         let status = outcome.status.unwrap_or(0);
@@ -121,14 +171,16 @@ impl Layer {
                     .filter(|t| *t > now)
                     .map_or(deadline, |old| old.max(deadline)),
             );
+            self.credential_quota |= outcome.credential_scoped;
             self.sequence = self.sequence.max(sequence);
             self.reason = if outcome.credential_scoped {
                 CooldownReason::CredentialQuota
             } else {
                 CooldownReason::Quota
             };
+            self.record_outcome(outcome);
             if force {
-                self.force = Some(self.force.map_or(deadline, |old| old.max(deadline)));
+                self.quota_force = Some(self.quota_force.map_or(deadline, |old| old.max(deadline)));
             }
             return;
         } else if code == "model_not_supported"
@@ -189,7 +241,14 @@ impl Layer {
                 reason
             };
             self.sequence = self.sequence.max(sequence);
+            self.record_outcome(outcome);
         }
+    }
+    fn clear_ordinary(&mut self) {
+        self.quota = None;
+        self.non_quota = None;
+        self.non_auth = None;
+        self.level = 0;
     }
 }
 impl CredentialState {
@@ -206,25 +265,33 @@ impl CredentialState {
             })
     }
     pub fn blocked_until(&self, model: &str, now: Instant) -> Option<(Instant, bool)> {
-        let own = self.models.get(model).or_else(|| {
-            self.models
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(model))
-                .map(|(_, value)| value)
-        });
-        let credential = self.credential.deadline(now);
-        let own_deadline = own.and_then(|l| l.deadline(now));
-        let deadline = credential.into_iter().chain(own_deadline).max()?;
-        Some((
-            deadline,
-            self.credential.quota_active(now) || own.is_some_and(|l| l.quota_active(now)),
-        ))
+        let matching = self.models.iter().filter(|(key, _)| key.eq_ignore_ascii_case(model));
+        let deadline = self.credential.deadline(now).into_iter()
+            .chain(matching.clone().filter_map(|(_, layer)| layer.deadline(now)))
+            .max()?;
+        Some((deadline, self.credential.quota_active(now)
+            || matching.into_iter().any(|(_, layer)| layer.quota_active(now))))
+    }
+    /// A quota bit alone is insufficient: independent shadows and force blocks still win.
+    pub fn quota_only_block(&self, model: &str, now: Instant) -> bool {
+        std::iter::once(&self.credential)
+            .chain(self.models.iter().filter(|(key, _)| key.eq_ignore_ascii_case(model))
+                .map(|(_, layer)| layer))
+            .all(|layer| layer.quota_only(now))
+    }
+    pub fn quota_reason(&self, now: Instant) -> CooldownReason {
+        if self.credential.credential_quota && self.credential.quota_active(now) {
+            CooldownReason::CredentialQuota
+        } else {
+            CooldownReason::Quota
+        }
     }
     pub fn apply(
         &mut self,
         lease: &CredentialLease,
         outcome: &AttemptOutcome,
         config: &SchedulerConfig,
+        watermark: u64,
         now: Instant,
     ) {
         let force = outcome.error_code.as_deref() == Some("force_cooldown");
@@ -261,16 +328,24 @@ impl CredentialState {
             .get("disable_cooling")
             .and_then(|v| v.as_bool())
             .unwrap_or(config.disable_cooling);
+        let sequence = if outcome.success {
+            lease.sequence
+        } else {
+            watermark
+        };
         let model = super::canonical_model(&lease.model);
         if model.is_empty() || outcome.credential_scoped {
             self.credential
-                .apply(outcome, lease.sequence, config, disabled, now);
+                .apply(outcome, sequence, config, disabled, now);
+            if outcome.status == Some(429) && outcome.credential_scoped && !model.is_empty() {
+                self.models.entry(Arc::from(model)).or_default();
+            }
         } else {
             if let Some(layer) = self.models.get_mut(model) {
-                layer.apply(outcome, lease.sequence, config, disabled, now);
+                layer.apply(outcome, sequence, config, disabled, now);
             } else {
                 let mut layer = Layer::default();
-                layer.apply(outcome, lease.sequence, config, disabled, now);
+                layer.apply(outcome, sequence, config, disabled, now);
                 self.models.insert(Arc::from(model), layer);
             }
             if outcome.success
@@ -279,6 +354,27 @@ impl CredentialState {
                 && !outcome.count_tokens
             {
                 self.credential = Layer::default();
+            }
+        }
+        if !outcome.success
+            && outcome.status == Some(429)
+            && !outcome.transient_rate_limit
+            && lease.credential.provider.as_ref() == "claude"
+        {
+            let signals = super::source_state::rejected_signals(&outcome.response_headers);
+            let layer = if model.is_empty() || outcome.credential_scoped {
+                Some(&mut self.credential)
+            } else {
+                self.models.get_mut(model)
+            };
+            if let Some(source) = layer.and_then(|layer| layer.source.as_mut()) {
+                if signals.is_empty() {
+                    source.fields.remove("cooldown_signals");
+                } else {
+                    source
+                        .fields
+                        .insert("cooldown_signals".into(), serde_json::json!(signals));
+                }
             }
         }
     }
@@ -348,11 +444,704 @@ impl CredentialState {
         layer.sequence = layer.sequence.max(record.sequence);
     }
 }
+
+impl CredentialState {
+    pub fn disable_ordinary(&mut self) {
+        self.credential.clear_ordinary();
+        for layer in self.models.values_mut() {
+            layer.clear_ordinary();
+        }
+    }
+    pub fn reset(&mut self, model: Option<&str>, wall_now: chrono::DateTime<chrono::Utc>) {
+        if let Some(model) = model {
+            self.models.remove(model);
+            self.wraps.remove(model);
+            self.model_resets.insert(Arc::from(model), wall_now);
+        } else {
+            self.models.clear();
+            self.credential = Layer::default();
+            self.terminal = false;
+            self.wraps.clear();
+            self.reset_at = Some(wall_now);
+        }
+    }
+    pub fn restore_source(
+        &mut self,
+        record: &super::source_state::SourceRecord,
+        disabled: bool,
+        watermark: u64,
+        now: Instant,
+        wall_now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), serde_json::Error> {
+        if record.next_retry_after <= wall_now
+            || self
+                .reset_at
+                .is_some_and(|reset| record.updated_at <= reset)
+            || self
+                .model_resets
+                .get(record.model.as_str())
+                .is_some_and(|reset| record.updated_at <= *reset)
+        {
+            return Ok(());
+        }
+        if !record.model.is_empty() && record.wrapped() {
+            let key: Arc<str> = Arc::from(super::canonical_model(&record.model));
+            if self
+                .wraps
+                .get(&key)
+                .is_none_or(|old| old.updated_at <= record.updated_at)
+            {
+                self.wraps.insert(Arc::clone(&key), record.clone());
+            }
+            self.models.entry(key).or_default();
+            let mut outer = record.clone();
+            outer.model.clear();
+            outer.next_retry_after = record.quota_time();
+            let force = outer.force_time();
+            outer.fields.retain(|key, _| {
+                !key.starts_with("independent_") && key != "credential_quota_propagated"
+            });
+            outer.fields.insert(
+                "force_cooldown_until".into(),
+                serde_json::json!(super::source_state::zero_time()),
+            );
+            if force > outer.time("cred_quota_force_cooldown_until") {
+                outer.fields.insert(
+                    "cred_quota_force_cooldown_until".into(),
+                    serde_json::json!(force),
+                );
+            }
+            // The outer retry can include a longer independent shadow: never promote it.
+            self.credential
+                .restore_source(&outer, disabled, watermark, now, wall_now);
+            if let Some(independent) = record.independent()? {
+                self.models
+                    .entry(Arc::from(super::canonical_model(&record.model)))
+                    .or_default()
+                    .restore_source(&independent, disabled, watermark, now, wall_now);
+            }
+        } else if record.model.is_empty() {
+            // Aggregated availability is a projection, not a model-less cooldown.
+            let independent = record.credential_quota()
+                || record.time("credential_retry_after") > wall_now
+                || record.force_time() > wall_now
+                || record.time("non_quota_cooldown_until") > wall_now
+                || !record.flag("force_cooldown_evaluated");
+            if independent {
+                self.credential
+                    .restore_source(record, disabled, watermark, now, wall_now);
+            }
+        } else {
+            self.models
+                .entry(Arc::from(super::canonical_model(&record.model)))
+                .or_default()
+                .restore_source(record, disabled, watermark, now, wall_now);
+        }
+        Ok(())
+    }
+    pub fn export_source(
+        &self,
+        credential: &CredentialSnapshot,
+        disabled: bool,
+        now: Instant,
+        wall_now: chrono::DateTime<chrono::Utc>,
+        records: &mut Vec<serde_json::Value>,
+    ) {
+        let mut auth_record = self
+            .credential
+            .source_record(credential, "", disabled, now, wall_now);
+        if let Some(record) = &mut auth_record {
+            if self.credential.credential_quota && !disabled {
+                for layer in self.models.values() {
+                    if let Some(until) = layer.deadline(now) {
+                        let wall = wall_now
+                            + chrono::Duration::from_std(until.saturating_duration_since(now))
+                                .unwrap();
+                        record.next_retry_after = record.next_retry_after.max(wall);
+                    }
+                }
+            }
+        } else if !disabled {
+            auth_record = self
+                .models
+                .values()
+                .filter_map(|layer| layer.source_record(credential, "", false, now, wall_now))
+                .min_by_key(|record| record.next_retry_after);
+            if let Some(record) = &mut auth_record {
+                record.fields.remove("last_error");
+            }
+        }
+        if let Some(record) = auth_record {
+            records.push(serde_json::to_value(record).expect("source cooldown serialization"));
+        }
+        for (model, layer) in &self.models {
+            let own = layer.source_record(credential, model, disabled, now, wall_now);
+            let outer = self
+                .credential
+                .credential_quota
+                .then(|| {
+                    self.credential
+                        .source_record(credential, model, disabled, now, wall_now)
+                })
+                .flatten();
+            let Some(mut record) = outer.clone().or_else(|| own.clone()) else {
+                continue;
+            };
+            if let Some(outer) = outer {
+                if let Some(saved) = self.wraps.get(model) {
+                    record = saved.clone();
+                    record.next_retry_after = outer.next_retry_after;
+                    record
+                        .fields
+                        .insert("quota".into(), outer.fields["quota"].clone());
+                }
+                record.fields.insert(
+                    "credential_quota_propagated".into(),
+                    serde_json::json!(true),
+                );
+                let force = self
+                    .credential
+                    .quota_force
+                    .filter(|until| *until > now)
+                    .map(|until| {
+                        wall_now
+                            + chrono::Duration::from_std(until.saturating_duration_since(now))
+                                .unwrap()
+                    })
+                    .unwrap_or_else(super::source_state::zero_time);
+                record
+                    .fields
+                    .insert("force_cooldown_until".into(), serde_json::json!(force));
+                record.fields.insert(
+                    "quota_force_cooldown_until".into(),
+                    serde_json::json!(super::source_state::zero_time()),
+                );
+                record.fields.insert(
+                    "cred_quota_force_cooldown_until".into(),
+                    serde_json::json!(super::source_state::zero_time()),
+                );
+                record.fields.remove("non_auth_credential_retry_evaluated");
+                if let Some(own) = own {
+                    record.next_retry_after = record.next_retry_after.max(own.next_retry_after);
+                    let mut independent =
+                        serde_json::to_value(&own).expect("source cooldown serialization");
+                    if let Some(state) = independent.as_object_mut() {
+                        state.retain(|key, _| {
+                            matches!(
+                                key.as_str(),
+                                "status"
+                                    | "status_message"
+                                    | "unavailable"
+                                    | "next_retry_after"
+                                    | "last_error"
+                                    | "quota"
+                                    | "updated_at"
+                            )
+                        });
+                        state.insert("status".into(), serde_json::json!("error"));
+                        state.insert("unavailable".into(), serde_json::json!(true));
+                        if let Some(message) = layer
+                            .source
+                            .as_ref()
+                            .and_then(|source| source.fields.get("status_message"))
+                        {
+                            state.insert("status_message".into(), message.clone());
+                        }
+                    }
+                    record
+                        .fields
+                        .insert("independent_state".into(), independent);
+                    for key in [
+                        "force_cooldown_until",
+                        "quota_force_cooldown_until",
+                        "non_quota_cooldown_until",
+                        "non_capacity_cooldown_until",
+                        "cooldown_signals",
+                    ] {
+                        if let Some(value) = own.fields.get(key) {
+                            record
+                                .fields
+                                .insert(format!("independent_{key}"), value.clone());
+                        }
+                    }
+                } else {
+                    record.fields.remove("independent_state");
+                }
+            }
+            records.push(serde_json::to_value(record).expect("source cooldown serialization"));
+        }
+    }
+    pub(super) fn project_observation(
+        &self,
+        credential: &CredentialSnapshot,
+        disabled: bool,
+        now: Instant,
+        wall: chrono::DateTime<chrono::Utc>,
+        observation: &mut super::AuthObservation,
+    ) {
+        let mut records = Vec::new();
+        self.export_source(credential, disabled, now, wall, &mut records);
+        observation.quota_blocked = records.iter().any(|record| {
+            record
+                .pointer("/quota/exceeded")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+                || record
+                    .pointer("/last_error/http_status")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(429)
+        });
+        let credential_retry = self.credential.deadline(now);
+        let all_models_blocked = !self.models.is_empty()
+            && self
+                .models
+                .values()
+                .all(|layer| layer.deadline(now).is_some());
+        observation.unavailable = self.terminal || credential_retry.is_some() || all_models_blocked;
+        observation.next_retry_after = credential_retry
+            .or_else(|| {
+                all_models_blocked
+                    .then(|| {
+                        self.models
+                            .values()
+                            .filter_map(|layer| layer.deadline(now))
+                            .min()
+                    })
+                    .flatten()
+            })
+            .map(|until| {
+                wall + chrono::Duration::from_std(until.saturating_duration_since(now)).unwrap()
+            });
+        for record in records {
+            let model = record["model"].as_str().unwrap_or("");
+            let quota = &record["quota"];
+            let credential_quota =
+                quota["exceeded"] == true && quota["reason"] == "credential_quota";
+            if model.is_empty() && !credential_quota && !self.models.is_empty() {
+                continue;
+            }
+            let Some(retry_at) = record["next_retry_after"]
+                .as_str()
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&chrono::Utc))
+            else {
+                continue;
+            };
+            let remaining = retry_at - wall;
+            if remaining <= chrono::Duration::zero() {
+                continue;
+            }
+            let quota_time = quota["next_recover_at"]
+                .as_str()
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&chrono::Utc));
+            let status = record
+                .pointer("/last_error/http_status")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let code = record
+                .pointer("/last_error/code")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let error_reason = match code {
+                "model_not_supported" | "model_support" => "model_not_supported",
+                "invalid_grant" => "invalid_grant",
+                "credit_balance_too_low" => "payment_required",
+                "transient_rate_limit" => "transient_rate_limit",
+                "cloudflare_challenge" => "cloudflare_challenge",
+                _ => match status {
+                    401 => "unauthorized",
+                    402 | 403 => "payment_required",
+                    404 => "not_found",
+                    429 => "quota",
+                    408 | 500 | 502 | 503 | 504 | 520..=526 => "transient_error",
+                    _ => "unknown",
+                },
+            };
+            let reason =
+                if quota["exceeded"] == true && quota_time.is_none_or(|time| time >= retry_at) {
+                    match quota["reason"].as_str().unwrap_or("") {
+                        "credential_quota" => "credential_quota",
+                        "quota" => "quota",
+                        "cloudflare challenge" => "cloudflare_challenge",
+                        _ => error_reason,
+                    }
+                } else {
+                    error_reason
+                };
+            let seconds = remaining.num_seconds() + i64::from(remaining.subsec_nanos() != 0);
+            let mut view = serde_json::json!({"scope":if model.is_empty() {"credential"} else {"model"},"reason":reason,"retry_at":retry_at,"remaining_seconds":seconds});
+            if !model.is_empty() {
+                view["model_key"] = serde_json::json!(model);
+            }
+            if matches!(reason, "quota" | "cloudflare_challenge") {
+                view["backoff_level"] = quota
+                    .get("backoff_level")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!(0));
+            }
+            if !credential_quota && (400..=599).contains(&status) && error_reason == reason {
+                view["http_status"] = serde_json::json!(status);
+            }
+            observation.cooldowns.push(view);
+        }
+        observation.cooldowns.sort_by(|a, b| {
+            a["scope"]
+                .as_str()
+                .cmp(&b["scope"].as_str())
+                .then_with(|| a["model_key"].as_str().cmp(&b["model_key"].as_str()))
+        });
+    }
+}
+
+impl Layer {
+    fn record_outcome(&mut self, outcome: &AttemptOutcome) {
+        let mut record = self
+            .source
+            .take()
+            .unwrap_or_else(|| super::source_state::SourceRecord {
+                provider: String::new(),
+                auth_id: String::new(),
+                model: String::new(),
+                next_retry_after: super::source_state::zero_time(),
+                updated_at: chrono::Utc::now(),
+                fields: Default::default(),
+            });
+        record.updated_at = chrono::Utc::now();
+        record.fields.remove("reason");
+        record.fields.insert(
+            "last_error".into(),
+            serde_json::json!({
+                "code": outcome.error_code.as_deref().unwrap_or(""),
+                "message": outcome.error_message.as_deref().unwrap_or(""),
+                "http_status": outcome.status.unwrap_or(0), "retryable": false,
+            }),
+        );
+        if let Some(error) = record
+            .fields
+            .get_mut("last_error")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            if outcome.error_code.as_deref().is_none_or(str::is_empty) {
+                error.remove("code");
+            }
+            if outcome.status.is_none() {
+                error.remove("http_status");
+            }
+        }
+        self.source = Some(record);
+    }
+    fn restore_source(
+        &mut self,
+        record: &super::source_state::SourceRecord,
+        disabled: bool,
+        watermark: u64,
+        now: Instant,
+        wall_now: chrono::DateTime<chrono::Utc>,
+    ) {
+        let deadline = |time: chrono::DateTime<chrono::Utc>| {
+            (time - wall_now)
+                .to_std()
+                .ok()
+                .filter(|duration| !duration.is_zero())
+                .and_then(|duration| now.checked_add(duration))
+        };
+        let force = deadline(record.force_time());
+        let quota_force = [
+            record.time("cred_quota_force_cooldown_until"),
+            record.time("quota_force_cooldown_until"),
+        ]
+        .into_iter()
+        .filter_map(deadline)
+        .max();
+        if disabled && force.is_none() && quota_force.is_none() {
+            return;
+        }
+        let quota = record.quota();
+        let quota_active = quota
+            .get("exceeded")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        self.credential_quota |= record.credential_quota();
+        if !disabled {
+            if quota_active && let Some(recover) = deadline(record.quota_time()) {
+                self.quota = Some(self.quota.map_or(recover, |old| old.max(recover)));
+                self.credential_quota |= record.credential_quota();
+            }
+            let ordinary = [
+                record.time("non_quota_cooldown_until"),
+                record.time("non_auth_credential_retry_after"),
+                record.time("credential_retry_after"),
+            ]
+            .into_iter()
+            .filter_map(deadline)
+            .max()
+            .or_else(|| {
+                (!quota_active)
+                    .then(|| deadline(record.next_retry_after))
+                    .flatten()
+            });
+            if let Some(until) = ordinary {
+                self.non_quota = Some(self.non_quota.map_or(until, |old| old.max(until)));
+            }
+        }
+        if let Some(until) = force {
+            self.force = Some(self.force.map_or(until, |old| old.max(until)));
+        }
+        if let Some(until) = quota_force {
+            self.quota_force = Some(self.quota_force.map_or(until, |old| old.max(until)));
+        }
+        if !disabled && let Some(until) = deadline(record.time("non_auth_credential_retry_after")) {
+            self.non_auth = Some(self.non_auth.map_or(until, |old| old.max(until)));
+        }
+        self.level = self.level.max(
+            quota
+                .get("backoff_level")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0)
+                .min(u64::from(u32::MAX)) as u32,
+        );
+        self.sequence = self.sequence.max(watermark);
+        if self
+            .source
+            .as_ref()
+            .is_none_or(|old| old.updated_at <= record.updated_at)
+        {
+            self.reason = if record.credential_quota() {
+                CooldownReason::CredentialQuota
+            } else if quota_active {
+                CooldownReason::Quota
+            } else if force.is_some() {
+                CooldownReason::Forced
+            } else if matches!(
+                record
+                    .fields
+                    .get("last_error")
+                    .and_then(|e| e.get("http_status"))
+                    .and_then(serde_json::Value::as_u64),
+                Some(401 | 402 | 403)
+            ) {
+                CooldownReason::Authentication
+            } else {
+                CooldownReason::Transient
+            };
+            self.source = Some(record.clone());
+        }
+    }
+    fn source_record(
+        &self,
+        credential: &CredentialSnapshot,
+        model: &str,
+        disabled: bool,
+        now: Instant,
+        wall_now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<super::source_state::SourceRecord> {
+        let deadline = if disabled {
+            self.force
+                .into_iter()
+                .chain(self.quota_force)
+                .filter(|t| *t > now)
+                .max()
+        } else {
+            self.deadline(now)
+        }?;
+        let wall = |until: Instant| {
+            wall_now + chrono::Duration::from_std(until.saturating_duration_since(now)).unwrap()
+        };
+        let mut record = self
+            .source
+            .clone()
+            .unwrap_or_else(|| super::source_state::SourceRecord {
+                provider: String::new(),
+                auth_id: String::new(),
+                model: String::new(),
+                next_retry_after: super::source_state::zero_time(),
+                updated_at: wall_now,
+                fields: Default::default(),
+            });
+        record.provider = credential.provider.to_string();
+        record.auth_id = credential.id.to_string();
+        let auth_file = credential
+            .attributes
+            .get("path")
+            .map(String::as_str)
+            .filter(|path| !path.is_empty())
+            .unwrap_or(&credential.file_name);
+        if !auth_file.is_empty() {
+            record
+                .fields
+                .insert("auth_file".into(), serde_json::json!(auth_file));
+        }
+        record.model = model.to_string();
+        record.next_retry_after = wall(deadline);
+        record
+            .fields
+            .insert("status".into(), serde_json::json!("cooling"));
+        let mut quota = record.quota();
+        let quota_deadline = self.quota.filter(|t| *t > now && !disabled);
+        quota.insert(
+            "exceeded".into(),
+            serde_json::json!(quota_deadline.is_some()),
+        );
+        quota.insert(
+            "next_recover_at".into(),
+            serde_json::json!(
+                quota_deadline
+                    .map(wall)
+                    .unwrap_or_else(super::source_state::zero_time)
+            ),
+        );
+        if self.level > 0 {
+            quota.insert("backoff_level".into(), serde_json::json!(self.level));
+        }
+        if quota_deadline.is_some() {
+            quota.insert(
+                "reason".into(),
+                serde_json::json!(if self.credential_quota {
+                    "credential_quota"
+                } else {
+                    "quota"
+                }),
+            );
+        } else {
+            quota.remove("reason");
+        }
+        record
+            .fields
+            .insert("quota".into(), serde_json::Value::Object(quota));
+        if !record.fields.contains_key("reason") {
+            let reason = record
+                .fields
+                .get("status_message")
+                .and_then(serde_json::Value::as_str)
+                .filter(|reason| !reason.is_empty())
+                .or_else(|| (!record.error_code().is_empty()).then(|| record.error_code()))
+                .or_else(|| {
+                    record
+                        .fields
+                        .get("last_error")
+                        .and_then(|error| error.get("message"))
+                        .and_then(serde_json::Value::as_str)
+                })
+                .unwrap_or("");
+            let reason = if self.credential_quota {
+                "credential_quota"
+            } else if quota_deadline.is_some() {
+                "quota"
+            } else {
+                reason
+            };
+            if !reason.is_empty() {
+                record
+                    .fields
+                    .insert("reason".into(), serde_json::json!(reason));
+            }
+        }
+        record
+            .fields
+            .insert("force_cooldown_evaluated".into(), serde_json::json!(true));
+        let force = self
+            .force
+            .into_iter()
+            .chain((!model.is_empty()).then_some(self.quota_force).flatten())
+            .filter(|until| *until > now)
+            .max();
+        record.fields.insert(
+            "force_cooldown_until".into(),
+            serde_json::json!(
+                force
+                    .map(wall)
+                    .unwrap_or_else(super::source_state::zero_time)
+            ),
+        );
+        record.fields.insert(
+            if self.credential_quota && model.is_empty() {
+                "cred_quota_force_cooldown_until"
+            } else {
+                "quota_force_cooldown_until"
+            }
+            .into(),
+            serde_json::json!(
+                self.quota_force
+                    .filter(|t| *t > now)
+                    .map(wall)
+                    .unwrap_or_else(super::source_state::zero_time)
+            ),
+        );
+        record.fields.insert(
+            "non_quota_cooldown_until".into(),
+            serde_json::json!(
+                self.non_quota
+                    .filter(|t| *t > now && !disabled)
+                    .map(wall)
+                    .unwrap_or_else(super::source_state::zero_time)
+            ),
+        );
+        if model.is_empty() {
+            record.fields.insert(
+                "non_auth_credential_retry_evaluated".into(),
+                serde_json::json!(true),
+            );
+            record.fields.insert(
+                "credential_retry_after".into(),
+                serde_json::json!(
+                    self.non_quota
+                        .filter(|t| *t > now && !disabled)
+                        .map(wall)
+                        .unwrap_or_else(super::source_state::zero_time)
+                ),
+            );
+        }
+        if !model.is_empty() {
+            record.fields.remove("non_auth_credential_retry_evaluated");
+        }
+        if quota_deadline.is_none()
+            || (!self.credential_quota && quota_deadline.is_some_and(|until| deadline > until))
+        {
+            record.fields.remove("cooldown_signals");
+        }
+        record.fields.remove("status_message");
+        record.fields.remove("unavailable");
+        super::source_state::finish_wire(&mut record);
+        Some(record)
+    }
+}
 pub fn next_quota_cooldown(level: u32) -> (Duration, u32) {
     let seconds = 1u64.checked_shl(level).unwrap_or(u64::MAX);
     if seconds >= QUOTA_BACKOFF_MAX.as_secs() {
         (QUOTA_BACKOFF_MAX, level)
     } else {
         (Duration::from_secs(seconds), level + 1)
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn newer_metadata_and_longer_deadlines_merge_independently() {
+        let now = Instant::now();
+        let wall = chrono::Utc::now();
+        let mut layer = Layer::default();
+        let record = |seconds: i64, updated: i64, message: &str| {
+            serde_json::from_value::<super::super::source_state::SourceRecord>(serde_json::json!({
+                "provider":"p", "auth_id":"a", "model":"m", "status":"cooling",
+                "next_retry_after": wall + chrono::Duration::seconds(seconds),
+                "updated_at": wall + chrono::Duration::seconds(updated),
+                "last_error":{"message":message,"retryable":false,"http_status":503},
+                "force_cooldown_evaluated":true,
+                "non_quota_cooldown_until":wall + chrono::Duration::seconds(seconds)
+            }))
+            .unwrap()
+        };
+        layer.restore_source(&record(30, 0, "new"), false, 3, now, wall);
+        layer.restore_source(&record(60, -1, "old"), false, 4, now, wall);
+        assert_eq!(layer.deadline(now), Some(now + Duration::from_secs(60)));
+        assert_eq!(
+            layer.source.as_ref().unwrap().fields["last_error"]["message"],
+            "new"
+        );
+        assert_eq!(layer.sequence, 4);
     }
 }

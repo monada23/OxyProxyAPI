@@ -1,0 +1,57 @@
+[
+  {
+    "method": "POST",
+    "path": "/auth-files?name=fixture.json",
+    "input": "{ \"type\":\"codex\", \"email\":\"fixture@example.invalid\", \"access_token\":\"private-token\", \"refresh_token\":\"private-refresh\", \"unknown\":{\"precise\":1.2300}, \"models\":[\"fixture-model\"] }",
+    "status": 200,
+    "body": {
+      "status": "ok"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "/download?name=fixture.json",
+    "input": "",
+    "status": 200,
+    "body": {
+      "type": "codex",
+      "email": "fixture@example.invalid",
+      "access_token": "private-token",
+      "refresh_token": "private-refresh",
+      "unknown": {
+        "precise": 1.2300
+      },
+      "models": [
+        "fixture-model"
+      ]
+    }
+  },
+  {
+    "method": "PATCH",
+    "path": "/fields",
+    "input": "{\"name\":\"fixture.json\",\"note\":\"retained\",\"headers\":{\"X-Fixture\":\"yes\"},\"unknown.next\":true}",
+    "status": 200,
+    "body": {
+      "status": "ok"
+    }
+  },
+  {
+    "method": "PATCH",
+    "path": "/status",
+    "input": "{\"name\":\"fixture.json\",\"disabled\":true}",
+    "status": 200,
+    "body": {
+      "disabled": true,
+      "status": "ok"
+    }
+  },
+  {
+    "method": "DELETE",
+    "path": "/auth-files?name=fixture.json",
+    "input": "",
+    "status": 200,
+    "body": {
+      "status": "ok"
+    }
+  }
+]

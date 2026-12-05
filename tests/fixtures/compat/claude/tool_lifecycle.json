@@ -1,0 +1,1612 @@
+[
+  {
+    "name": "late_id",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "",
+          "input": {},
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "{\"input\":\"pre",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "view\"}",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 4,
+          "delta": "pre"
+        }
+      ],
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 5,
+          "delta": "view"
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 6,
+          "input": "preview"
+        },
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 7,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "completed",
+            "input": "preview",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 8,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "completed",
+            "background": false,
+            "error": null,
+            "tools": [
+              {
+                "name": "apply_patch",
+                "type": "custom"
+              }
+            ],
+            "output": [
+              {
+                "id": "ctc_c1",
+                "type": "custom_tool_call",
+                "status": "completed",
+                "input": "preview",
+                "call_id": "c1",
+                "name": "apply_patch"
+              }
+            ],
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 4,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 7
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "late_name",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "{\"input\":\"pre",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "view\"}",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 4,
+          "delta": "pre"
+        }
+      ],
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 5,
+          "delta": "view"
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 6,
+          "input": "preview"
+        },
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 7,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "completed",
+            "input": "preview",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 8,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "completed",
+            "background": false,
+            "error": null,
+            "tools": [
+              {
+                "name": "apply_patch",
+                "type": "custom"
+              }
+            ],
+            "output": [
+              {
+                "id": "ctc_c1",
+                "type": "custom_tool_call",
+                "status": "completed",
+                "input": "preview",
+                "call_id": "c1",
+                "name": "apply_patch"
+              }
+            ],
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 4,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 7
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "deferred_conflict",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "content_block": {
+          "id": "c2",
+          "input": {},
+          "name": "",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "{\"input\":\"x\"}",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.failed",
+          "sequence_number": 3,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "name": "snapshot_only",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {
+            "input": "whole"
+          },
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 4,
+          "delta": "whole"
+        },
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 5,
+          "input": "whole"
+        },
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 6,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "completed",
+            "input": "whole",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 7,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "completed",
+            "background": false,
+            "error": null,
+            "tools": [
+              {
+                "name": "apply_patch",
+                "type": "custom"
+              }
+            ],
+            "output": [
+              {
+                "id": "ctc_c1",
+                "type": "custom_tool_call",
+                "status": "completed",
+                "input": "whole",
+                "call_id": "c1",
+                "name": "apply_patch"
+              }
+            ],
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 4,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 7
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "snapshot_suffix",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "{\"input\":\"pre",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {
+            "input": "prefix"
+          },
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 4,
+          "delta": "pre"
+        }
+      ],
+      null,
+      null,
+      null,
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 5,
+          "delta": "fix"
+        },
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 6,
+          "input": "prefix"
+        },
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 7,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "completed",
+            "input": "prefix",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 8,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "completed",
+            "background": false,
+            "error": null,
+            "tools": [
+              {
+                "name": "apply_patch",
+                "type": "custom"
+              }
+            ],
+            "output": [
+              {
+                "id": "ctc_c1",
+                "type": "custom_tool_call",
+                "status": "completed",
+                "input": "prefix",
+                "call_id": "c1",
+                "name": "apply_patch"
+              }
+            ],
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 4,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 7
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "completed_prefix_conflict",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "{\"input\":\"pre\"}",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {
+            "input": "prefix"
+          },
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 4,
+          "delta": "pre"
+        }
+      ],
+      null,
+      null,
+      null,
+      [
+        {
+          "type": "response.failed",
+          "sequence_number": 5,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "snapshot_replacement",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {
+            "input": "first"
+          },
+          "name": "",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {
+            "input": "second"
+          },
+          "name": "",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.failed",
+          "sequence_number": 3,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "name": "interrupted",
+    "request": {
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [],
+      "metadata": {
+        "user_id": "unknown"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "content_block": {
+          "id": "c1",
+          "input": {},
+          "name": "apply_patch",
+          "type": "tool_use"
+        },
+        "index": 0,
+        "type": "content_block_start"
+      },
+      {
+        "delta": {
+          "partial_json": "{\"input\":\"unfinished",
+          "type": "input_json_delta"
+        },
+        "index": 0,
+        "type": "content_block_delta"
+      },
+      {
+        "type": "error",
+        "error": {
+          "type": "overloaded_error",
+          "message": "busy"
+        }
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_c1",
+          "call_id": "c1",
+          "output_index": 0,
+          "sequence_number": 4,
+          "delta": "unfinished"
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 5,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_c1",
+            "type": "custom_tool_call",
+            "status": "incomplete",
+            "input": "unfinished",
+            "call_id": "c1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.failed",
+          "sequence_number": 6,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796308326,
+            "status": "failed",
+            "background": false,
+            "error": {
+              "code": "overloaded_error",
+              "message": "busy"
+            },
+            "incomplete_details": null,
+            "output": [
+              {
+                "id": "ctc_c1",
+                "type": "custom_tool_call",
+                "status": "incomplete",
+                "input": "unfinished",
+                "call_id": "c1",
+                "name": "apply_patch"
+              }
+            ],
+            "tools": [
+              {
+                "name": "apply_patch",
+                "type": "custom"
+              }
+            ],
+            "model": "claude",
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 0,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 3
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "search_without_anchor",
+    "request": {
+      "tools": [
+        {
+          "type": "tool_search",
+          "execution": "client"
+        }
+      ],
+      "input": "hi"
+    },
+    "translated": {
+      "tools": [
+        {
+          "name": "tool_search",
+          "input_schema": {
+            "type": "object"
+          }
+        }
+      ],
+      "messages": []
+    },
+    "events": [
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "tool_use",
+          "id": "search_1",
+          "name": "tool_search",
+          "input": {}
+        }
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 1,
+          "output_index": 0,
+          "item": {
+            "id": "tsc_search_1",
+            "type": "tool_search_call",
+            "status": "in_progress",
+            "call_id": "search_1",
+            "execution": "client",
+            "arguments": {}
+          }
+        }
+      ]
+    ]
+  }
+]

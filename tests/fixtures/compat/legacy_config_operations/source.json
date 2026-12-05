@@ -1,0 +1,5905 @@
+{
+  "cases": [
+    {
+      "method": "GET",
+      "path": "/v0/management/debug",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "debug": false
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/debug",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/debug",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "debug": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/debug",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/debug",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/debug",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logging-to-file",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logging-to-file": false
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logging-to-file",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logging-to-file": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/logging-to-file",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "usage-statistics-enabled": false
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "usage-statistics-enabled": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-log",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-log": false
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/request-log",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-log",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-log": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/request-log",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/request-log",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/request-log",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/ws-auth",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "ws-auth": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/ws-auth",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "ws-auth": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/ws-auth",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/force-model-prefix",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "force-model-prefix": false
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/force-model-prefix",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "force-model-prefix": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/force-model-prefix",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-project": false
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-project": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-preview-model": false
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-preview-model": true
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": true,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "value": "true"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 0
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 7
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 0
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": 1.5
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 10
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 7
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 10
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": 1.5
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": 0
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": 7
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": -2
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": 1.5
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": 0
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": 7
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": -2
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": 1.5
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": 0
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": 7
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": -2
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": 1.5
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": " WRR "
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "weighted-round-robin"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": "ff"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "fill-first"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": "rr"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": "arbitrary"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid strategy"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/proxy-url",
+      "request": {
+        "value": " socks5://localhost:8080 "
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "proxy-url": " socks5://localhost:8080 "
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "proxy-url": ""
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/debug",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/debug",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "debug": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/debug",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/debug",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "debug": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/debug",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/debug",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "debug": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/debug",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/debug",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "debug": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/debug",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/debug",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "debug": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logging-to-file",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logging-to-file": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logging-to-file",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logging-to-file": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logging-to-file",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logging-to-file": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logging-to-file",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logging-to-file": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logging-to-file",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logging-to-file",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logging-to-file": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "usage-statistics-enabled": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "usage-statistics-enabled": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "usage-statistics-enabled": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "usage-statistics-enabled": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/usage-statistics-enabled",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "usage-statistics-enabled": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-log",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-log",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-log": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-log",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-log",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-log": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-log",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-log",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-log": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-log",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-log",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-log": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-log",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-log",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-log": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/ws-auth",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "ws-auth": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/ws-auth",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "ws-auth": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/ws-auth",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "ws-auth": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/ws-auth",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "ws-auth": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/ws-auth",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/ws-auth",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "ws-auth": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/force-model-prefix",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "force-model-prefix": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/force-model-prefix",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "force-model-prefix": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/force-model-prefix",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "force-model-prefix": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/force-model-prefix",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "force-model-prefix": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/force-model-prefix",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/force-model-prefix",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "force-model-prefix": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-project": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-project": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-project": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-project": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-project",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-project": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "value": true
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-preview-model": true
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "value": false
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-preview-model": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-preview-model": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-preview-model": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/quota-exceeded/switch-preview-model",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "switch-preview-model": false
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 7
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": 0
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/logs-max-total-size-mb",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "logs-max-total-size-mb": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 7
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": 0
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 10
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 10
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 10
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/error-logs-max-files",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/error-logs-max-files",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error-logs-max-files": 10
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": 7
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": 0
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/request-retry",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/request-retry",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "request-retry": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": 7
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": 0
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-credentials",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-credentials",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-credentials": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": 7
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": 7
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": 0
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": 0
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": -2
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/max-retry-interval",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/max-retry-interval",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "max-retry-interval": -2
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/proxy-url",
+      "request": {
+        "value": " socks5://localhost:8080 "
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "proxy-url": " socks5://localhost:8080 "
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/proxy-url",
+      "request": {
+        "value": ""
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "proxy-url": ""
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/proxy-url",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "proxy-url": ""
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/proxy-url",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "proxy-url": ""
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/proxy-url",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/proxy-url",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "proxy-url": ""
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": " WRR "
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "weighted-round-robin"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": "ff"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "fill-first"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": "rr"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": ""
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": "arbitrary"
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid strategy"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "ignored": true
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": null
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/routing/strategy",
+      "request": {
+        "value": {}
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/routing/strategy",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "strategy": "round-robin"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/api-keys",
+      "request": [
+        " a ",
+        "b"
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/api-keys",
+      "request": {
+        "old": "absent",
+        "new": "c"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/api-keys",
+      "request": {
+        "index": 0,
+        "value": "replaced"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/api-keys",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "api-keys": [
+          "replaced",
+          "b",
+          "c"
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/api-keys?value=%20b%20",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/api-keys",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "api-keys": [
+          "replaced",
+          "c"
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/api-keys",
+      "request": {
+        "items": []
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "invalid body"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/gemini-api-key",
+      "request": [
+        {
+          "api-key": " key ",
+          "base-url": " https://one.invalid/v1 ",
+          "proxy-url": " none ",
+          "prefix": " /team/ ",
+          "headers": {
+            " X-Test ": " value ",
+            "empty": " "
+          },
+          "excluded-models": [
+            " M ",
+            "m",
+            ""
+          ],
+          "models": [
+            {
+              "name": " upstream ",
+              "alias": " alias "
+            },
+            {
+              "name": "",
+              "alias": ""
+            }
+          ],
+          "weight": 0
+        },
+        {
+          "api-key": "key",
+          "base-url": "https://two.invalid/v1"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/gemini-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "gemini-api-key": [
+          {
+            "api-key": "key",
+            "weight": 0,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": " upstream ",
+                "alias": " alias "
+              },
+              {
+                "name": "",
+                "alias": ""
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "auth-index": "0f218900b2b04833"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "0a865c13a5e21a04"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/gemini-api-key",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match; index is required"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/gemini-api-key?base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/gemini-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "gemini-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": " upstream ",
+                "alias": " alias "
+              },
+              {
+                "name": "",
+                "alias": ""
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "disable-cooling": false,
+            "auth-index": "0f218900b2b04833"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "0a865c13a5e21a04"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/gemini-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "disable-cooling": null,
+          "request-retry": 0,
+          "ignored": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/gemini-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "gemini-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": " upstream ",
+                "alias": " alias "
+              },
+              {
+                "name": "",
+                "alias": ""
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "request-retry": 0,
+            "auth-index": "0f218900b2b04833"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "0a865c13a5e21a04"
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/gemini-api-key?api-key=key",
+      "request": null,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match api-key; base-url is required"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/gemini-api-key?api-key=key\u0026base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/gemini-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "gemini-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "0a865c13a5e21a04"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/gemini-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "base-url": ""
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/gemini-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "gemini-api-key": [
+          {
+            "api-key": "key",
+            "auth-index": "7e2cae8cf5159e0e"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/gemini-api-key",
+      "request": [
+        {
+          "api-key": "standalone"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/gemini-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "gemini-api-key": [
+          {
+            "api-key": "standalone",
+            "auth-index": "f119ac9b0bfb65bb"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/gemini-api-key",
+      "request": [
+        {
+          "api-key": "bad",
+          "base-url": "https://one.invalid",
+          "weight": 1000001
+        }
+      ],
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "gemini-api-key[0].weight: weight must not exceed 1000000"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/interactions-api-key",
+      "request": [
+        {
+          "api-key": " key ",
+          "base-url": " https://one.invalid/v1 ",
+          "proxy-url": " none ",
+          "prefix": " /team/ ",
+          "headers": {
+            " X-Test ": " value ",
+            "empty": " "
+          },
+          "excluded-models": [
+            " M ",
+            "m",
+            ""
+          ],
+          "models": [
+            {
+              "name": " upstream ",
+              "alias": " alias "
+            },
+            {
+              "name": "",
+              "alias": ""
+            }
+          ],
+          "weight": 0
+        },
+        {
+          "api-key": "key",
+          "base-url": "https://two.invalid/v1"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/interactions-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "interactions-api-key": [
+          {
+            "api-key": "key",
+            "weight": 0,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": " upstream ",
+                "alias": " alias "
+              },
+              {
+                "name": "",
+                "alias": ""
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "auth-index": "d36a51fdcecf9b26"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "fcccc8bd66b26062"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/interactions-api-key",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match; index is required"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/interactions-api-key?base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/interactions-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "interactions-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": " upstream ",
+                "alias": " alias "
+              },
+              {
+                "name": "",
+                "alias": ""
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "disable-cooling": false,
+            "auth-index": "d36a51fdcecf9b26"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "fcccc8bd66b26062"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/interactions-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "disable-cooling": null,
+          "request-retry": 0,
+          "ignored": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/interactions-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "interactions-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": " upstream ",
+                "alias": " alias "
+              },
+              {
+                "name": "",
+                "alias": ""
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "request-retry": 0,
+            "auth-index": "d36a51fdcecf9b26"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "fcccc8bd66b26062"
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/interactions-api-key?api-key=key",
+      "request": null,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match api-key; base-url is required"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/interactions-api-key?api-key=key\u0026base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/interactions-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "interactions-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "fcccc8bd66b26062"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/interactions-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "base-url": ""
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/interactions-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "interactions-api-key": [
+          {
+            "api-key": "key",
+            "auth-index": "4030593bd0f0932d"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/interactions-api-key",
+      "request": [
+        {
+          "api-key": "standalone"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/interactions-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "interactions-api-key": [
+          {
+            "api-key": "standalone",
+            "auth-index": "2ee13a250ef55eec"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/interactions-api-key",
+      "request": [
+        {
+          "api-key": "bad",
+          "base-url": "https://one.invalid",
+          "weight": 1000001
+        }
+      ],
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "interactions-api-key[0].weight: weight must not exceed 1000000"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/claude-api-key",
+      "request": [
+        {
+          "api-key": " key ",
+          "base-url": " https://one.invalid/v1 ",
+          "proxy-url": " none ",
+          "prefix": " /team/ ",
+          "headers": {
+            " X-Test ": " value ",
+            "empty": " "
+          },
+          "excluded-models": [
+            " M ",
+            "m",
+            ""
+          ],
+          "models": [
+            {
+              "name": " upstream ",
+              "alias": " alias "
+            },
+            {
+              "name": "",
+              "alias": ""
+            }
+          ],
+          "weight": 0
+        },
+        {
+          "api-key": "key",
+          "base-url": "https://two.invalid/v1"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "key",
+            "weight": 0,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "upstream",
+                "alias": "alias"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "auth-index": "2811a88835e71682"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "32282d3e78eff10a"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/claude-api-key",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/claude-api-key?base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "disable-cooling": false,
+            "auth-index": "2811a88835e71682"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "32282d3e78eff10a"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/claude-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "disable-cooling": null,
+          "request-retry": 0,
+          "ignored": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "request-retry": 0,
+            "auth-index": "2811a88835e71682"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "32282d3e78eff10a"
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/claude-api-key?api-key=key",
+      "request": null,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match api-key; base-url is required"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/claude-api-key?api-key=key\u0026base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "32282d3e78eff10a"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/claude-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "base-url": ""
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "4c9e22b0a2b33fc0"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/claude-api-key",
+      "request": [
+        {
+          "api-key": "standalone"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "standalone",
+            "base-url": "",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "add3fa1fd46349e9"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/claude-api-key",
+      "request": [
+        {
+          "api-key": "bad",
+          "base-url": "https://one.invalid",
+          "weight": 1000001
+        }
+      ],
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "claude-api-key[0].weight: weight must not exceed 1000000"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/codex-api-key",
+      "request": [
+        {
+          "api-key": " key ",
+          "base-url": " https://one.invalid/v1 ",
+          "proxy-url": " none ",
+          "prefix": " /team/ ",
+          "headers": {
+            " X-Test ": " value ",
+            "empty": " "
+          },
+          "excluded-models": [
+            " M ",
+            "m",
+            ""
+          ],
+          "models": [
+            {
+              "name": " upstream ",
+              "alias": " alias "
+            },
+            {
+              "name": "",
+              "alias": ""
+            }
+          ],
+          "weight": 0
+        },
+        {
+          "api-key": "key",
+          "base-url": "https://two.invalid/v1"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/codex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "codex-api-key": [
+          {
+            "api-key": "key",
+            "weight": 0,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "upstream",
+                "alias": "alias"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "auth-index": "8625905a570e8b3a"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "27810e3f064020fe"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/codex-api-key",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/codex-api-key?base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/codex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "codex-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "disable-cooling": false,
+            "auth-index": "8625905a570e8b3a"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "27810e3f064020fe"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/codex-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "disable-cooling": null,
+          "request-retry": 0,
+          "ignored": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/codex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "codex-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "request-retry": 0,
+            "auth-index": "8625905a570e8b3a"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "27810e3f064020fe"
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/codex-api-key?api-key=key",
+      "request": null,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match api-key; base-url is required"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/codex-api-key?api-key=key\u0026base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/codex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "codex-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "27810e3f064020fe"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/codex-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "base-url": ""
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/codex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "codex-api-key": []
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/codex-api-key",
+      "request": [
+        {
+          "api-key": "standalone"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/codex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "codex-api-key": []
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/codex-api-key",
+      "request": [
+        {
+          "api-key": "bad",
+          "base-url": "https://one.invalid",
+          "weight": 1000001
+        }
+      ],
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "codex-api-key[0].weight: weight must not exceed 1000000"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/xai-api-key",
+      "request": [
+        {
+          "api-key": " key ",
+          "base-url": " https://one.invalid/v1 ",
+          "proxy-url": " none ",
+          "prefix": " /team/ ",
+          "headers": {
+            " X-Test ": " value ",
+            "empty": " "
+          },
+          "excluded-models": [
+            " M ",
+            "m",
+            ""
+          ],
+          "models": [
+            {
+              "name": " upstream ",
+              "alias": " alias "
+            },
+            {
+              "name": "",
+              "alias": ""
+            }
+          ],
+          "weight": 0
+        },
+        {
+          "api-key": "key",
+          "base-url": "https://two.invalid/v1"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/xai-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "xai-api-key": [
+          {
+            "api-key": "key",
+            "weight": 0,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "upstream",
+                "alias": "alias"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "auth-index": "1578639ec006afba"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "f00c6163c5887d6f"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/xai-api-key",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/xai-api-key?base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/xai-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "xai-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "disable-cooling": false,
+            "auth-index": "1578639ec006afba"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "f00c6163c5887d6f"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/xai-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "disable-cooling": null,
+          "request-retry": 0,
+          "ignored": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/xai-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "xai-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "request-retry": 0,
+            "auth-index": "1578639ec006afba"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "f00c6163c5887d6f"
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/xai-api-key?api-key=key",
+      "request": null,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match api-key; base-url is required"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/xai-api-key?api-key=key\u0026base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/xai-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "xai-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "f00c6163c5887d6f"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/xai-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "base-url": ""
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/xai-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "xai-api-key": []
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/xai-api-key",
+      "request": [
+        {
+          "api-key": "standalone"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/xai-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "xai-api-key": []
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/xai-api-key",
+      "request": [
+        {
+          "api-key": "bad",
+          "base-url": "https://one.invalid",
+          "weight": 1000001
+        }
+      ],
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "xai-api-key[0].weight: weight must not exceed 1000000"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/meta-api-key",
+      "request": [
+        {
+          "api-key": " key ",
+          "base-url": " https://one.invalid/v1 ",
+          "proxy-url": " none ",
+          "prefix": " /team/ ",
+          "headers": {
+            " X-Test ": " value ",
+            "empty": " "
+          },
+          "excluded-models": [
+            " M ",
+            "m",
+            ""
+          ],
+          "models": [
+            {
+              "name": " upstream ",
+              "alias": " alias "
+            },
+            {
+              "name": "",
+              "alias": ""
+            }
+          ],
+          "weight": 0
+        },
+        {
+          "api-key": "key",
+          "base-url": "https://two.invalid/v1"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/meta-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "meta-api-key": [
+          {
+            "api-key": "key",
+            "weight": 0,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "upstream",
+                "alias": "alias"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "auth-index": "f32b8e2f7c5079e0"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "78f834c2182abdc5"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/meta-api-key",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/meta-api-key?base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/meta-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "meta-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "disable-cooling": false,
+            "auth-index": "f32b8e2f7c5079e0"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "78f834c2182abdc5"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/meta-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "disable-cooling": null,
+          "request-retry": 0,
+          "ignored": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/meta-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "meta-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "headers": {
+              "X-Test": "value"
+            },
+            "excluded-models": [
+              "m"
+            ],
+            "request-retry": 0,
+            "auth-index": "f32b8e2f7c5079e0"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "78f834c2182abdc5"
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/meta-api-key?api-key=key",
+      "request": null,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match api-key; base-url is required"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/meta-api-key?api-key=key\u0026base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/meta-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "meta-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "78f834c2182abdc5"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/meta-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "base-url": ""
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/meta-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "meta-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://api.meta.ai/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "f26bd794247ea68b"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/meta-api-key",
+      "request": [
+        {
+          "api-key": "standalone"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/meta-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "meta-api-key": [
+          {
+            "api-key": "standalone",
+            "base-url": "https://api.meta.ai/v1",
+            "proxy-url": "",
+            "models": null,
+            "auth-index": "58a36693e22b0a5e"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/meta-api-key",
+      "request": [
+        {
+          "api-key": "bad",
+          "base-url": "https://one.invalid",
+          "weight": 1000001
+        }
+      ],
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "meta-api-key[0].weight: weight must not exceed 1000000"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/vertex-api-key",
+      "request": [
+        {
+          "api-key": " key ",
+          "base-url": " https://one.invalid/v1 ",
+          "proxy-url": " none ",
+          "prefix": " /team/ ",
+          "headers": {
+            " X-Test ": " value ",
+            "empty": " "
+          },
+          "excluded-models": [
+            " M ",
+            "m",
+            ""
+          ],
+          "models": [
+            {
+              "name": " upstream ",
+              "alias": " alias "
+            },
+            {
+              "name": "",
+              "alias": ""
+            }
+          ],
+          "weight": 0
+        },
+        {
+          "api-key": "key",
+          "base-url": "https://two.invalid/v1"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/vertex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "vertex-api-key": [
+          {
+            "api-key": "key",
+            "weight": 0,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "headers": {
+              "X-Test": "value"
+            },
+            "models": [
+              {
+                "name": "upstream",
+                "alias": "alias"
+              }
+            ],
+            "excluded-models": [
+              "m"
+            ],
+            "auth-index": "d8ea6a6ab133d3c4"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "534aba7a28adfffa"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/vertex-api-key",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/vertex-api-key?base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": {
+        "match": "key",
+        "value": {
+          "priority": 3,
+          "weight": null,
+          "disable-cooling": false,
+          "models": [
+            {
+              "name": " changed ",
+              "alias": " public "
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/vertex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "vertex-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "headers": {
+              "X-Test": "value"
+            },
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "excluded-models": [
+              "m"
+            ],
+            "disable-cooling": false,
+            "auth-index": "d8ea6a6ab133d3c4"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "534aba7a28adfffa"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/vertex-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "disable-cooling": null,
+          "request-retry": 0,
+          "ignored": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/vertex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "vertex-api-key": [
+          {
+            "api-key": "key",
+            "priority": 3,
+            "prefix": "team",
+            "base-url": "https://one.invalid/v1",
+            "proxy-url": "none",
+            "headers": {
+              "X-Test": "value"
+            },
+            "models": [
+              {
+                "name": "changed",
+                "alias": "public"
+              }
+            ],
+            "excluded-models": [
+              "m"
+            ],
+            "request-retry": 0,
+            "auth-index": "d8ea6a6ab133d3c4"
+          },
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "534aba7a28adfffa"
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/vertex-api-key?api-key=key",
+      "request": null,
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "multiple items match api-key; base-url is required"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/vertex-api-key?api-key=key\u0026base-url=https%3A%2F%2Fone.invalid%2Fv1",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/vertex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "vertex-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://two.invalid/v1",
+            "auth-index": "534aba7a28adfffa"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/vertex-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "base-url": ""
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/vertex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "vertex-api-key": [
+          {
+            "api-key": "key",
+            "auth-index": "d155cb16141d7b26"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/vertex-api-key",
+      "request": [
+        {
+          "api-key": "standalone"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/vertex-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "vertex-api-key": [
+          {
+            "api-key": "standalone",
+            "auth-index": "39794582abdb37d1"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/vertex-api-key",
+      "request": [
+        {
+          "api-key": "bad",
+          "base-url": "https://one.invalid",
+          "weight": 1000001
+        }
+      ],
+      "status": 400,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "error": "vertex-api-key[0].weight: weight must not exceed 1000000"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/claude-api-key",
+      "request": [
+        {
+          "api-key": "cloak",
+          "base-url": "https://one.invalid",
+          "cloak": {
+            "mode": "always",
+            "strict-mode": true
+          },
+          "fingerprint-profile": " OAUTH-CLI "
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/claude-api-key",
+      "request": [
+        {
+          "api-key": "cloak",
+          "base-url": "https://one.invalid"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "cloak",
+            "base-url": "https://one.invalid",
+            "proxy-url": "",
+            "models": null,
+            "cloak": {
+              "mode": "always"
+            },
+            "auth-index": "8a9282b5c2ed853e"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/claude-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "cloak": {
+            "strict-mode": true
+          }
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "cloak",
+            "base-url": "https://one.invalid",
+            "proxy-url": "",
+            "models": null,
+            "cloak": {
+              "mode": "always",
+              "strict-mode": true
+            },
+            "auth-index": "8a9282b5c2ed853e"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/claude-api-key",
+      "request": {
+        "index": 0,
+        "value": {
+          "api-key": "changed",
+          "cloak": {
+            "sensitive-words": [
+              " x ",
+              ""
+            ]
+          }
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/claude-api-key",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "claude-api-key": [
+          {
+            "api-key": "changed",
+            "base-url": "https://one.invalid",
+            "proxy-url": "",
+            "models": null,
+            "cloak": {
+              "sensitive-words": [
+                "x"
+              ]
+            },
+            "auth-index": "716864e021e2d3e9"
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/openai-compatibility",
+      "request": [
+        {
+          "name": " Compat ",
+          "base-url": " https://compat.invalid/v1 ",
+          "api-key-entries": [
+            {
+              "api-key": " one ",
+              "weight": 0
+            }
+          ],
+          "models": [
+            {
+              "name": "m",
+              "alias": "a"
+            }
+          ]
+        },
+        {
+          "name": "removed"
+        }
+      ],
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/openai-compatibility",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "openai-compatibility": [
+          {
+            "name": "Compat",
+            "disabled": false,
+            "base-url": "https://compat.invalid/v1",
+            "api-key-entries": [
+              {
+                "api-key": "one",
+                "weight": 0,
+                "auth-index": "78b1333eceb86d00"
+              }
+            ],
+            "models": [
+              {
+                "name": "m",
+                "alias": "a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/openai-compatibility",
+      "request": {
+        "name": "Compat",
+        "value": {
+          "disabled": true,
+          "support-prompt-cache-key": true
+        }
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/openai-compatibility",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "openai-compatibility": [
+          {
+            "name": "Compat",
+            "disabled": true,
+            "base-url": "https://compat.invalid/v1",
+            "api-key-entries": [
+              {
+                "api-key": "one",
+                "weight": 0
+              }
+            ],
+            "models": [
+              {
+                "name": "m",
+                "alias": "a"
+              }
+            ],
+            "support-prompt-cache-key": true
+          }
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/openai-compatibility?name=Compat",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/openai-compatibility",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "openai-compatibility": []
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/oauth-excluded-models",
+      "request": {
+        " Claude ": [
+          " M ",
+          "m",
+          ""
+        ]
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-excluded-models",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-excluded-models": {
+          "claude": [
+            "m"
+          ]
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/oauth-excluded-models",
+      "request": {
+        "provider": " XAI ",
+        "models": [
+          " M ",
+          "m",
+          ""
+        ]
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-excluded-models",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-excluded-models": {
+          "claude": [
+            "m"
+          ],
+          "xai": [
+            "m"
+          ]
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/oauth-excluded-models",
+      "request": {
+        "provider": "claude",
+        "models": []
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-excluded-models",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-excluded-models": {
+          "xai": [
+            "m"
+          ]
+        }
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/oauth-excluded-models?provider=XAI",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-excluded-models",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-excluded-models": null
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/oauth-model-alias",
+      "request": {
+        " Claude ": [
+          {
+            "name": " upstream ",
+            "alias": " public ",
+            "fork": true
+          },
+          {
+            "name": "other",
+            "alias": "PUBLIC"
+          },
+          {
+            "name": "same",
+            "alias": "same"
+          }
+        ]
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-model-alias",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-model-alias": {
+          "claude": [
+            {
+              "name": "upstream",
+              "alias": "public",
+              "fork": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/oauth-model-alias",
+      "request": {
+        "provider": " XAI ",
+        "aliases": [
+          {
+            "name": " upstream ",
+            "alias": " public ",
+            "fork": true
+          },
+          {
+            "name": "other",
+            "alias": "PUBLIC"
+          },
+          {
+            "name": "same",
+            "alias": "same"
+          }
+        ]
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-model-alias",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-model-alias": {
+          "claude": [
+            {
+              "name": "upstream",
+              "alias": "public",
+              "fork": true
+            }
+          ],
+          "xai": [
+            {
+              "name": "upstream",
+              "alias": "public",
+              "fork": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/oauth-model-alias",
+      "request": {
+        "provider": "claude",
+        "aliases": []
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-model-alias",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-model-alias": {
+          "xai": [
+            {
+              "name": "upstream",
+              "alias": "public",
+              "fork": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/oauth-model-alias?provider=XAI",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-model-alias",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-model-alias": null
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v0/management/oauth-request-scoped-errors",
+      "request": {
+        " Claude ": [
+          {
+            "status": 429,
+            "match": [
+              " billing ",
+              ""
+            ],
+            "action": " STOP "
+          },
+          {
+            "status": 0,
+            "action": "stop"
+          }
+        ]
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-request-scoped-errors",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-request-scoped-errors": {
+          "claude": [
+            {
+              "status": 429,
+              "match": [
+                "billing"
+              ],
+              "action": "stop"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/oauth-request-scoped-errors",
+      "request": {
+        "provider": " XAI ",
+        "rules": [
+          {
+            "status": 429,
+            "match": [
+              " billing ",
+              ""
+            ],
+            "action": " STOP "
+          },
+          {
+            "status": 0,
+            "action": "stop"
+          }
+        ]
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-request-scoped-errors",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-request-scoped-errors": {
+          "claude": [
+            {
+              "status": 429,
+              "match": [
+                "billing"
+              ],
+              "action": "stop"
+            }
+          ],
+          "xai": [
+            {
+              "status": 429,
+              "match": [
+                "billing"
+              ],
+              "action": "stop"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v0/management/oauth-request-scoped-errors",
+      "request": {
+        "provider": "claude",
+        "rules": []
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-request-scoped-errors",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-request-scoped-errors": {
+          "xai": [
+            {
+              "status": 429,
+              "match": [
+                "billing"
+              ],
+              "action": "stop"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v0/management/oauth-request-scoped-errors?provider=XAI",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "status": "ok"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v0/management/oauth-request-scoped-errors",
+      "request": null,
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "response": {
+        "oauth-request-scoped-errors": null
+      }
+    }
+  ],
+  "initial_yaml": "port: 8317\napi-keys: [old-key]\ndebug: false\nrouting: {strategy: round-robin}\n",
+  "source_commit": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

@@ -1,0 +1,130 @@
+{
+  "cases": [
+    {
+      "body": {
+        "error": {
+          "code": "bad-credentials",
+          "message": "expired"
+        }
+      },
+      "input": {
+        "type": "error",
+        "error": {
+          "code": "bad-credentials",
+          "message": "expired"
+        }
+      },
+      "recognized": true,
+      "retry_after": null,
+      "status": 401
+    },
+    {
+      "body": {
+        "error": {
+          "code": "subscription:free-usage-exhausted",
+          "message": "subscription:free-usage-exhausted",
+          "type": "rate_limit_error"
+        }
+      },
+      "input": {
+        "type": "response.failed",
+        "response": {
+          "error": {
+            "type": "rate_limit_error",
+            "code": "subscription:free-usage-exhausted"
+          }
+        }
+      },
+      "recognized": true,
+      "retry_after": 86400,
+      "status": 429
+    },
+    {
+      "body": {
+        "error": {
+          "message": "invalid body"
+        },
+        "sequence_number": 7
+      },
+      "input": {
+        "type": "error",
+        "status_code": "422",
+        "error": "invalid body",
+        "sequence_number": 7
+      },
+      "recognized": true,
+      "retry_after": null,
+      "status": 422
+    },
+    {
+      "body": {
+        "error": {
+          "message": "denied",
+          "type": "permission_error"
+        }
+      },
+      "input": {
+        "type": "error",
+        "body": {
+          "error": {
+            "type": "permission_error",
+            "message": "denied"
+          }
+        }
+      },
+      "recognized": true,
+      "retry_after": null,
+      "status": 403
+    },
+    {
+      "body": {
+        "error": {
+          "code": "invalid_argument",
+          "message": "bad input"
+        }
+      },
+      "input": {
+        "type": "error",
+        "code": "invalid_argument",
+        "message": "bad input"
+      },
+      "recognized": true,
+      "retry_after": null,
+      "status": 400
+    },
+    {
+      "body": {
+        "error": {
+          "message": "upstream stream failed without error details"
+        }
+      },
+      "input": {
+        "type": "error"
+      },
+      "recognized": true,
+      "retry_after": null,
+      "status": 502
+    },
+    {
+      "body": {
+        "error": {
+          "code": 400,
+          "message": "bad"
+        }
+      },
+      "input": {
+        "type": "response.failed",
+        "response": {
+          "error": {
+            "code": 400,
+            "message": "bad"
+          }
+        }
+      },
+      "recognized": true,
+      "retry_after": null,
+      "status": 400
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

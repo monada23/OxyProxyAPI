@@ -1,0 +1,408 @@
+{
+  "source": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "input": {
+    "api_keys": [
+      "oxy-fixture-gemini-key"
+    ],
+    "provider": "gemini",
+    "scenarios": [
+      {
+        "name": "minimal",
+        "models": [
+          {
+            "id": "fixture-minimal",
+            "object": "",
+            "created": 0,
+            "owned_by": "",
+            "type": ""
+          }
+        ]
+      },
+      {
+        "name": "explicit_metadata",
+        "models": [
+          {
+            "id": "fixture-internal-id",
+            "object": "model",
+            "created": 1700000000,
+            "owned_by": "fixture-owner",
+            "type": "gemini",
+            "display_name": "Fixture multimodal",
+            "name": "models/fixture-published",
+            "version": "001",
+            "description": "Deterministic model metadata",
+            "inputTokenLimit": 10000,
+            "outputTokenLimit": 900,
+            "supportedGenerationMethods": [
+              "generateContent",
+              "countTokens"
+            ],
+            "context_length": 12000,
+            "max_completion_tokens": 1024,
+            "supportedInputModalities": [
+              "TEXT",
+              "IMAGE",
+              "AUDIO",
+              "VIDEO"
+            ],
+            "supportedOutputModalities": [
+              "TEXT",
+              "IMAGE"
+            ],
+            "thinking": {
+              "levels": [
+                "low",
+                "medium",
+                "high"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "name": "context_fallback",
+        "models": [
+          {
+            "id": "fixture-context",
+            "object": "",
+            "created": 0,
+            "owned_by": "",
+            "type": "",
+            "display_name": "Context fallback",
+            "inputTokenLimit": -1,
+            "outputTokenLimit": -1,
+            "context_length": 32768,
+            "max_completion_tokens": 2048,
+            "supportedInputModalities": [
+              "TEXT"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "name_fallback",
+        "models": [
+          {
+            "id": "fixture-alias-id",
+            "object": "",
+            "created": 0,
+            "owned_by": "",
+            "type": "",
+            "name": "team/fixture-alias",
+            "supportedOutputModalities": [
+              "IMAGE"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "empty",
+        "models": []
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "authenticated_bearer_minimal",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "Authorization": "Bearer oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-minimal",
+            "displayName": "fixture-minimal",
+            "name": "models/fixture-minimal",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-minimal\",\"displayName\":\"fixture-minimal\",\"name\":\"models/fixture-minimal\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+    },
+    {
+      "name": "authenticated_google_api_key",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "X-Goog-Api-Key": "oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-minimal",
+            "displayName": "fixture-minimal",
+            "name": "models/fixture-minimal",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-minimal\",\"displayName\":\"fixture-minimal\",\"name\":\"models/fixture-minimal\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+    },
+    {
+      "name": "authenticated_x_api_key",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "X-Api-Key": "oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-minimal",
+            "displayName": "fixture-minimal",
+            "name": "models/fixture-minimal",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-minimal\",\"displayName\":\"fixture-minimal\",\"name\":\"models/fixture-minimal\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+    },
+    {
+      "name": "authenticated_query_key",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models?key=oxy-fixture-gemini-key",
+      "headers": {},
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-minimal",
+            "displayName": "fixture-minimal",
+            "name": "models/fixture-minimal",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-minimal\",\"displayName\":\"fixture-minimal\",\"name\":\"models/fixture-minimal\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+    },
+    {
+      "name": "authenticated_query_auth_token",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models?auth_token=oxy-fixture-gemini-key",
+      "headers": {},
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-minimal",
+            "displayName": "fixture-minimal",
+            "name": "models/fixture-minimal",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-minimal\",\"displayName\":\"fixture-minimal\",\"name\":\"models/fixture-minimal\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+    },
+    {
+      "name": "invalid_bearer_valid_google_api_key",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "Authorization": "Bearer invalid-fixture-key",
+        "X-Goog-Api-Key": "oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-minimal",
+            "displayName": "fixture-minimal",
+            "name": "models/fixture-minimal",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-minimal\",\"displayName\":\"fixture-minimal\",\"name\":\"models/fixture-minimal\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+    },
+    {
+      "name": "pagination_query_ignored",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models?pageSize=1\u0026pageToken=fixture-token",
+      "headers": {
+        "Authorization": "Bearer oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-minimal",
+            "displayName": "fixture-minimal",
+            "name": "models/fixture-minimal",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-minimal\",\"displayName\":\"fixture-minimal\",\"name\":\"models/fixture-minimal\",\"supportedGenerationMethods\":[\"generateContent\"]}]}"
+    },
+    {
+      "name": "missing_api_key",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {},
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "error": "Missing API key"
+      },
+      "body_raw": "{\"error\":\"Missing API key\"}"
+    },
+    {
+      "name": "invalid_api_key",
+      "scenario": "minimal",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "X-Goog-Api-Key": "invalid-fixture-key"
+      },
+      "status": 401,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "error": "Invalid API key"
+      },
+      "body_raw": "{\"error\":\"Invalid API key\"}"
+    },
+    {
+      "name": "authenticated_bearer_explicit_metadata",
+      "scenario": "explicit_metadata",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "Authorization": "Bearer oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "Deterministic model metadata",
+            "displayName": "Fixture multimodal",
+            "inputTokenLimit": 10000,
+            "name": "models/fixture-published",
+            "outputTokenLimit": 900,
+            "supportedGenerationMethods": [
+              "generateContent",
+              "countTokens"
+            ],
+            "supportedInputModalities": [
+              "TEXT",
+              "IMAGE",
+              "AUDIO",
+              "VIDEO"
+            ],
+            "supportedOutputModalities": [
+              "TEXT",
+              "IMAGE"
+            ],
+            "version": "001"
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"Deterministic model metadata\",\"displayName\":\"Fixture multimodal\",\"inputTokenLimit\":10000,\"name\":\"models/fixture-published\",\"outputTokenLimit\":900,\"supportedGenerationMethods\":[\"generateContent\",\"countTokens\"],\"supportedInputModalities\":[\"TEXT\",\"IMAGE\",\"AUDIO\",\"VIDEO\"],\"supportedOutputModalities\":[\"TEXT\",\"IMAGE\"],\"version\":\"001\"}]}"
+    },
+    {
+      "name": "authenticated_bearer_context_fallback",
+      "scenario": "context_fallback",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "Authorization": "Bearer oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "fixture-context",
+            "displayName": "Context fallback",
+            "inputTokenLimit": 32768,
+            "name": "models/fixture-context",
+            "outputTokenLimit": 2048,
+            "supportedGenerationMethods": [
+              "generateContent"
+            ],
+            "supportedInputModalities": [
+              "TEXT"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"fixture-context\",\"displayName\":\"Context fallback\",\"inputTokenLimit\":32768,\"name\":\"models/fixture-context\",\"outputTokenLimit\":2048,\"supportedGenerationMethods\":[\"generateContent\"],\"supportedInputModalities\":[\"TEXT\"]}]}"
+    },
+    {
+      "name": "authenticated_bearer_name_fallback",
+      "scenario": "name_fallback",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "Authorization": "Bearer oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": [
+          {
+            "description": "team/fixture-alias",
+            "displayName": "team/fixture-alias",
+            "name": "models/team/fixture-alias",
+            "supportedGenerationMethods": [
+              "generateContent"
+            ],
+            "supportedOutputModalities": [
+              "IMAGE"
+            ]
+          }
+        ]
+      },
+      "body_raw": "{\"models\":[{\"description\":\"team/fixture-alias\",\"displayName\":\"team/fixture-alias\",\"name\":\"models/team/fixture-alias\",\"supportedGenerationMethods\":[\"generateContent\"],\"supportedOutputModalities\":[\"IMAGE\"]}]}"
+    },
+    {
+      "name": "authenticated_bearer_empty",
+      "scenario": "empty",
+      "method": "GET",
+      "path": "/v1beta/models",
+      "headers": {
+        "Authorization": "Bearer oxy-fixture-gemini-key"
+      },
+      "status": 200,
+      "content_type": "application/json; charset=utf-8",
+      "body": {
+        "models": []
+      },
+      "body_raw": "{\"models\":[]}"
+    }
+  ]
+}

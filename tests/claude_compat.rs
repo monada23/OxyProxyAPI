@@ -23,6 +23,11 @@ fn context(source: &str) -> Arc<RequestContext> {
         target_format: Arc::from("claude"),
         session_id: None,
         parent_session_id: None,
+        execution_session_id: None,
+        translation_hooks: None,
+        caller_scope: Arc::from(""),
+        client_key_hash: None,
+        request_capture: None,
     })
 }
 fn normalize_time(value: &mut Value) {
@@ -214,6 +219,76 @@ async fn prepare_freezes_billing_model_and_tier_before_send() {
 }
 
 #[tokio::test]
+async fn prepare_api_key_headers_match_go() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/compat/claude/executor.json")).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let kv = Arc::new(
+        oxyproxy_api::runtime::kv::BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+    );
+    let provider = ClaudeProvider::new(
+        Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+        None,
+        Arc::new(json!({})),
+        Arc::new(Catalogs::embedded().unwrap()),
+        oxyproxy_api::providers::claude::ClaudeState::Local(kv),
+    );
+    let mut credential = CredentialSnapshot::default();
+    credential.provider = Arc::from("claude");
+    credential
+        .attributes
+        .insert("api_key".into(), "fixture-api-key".into());
+    credential
+        .attributes
+        .insert("base_url".into(), "https://api.anthropic.com".into());
+    let request = ExecutionRequest {
+        model: Arc::from("claude-test"),
+        original_payload: Bytes::new(),
+        payload: Bytes::from_static(
+            br#"{"model":"claude-test","max_tokens":10,"messages":[{"role":"user","content":"Hello"}]}"#,
+        ),
+        source_format: Arc::from("claude"),
+        response_format: Arc::from("claude"),
+        stream: false,
+        operation: Arc::from("generate"),
+        method: Method::POST,
+        path: Arc::from("/v1/messages"),
+        headers: HeaderMap::new(),
+        query: vec![],
+        metadata: BTreeMap::new(),
+        proxy_override: None,
+    };
+    let prepared = provider
+        .prepare(
+            request,
+            Arc::new(credential),
+            context("claude"),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    for (name, values) in fixture["api_key_headers"].as_object().unwrap() {
+        let actual: Vec<_> = prepared
+            .request
+            .headers
+            .get_all(name.as_str())
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect();
+        let expected: Vec<_> = values
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect();
+        assert_eq!(actual, expected, "{name}");
+    }
+    let body = payload(&prepared.request.body);
+    assert_eq!(body["model"], "claude-test");
+    assert_eq!(body["messages"][0]["role"], "user");
+}
+
+#[tokio::test]
 async fn native_loopback_execute_gzip_usage_and_custom_count() {
     use axum::{Router, body::Body, routing::post};
     use http_body_util::BodyExt;
@@ -324,4 +399,176 @@ fn advanced_responses_requests_match_go() {
         let actual: Value = serde_json::from_slice(&actual.body).unwrap();
         assert_eq!(actual, fixture["output"], "{}", fixture["name"]);
     }
+}
+
+#[test]
+fn custom_patch_and_native_search_match_go() {
+    let fixtures: Value =
+        serde_json::from_str(include_str!("fixtures/compat/claude/tools.json")).unwrap();
+    let ctx = context("openai-response");
+    for fixture in fixtures.as_array().unwrap() {
+        let original = Bytes::from(fixture["request"].to_string());
+        let translated = claude::translate_request_with_options(
+            "openai-response",
+            "claude",
+            original.clone(),
+            true,
+            &ctx,
+            None,
+            true,
+        )
+        .unwrap()
+        .body;
+        let mut request: Value = serde_json::from_slice(&translated).unwrap();
+        let mut expected_request = fixture["translated"].clone();
+        request["metadata"] = Value::Null;
+        expected_request["metadata"] = Value::Null;
+        assert_eq!(request, expected_request, "{} request", fixture["name"]);
+        let nonstream = claude::translate_nonstream(
+            "openai-response",
+            "claude",
+            original.clone(),
+            translated.clone(),
+            Bytes::from(fixture["message"].to_string()),
+            &ctx,
+            None,
+        )
+        .unwrap();
+        let mut actual: Value = serde_json::from_slice(&nonstream).unwrap();
+        let mut expected = fixture["nonstream"].clone();
+        normalize_time(&mut actual);
+        normalize_time(&mut expected);
+        assert_eq!(actual, expected, "{} nonstream", fixture["name"]);
+        let mut state = ResponseState::new(
+            "openai-response",
+            "claude",
+            original.clone(),
+            translated.clone(),
+            &ctx,
+            None,
+        );
+        for (event, expected) in fixture["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(fixture["stream"].as_array().unwrap())
+        {
+            let frames = claude::translate_response(
+                "openai-response",
+                "claude",
+                original.clone(),
+                translated.clone(),
+                Bytes::from(format!("data: {event}\n\n")),
+                &mut state,
+                &ctx,
+                None,
+            )
+            .unwrap();
+            let mut actual: Vec<Value> = frames.iter().map(|f| payload(f)).collect();
+            let mut expected = expected.as_array().cloned().unwrap_or_default();
+            for value in actual.iter_mut().chain(expected.iter_mut()) {
+                normalize_time(value);
+            }
+            assert_eq!(
+                actual, expected,
+                "{} event {}",
+                fixture["name"], event["type"]
+            );
+        }
+    }
+}
+
+#[test]
+fn source_native_patch_lifecycle_and_pinned_search_match_go() {
+    let fixtures: Value =
+        serde_json::from_str(include_str!("fixtures/compat/claude/tool_lifecycle.json")).unwrap();
+    let ctx = context("openai-response");
+    for fixture in fixtures.as_array().unwrap() {
+        let original = Bytes::from(fixture["request"].to_string());
+        let translated = Bytes::from(fixture["translated"].to_string());
+        let mut state = ResponseState::new_with_tool_search(
+            "openai-response",
+            "claude",
+            original.clone(),
+            translated.clone(),
+            &ctx,
+            None,
+            true,
+        );
+        let events = fixture["events"].as_array().unwrap();
+        let expected = fixture["stream"].as_array().unwrap();
+        assert_eq!(events.len(), expected.len());
+        for (event, expected) in events.iter().zip(expected) {
+            let frames = claude::translate_response(
+                "openai-response",
+                "claude",
+                original.clone(),
+                translated.clone(),
+                Bytes::from(format!("data: {event}\n\n")),
+                &mut state,
+                &ctx,
+                None,
+            )
+            .unwrap();
+            let mut actual: Vec<Value> = frames.iter().map(|frame| payload(frame)).collect();
+            let mut expected = expected.as_array().cloned().unwrap_or_default();
+            for value in actual.iter_mut().chain(expected.iter_mut()) {
+                normalize_time(value);
+            }
+            assert_eq!(actual, expected, "{} event {event}", fixture["name"]);
+        }
+        assert!(
+            state.finalize_tool_input().is_empty(),
+            "{}",
+            fixture["name"]
+        );
+    }
+}
+
+#[test]
+fn source_compaction_capsule_and_summary_boundaries_match_go() {
+    use oxyproxy_api::providers::claude::compaction;
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/compat/claude/compaction.json")).unwrap();
+    assert_eq!(
+        compaction::unseal(fixture["capsule"].as_str().unwrap()).unwrap(),
+        fixture["summary"]
+    );
+    for case in fixture["cases"].as_array().unwrap() {
+        let summary = compaction::summary(&Bytes::from(case["request"].to_string())).unwrap();
+        assert_eq!(payload(&summary), case["summary"]);
+        let mut body = case["body"].clone();
+        compaction::finalize_body(&mut body);
+        assert_eq!(body, case["final"]);
+    }
+    let request = Bytes::from(json!({"input":[{"type":"compaction","encrypted_content":fixture["capsule"]},{"role":"user","content":"continue"}]}).to_string());
+    let expanded = payload(&compaction::expand(&request).unwrap());
+    assert_eq!(
+        expanded["input"][0]["content"][0]["text"],
+        "Context summary from previous turns:\nGo sealed summary"
+    );
+    let mut damaged = fixture["capsule"].as_str().unwrap().to_owned();
+    damaged.push('!');
+    assert!(compaction::unseal(&damaged).is_err());
+}
+
+#[test]
+fn patch_eof_fails_once_without_synthesized_completion() {
+    let ctx = context("openai-response");
+    let original = Bytes::from_static(br#"{"tools":[{"type":"custom","name":"apply_patch"}]}"#);
+    let mut state = ResponseState::new(
+        "openai-response",
+        "claude",
+        original,
+        Bytes::new(),
+        &ctx,
+        None,
+    );
+    let failure = state.finalize_tool_input();
+    assert_eq!(failure.len(), 1);
+    assert_eq!(
+        payload(&failure[0])["response"]["error"]["code"],
+        "invalid_tool_arguments"
+    );
+    assert!(state.finalize_tool_input().is_empty());
 }

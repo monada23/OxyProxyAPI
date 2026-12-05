@@ -1,0 +1,173 @@
+{
+  "cases": [
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "invalid_wrapper",
+      "output": [
+        {
+          "type": "response.created",
+          "sequence_number": 5,
+          "response": {
+            "id": "r",
+            "model": "muse-ember-1.0"
+          }
+        },
+        {
+          "type": "response.failed",
+          "sequence_number": 6,
+          "response": {
+            "id": "r",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.created\",\"sequence_number\":5,\"response\":{\"id\":\"r\"}}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"p\\\",\\\"extra\\\":true}\"}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "unfinished_patch",
+      "output": [
+        {
+          "type": "response.output_item.added",
+          "output_index": 0,
+          "sequence_number": 5,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "input": ""
+          }
+        },
+        {
+          "type": "response.failed",
+          "sequence_number": 6,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"sequence_number\":4,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"apply_patch\",\"arguments\":\"\"}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "complete_arguments_without_response",
+      "output": [
+        {
+          "type": "response.output_item.added",
+          "output_index": 0,
+          "sequence_number": 10,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "input": ""
+          }
+        },
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "i",
+          "call_id": "c",
+          "output_index": 0,
+          "sequence_number": 11,
+          "input": "p"
+        },
+        {
+          "type": "response.output_item.done",
+          "output_index": 0,
+          "sequence_number": 12,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "input": "p"
+          }
+        },
+        {
+          "type": "response.failed",
+          "sequence_number": 13,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.done\",\"sequence_number\":9,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"p\\\"}\"}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "premature_sentinel",
+      "output": [
+        {
+          "type": "response.created",
+          "sequence_number": 2,
+          "response": {
+            "id": "r",
+            "model": "muse-ember-1.0"
+          }
+        },
+        {
+          "type": "response.failed",
+          "sequence_number": 3,
+          "response": {
+            "id": "r",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.created\",\"sequence_number\":2,\"response\":{\"id\":\"r\"}}",
+        "[DONE]"
+      ]
+    }
+  ],
+  "request": {
+    "model": "muse-ember-1.0",
+    "input": [],
+    "tools": [
+      {
+        "type": "custom",
+        "name": "apply_patch"
+      }
+    ]
+  },
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

@@ -4,8 +4,9 @@ use oxyproxy_api::{
         UPSTREAM_REVISION,
     },
     scheduler::{
-        AffinityConfig, RebindPolicy, RetryConfig, Scheduler, SchedulerConfig, SelectionError,
-        Strategy, next_quota_cooldown,
+        AffinityConfig, CandidateAuthKind, CandidateCredentialPolicy, ContinuityObservationOptions,
+        CooldownReason, RebindPolicy, RetryConfig, Scheduler, SchedulerConfig, SelectionError,
+        SessionInput, Strategy, next_quota_cooldown,
     },
 };
 use serde_json::{Value, json};
@@ -1008,4 +1009,559 @@ fn credential_scoped_transient_quota_and_force_rules_keep_precedence() {
     );
     assert!(scheduler.acquire(&request, now).is_err());
     assert_eq!(oxyproxy_api::scheduler::canonical_model("(high)"), "(high)");
+}
+
+#[test]
+fn affinity_observation_preserves_capacity_rotation_and_expiry() {
+    let scheduler = Scheduler::new(SchedulerConfig {
+        affinity: AffinityConfig {
+            enabled: true,
+            ttl: Duration::from_secs(10),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut a = (*credential("a", "p")).clone();
+    a.capacity = 1;
+    scheduler
+        .replace(vec![Arc::new(a), credential("b", "p")])
+        .unwrap();
+    let now = Instant::now();
+    let mut selected = request("p");
+    selected.session_id = Some(Arc::from("session:observed"));
+    let lease = scheduler.acquire(&selected, now).unwrap();
+    for offset in [0, 5, 9] {
+        let observed = scheduler.lookup_affinity(
+            "p",
+            "m",
+            "observed",
+            &selected.scope,
+            now + Duration::from_secs(offset),
+        );
+        assert_eq!(observed.status, "bound");
+        assert_eq!(observed.credential.unwrap().id, lease.credential.id);
+    }
+    assert_eq!(
+        scheduler
+            .lookup_affinity(
+                "p",
+                "m",
+                "observed",
+                &selected.scope,
+                now + Duration::from_secs(10)
+            )
+            .status,
+        "unbound"
+    );
+    drop(lease);
+    assert_eq!(pick(&scheduler, &request("p"), now), "b");
+}
+
+#[test]
+fn source_cooldown_wire_restore_restart_and_tombstone_match_go() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/compat/scheduler/durable.json")).unwrap();
+    let now = Instant::now();
+    let wall: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(fixture["now"].clone()).unwrap();
+    let scheduler = Scheduler::default();
+    for id in ["a", "b"] {
+        let mut credential = (*credential(id, "p")).clone();
+        credential.models = vec![Arc::from("m"), Arc::from("n")].into();
+        scheduler.register(Arc::new(credential)).unwrap();
+    }
+    scheduler
+        .restore_cooldown_state(fixture["input"].as_array().unwrap(), now, wall)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(scheduler.cooldown_state(now, wall)).unwrap(),
+        fixture["restored"]
+    );
+    for event in fixture["events"].as_array().unwrap() {
+        let offset = event["seconds"].as_u64().unwrap();
+        for id in ["a", "b"] {
+            for model in ["m", "n"] {
+                let mut selected = request("p");
+                selected.model = Arc::from(model);
+                selected.pinned = Some(Arc::from(id));
+                let blocked = scheduler
+                    .acquire(&selected, now + Duration::from_secs(offset))
+                    .is_err();
+                assert_eq!(
+                    blocked,
+                    event[format!("{id}:{model}")],
+                    "offset {offset}, {id}/{model}"
+                );
+            }
+        }
+    }
+    let restarted = Scheduler::default();
+    restarted.replace(scheduler.credentials()).unwrap();
+    let offset = Duration::from_secs(121);
+    restarted
+        .restore_cooldown_state(
+            &scheduler.cooldown_state(now, wall),
+            now + offset,
+            wall + chrono::Duration::seconds(121),
+        )
+        .unwrap();
+    for event in fixture["restart_events"].as_array().unwrap() {
+        let offset = event["seconds"].as_u64().unwrap();
+        for model in ["m", "n"] {
+            let mut selected = request("p");
+            selected.model = Arc::from(model);
+            selected.pinned = Some(Arc::from("a"));
+            assert_eq!(
+                restarted
+                    .acquire(&selected, now + Duration::from_secs(offset))
+                    .is_err(),
+                event[model]
+            );
+        }
+    }
+    for id in ["a", "b"] {
+        assert!(scheduler.reset_cooldown(id, None));
+    }
+    assert_eq!(
+        scheduler.cooldown_state(now, wall).len(),
+        fixture["tombstone_count"].as_u64().unwrap() as usize
+    );
+}
+
+#[test]
+fn source_observational_ambiguity_and_resource_scope_match_go() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/compat/scheduler/durable.json")).unwrap();
+    let scheduler = Scheduler::new(SchedulerConfig {
+        affinity: AffinityConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    scheduler
+        .replace(vec![credential("a", "p"), credential("b", "p")])
+        .unwrap();
+    let now = Instant::now();
+    for (session, id) in [("session:observe", "a"), ("claude:observe", "b")] {
+        let mut selected = request("p");
+        selected.session_id = Some(Arc::from(session));
+        selected.pinned = Some(Arc::from(id));
+        drop(scheduler.acquire(&selected, now).unwrap());
+    }
+    let scope = ScopeSnapshot::default();
+    for event in fixture["observations"].as_array().unwrap() {
+        let observed =
+            scheduler.lookup_affinity("p", "m", event["session"].as_str().unwrap(), &scope, now);
+        assert_eq!(observed.status, event["status"]);
+        assert_eq!(
+            observed
+                .credential
+                .as_ref()
+                .map_or("", |credential| credential.id.as_ref()),
+            event["auth_id"]
+        );
+    }
+    let filtered = ScopeSnapshot {
+        credentials: Some(Arc::new(HashSet::from([Arc::from("b")]))),
+        ..Default::default()
+    };
+    let observed = scheduler.lookup_affinity("p", "m", "observe", &filtered, now);
+    assert_eq!(observed.status, "bound");
+    assert_eq!(observed.credential.unwrap().id.as_ref(), "b");
+}
+
+#[test]
+fn source_lookup_caller_namespace_case_colons_and_antigravity_latest_are_read_only() {
+    let scheduler = Scheduler::new(SchedulerConfig {
+        affinity: AffinityConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let now = Instant::now();
+    let mut c = (*credential("a", "p")).clone();
+    c.models = vec![Arc::from("team::ModelA")].into();
+    scheduler.register(Arc::new(c)).unwrap();
+    let metadata = BTreeMap::from([("caller_scope".into(), serde_json::json!("caller-a"))]);
+    let headers = http::HeaderMap::new();
+    let mut session = scheduler.resolve_session(SessionInput { headers:&headers, body:br#"{"messages":[{"role":"system","content":"system"},{"role":"user","content":"turn"}]}"#, metadata:&metadata, format:"openai", count_tokens:false });
+    let mut selected = request("p");
+    selected.model = Arc::from("team::ModelA");
+    drop(
+        scheduler
+            .acquire_with_session(&selected, &mut session, now)
+            .unwrap(),
+    );
+    let id = session.session_id.unwrap();
+    for (caller, model, expected) in [
+        ("caller-a", "team::ModelA", "bound"),
+        ("caller-b", "team::ModelA", "unbound"),
+        ("", "team::ModelA", "unbound"),
+        ("caller-a", "team", "unbound"),
+        ("caller-a", "team::modela", "unbound"),
+    ] {
+        assert_eq!(
+            scheduler
+                .lookup_affinity_for_caller("p", model, &id, caller, &selected.scope, now)
+                .status,
+            expected
+        );
+    }
+    for id in ["ag-a", "ag-b"] {
+        let mut c = (*credential(id, "antigravity")).clone();
+        c.models = vec![Arc::from("m"), Arc::from("n")].into();
+        scheduler.register(Arc::new(c)).unwrap();
+    }
+    for (model, id) in [("m", "ag-a"), ("n", "ag-b")] {
+        let mut selected = request("antigravity");
+        selected.model = Arc::from(model);
+        selected.pinned = Some(Arc::from(id));
+        selected.session_id = Some(Arc::from("session:latest"));
+        drop(scheduler.acquire(&selected, now).unwrap());
+    }
+    assert_eq!(
+        scheduler
+            .lookup_affinity("antigravity", "m", "latest", &ScopeSnapshot::default(), now)
+            .credential
+            .unwrap()
+            .id
+            .as_ref(),
+        "ag-b"
+    );
+}
+
+#[test]
+fn source_restore_preserves_exact_force_and_fences_pre_restore_success() {
+    let now = Instant::now();
+    let wall = chrono::Utc::now();
+    let scheduler = Scheduler::default();
+    scheduler.register(credential("a", "p")).unwrap();
+    let selected = request("p");
+    let earlier = scheduler.acquire(&selected, now).unwrap();
+    let record = serde_json::json!({"provider":"p","auth_id":"a","model":"m","status":"cooling",
+        "next_retry_after": wall + chrono::Duration::seconds(120), "updated_at":wall,
+        "last_error":{"code":"force_cooldown","message":"force","http_status":503,"retryable":true},
+        "force_cooldown_evaluated":true,"force_cooldown_until":wall + chrono::Duration::seconds(30),
+        "non_quota_cooldown_until":wall + chrono::Duration::seconds(120),
+        "quota":{"exceeded":false,"next_recover_at":"0001-01-01T00:00:00Z"}});
+    scheduler
+        .restore_cooldown_state(&[record], now, wall)
+        .unwrap();
+    scheduler.complete_at(
+        earlier,
+        AttemptOutcome {
+            success: true,
+            ..Default::default()
+        },
+        now,
+    );
+    assert!(scheduler.acquire(&selected, now).is_err());
+    scheduler.configure(SchedulerConfig {
+        disable_cooling: true,
+        ..Default::default()
+    });
+    assert!(
+        scheduler
+            .acquire(&selected, now + Duration::from_secs(29))
+            .is_err()
+    );
+    assert!(
+        scheduler
+            .acquire(&selected, now + Duration::from_secs(30))
+            .is_ok()
+    );
+    assert!(
+        scheduler
+            .cooldown_state(
+                now + Duration::from_secs(30),
+                wall + chrono::Duration::seconds(30)
+            )
+            .is_empty()
+    );
+}
+
+#[test]
+fn source_claude_rejected_signals_survive_restart_without_passive_header_overwrite() {
+    let scheduler = Scheduler::default();
+    scheduler.register(credential("a", "claude")).unwrap();
+    let now = Instant::now();
+    let wall = chrono::Utc::now();
+    let selected = request("claude");
+    let lease = scheduler.acquire(&selected, now).unwrap();
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        "anthropic-ratelimit-unified-status",
+        "rejected".parse().unwrap(),
+    );
+    headers.insert(
+        "anthropic-ratelimit-unified-5h-reset",
+        "2030-01-01T00:00:00Z".parse().unwrap(),
+    );
+    headers.insert("authorization", "Bearer never-persist".parse().unwrap());
+    scheduler.complete_at(
+        lease,
+        AttemptOutcome {
+            status: Some(429),
+            retry_after: Some(Duration::from_secs(120)),
+            response_headers: headers,
+            ..Default::default()
+        },
+        now,
+    );
+    let records = scheduler.cooldown_state(now, wall);
+    let model = records
+        .iter()
+        .find(|record| record["model"] == "m")
+        .unwrap();
+    assert_eq!(
+        model["cooldown_signals"]["Anthropic-Ratelimit-Unified-Status"],
+        "rejected"
+    );
+    assert_eq!(model["cooldown_signals"].as_object().unwrap().len(), 2);
+    assert!(
+        !serde_json::to_string(&records)
+            .unwrap()
+            .contains("never-persist")
+    );
+    let restarted = Scheduler::default();
+    restarted.replace(scheduler.credentials()).unwrap();
+    restarted
+        .restore_cooldown_state(&records, now, wall)
+        .unwrap();
+    let restored = restarted.cooldown_state(now, wall);
+    assert_eq!(
+        restored
+            .iter()
+            .find(|record| record["model"] == "m")
+            .unwrap()["cooldown_signals"],
+        model["cooldown_signals"]
+    );
+}
+
+#[test]
+fn source_restore_is_atomic_on_decode_and_reset_blocks_stale_snapshot_revival() {
+    let now = Instant::now();
+    let wall = chrono::Utc::now();
+    let scheduler = Scheduler::default();
+    scheduler.register(credential("a", "p")).unwrap();
+    let record = serde_json::json!({"provider":"p","auth_id":"a","model":"m",
+        "next_retry_after":wall + chrono::Duration::seconds(120),
+        "updated_at":wall - chrono::Duration::seconds(10),
+        "quota":{"exceeded":true,"reason":"quota","next_recover_at":wall + chrono::Duration::seconds(120)}});
+    let mut malformed = record.clone();
+    malformed["quota"]["next_recover_at"] = serde_json::json!("not-time");
+    assert!(
+        scheduler
+            .restore_cooldown_state(&[record.clone(), malformed], now, wall)
+            .is_err()
+    );
+    assert!(scheduler.acquire(&request("p"), now).is_ok());
+    scheduler
+        .restore_cooldown_state(&[record.clone()], now, wall)
+        .unwrap();
+    assert!(scheduler.acquire(&request("p"), now).is_err());
+    scheduler.reset_cooldown("a", None);
+    scheduler
+        .restore_cooldown_state(&[record], now, wall)
+        .unwrap();
+    assert!(scheduler.acquire(&request("p"), now).is_ok());
+    assert!(scheduler.cooldown_state(now, wall).is_empty());
+}
+
+#[test]
+fn continuity_observes_ready_and_quota_across_priorities_without_secrets() {
+    let scheduler = Scheduler::default();
+    let now = Instant::now();
+    for (id, priority) in [("b", 20), ("a", 20), ("low", -1)] {
+        let mut c = (*credential(id, "codex")).clone();
+        c.priority = priority;
+        c.status = Arc::from("active");
+        c.attributes.insert("plan_type".into(), "plus".into());
+        for key in ["api_key", "Access-Token", "client.secret", "auth header", "ProxyURL", "storage"] {
+            c.attributes.insert(key.into(), "must-not-escape".into());
+        }
+        c.metadata.insert("token".into(), json!({"access_token":"hidden"}));
+        scheduler.register(Arc::new(c)).unwrap();
+    }
+    let mut selected = request("codex");
+    selected.pinned = Some(Arc::from("a"));
+    let lease = scheduler.acquire(&selected, now).unwrap();
+    scheduler.complete_at(lease, AttemptOutcome {
+        status: Some(429), credential_scoped: true,
+        retry_after: Some(Duration::from_secs(120)), ..Default::default()
+    }, now);
+    selected.pinned = None;
+    let observed = scheduler.observe_codex_continuity(&selected, Default::default(), now);
+    assert_eq!(observed.iter().map(|c| (c.id.as_ref(), c.priority)).collect::<Vec<_>>(),
+        [("a", 20), ("b", 20), ("low", -1)]);
+    assert_eq!(observed[0].quota_deadline, Some(now + Duration::from_secs(120)));
+    assert_eq!(observed[0].cooldown_reason, Some(CooldownReason::CredentialQuota));
+    assert_eq!(observed[1].quota_deadline, None);
+    for candidate in &observed {
+        assert_eq!(candidate.provider.as_ref(), "codex");
+        assert_eq!(candidate.status.as_ref(), "active");
+        assert_eq!(candidate.attributes, BTreeMap::from([("plan_type".into(), "plus".into())]));
+    }
+    selected.pinned = Some(Arc::from("b"));
+    let lease = scheduler.acquire(&selected, now).unwrap();
+    scheduler.complete_at(lease, AttemptOutcome {
+        status: Some(429), retry_after: Some(Duration::from_secs(60)), ..Default::default()
+    }, now);
+    selected.pinned = None;
+    let model_quota = scheduler.observe_codex_continuity(&selected, Default::default(), now);
+    assert_eq!(model_quota[1].cooldown_reason, Some(CooldownReason::Quota));
+    assert_eq!(model_quota[1].quota_deadline, Some(now + Duration::from_secs(60)));
+    let recovered = scheduler.observe_codex_continuity(&selected, Default::default(), now + Duration::from_secs(120));
+    assert!(recovered.iter().all(|c| c.quota_deadline.is_none()));
+}
+
+#[test]
+fn continuity_honors_scope_model_pin_exclusions_and_request_eligibility() {
+    let scheduler = Scheduler::new(SchedulerConfig {
+        strategy: Strategy::WeightedRoundRobin,
+        retry: RetryConfig { request_retry: 1, ..Default::default() },
+        ..Default::default()
+    });
+    for id in ["oauth", "api", "free", "disabled", "status-disabled", "zero", "negative", "other-model", "unavailable"] {
+        let mut c = (*credential(id, "codex")).clone();
+        c.attributes.insert("auth_kind".into(), "oauth2".into());
+        match id {
+            "oauth" => { c.metadata.insert("request_retry".into(), json!("2")); }
+            "api" => { c.attributes.insert("auth_kind".into(), "api-key".into()); }
+            "free" => { c.attributes.insert("plan_type".into(), " FREE ".into()); }
+            "disabled" => c.disabled = true,
+            "status-disabled" => c.status = Arc::from("disabled"),
+            "zero" => { c.attributes.insert("weight".into(), "0".into()); }
+            "negative" => { c.attributes.insert("weight".into(), "-2".into()); }
+            "other-model" => c.models = Arc::from([Arc::from("n")]),
+            "unavailable" => c.unavailable = true,
+            _ => {}
+        }
+        scheduler.register(Arc::new(c)).unwrap();
+    }
+    scheduler.register(credential("other-provider", "claude")).unwrap();
+    let mut selected = request("codex");
+    selected.model = Arc::from("m(high)");
+    let ids = |selected: &SelectionRequest, options| scheduler.observe_codex_continuity(selected, options, Instant::now())
+        .into_iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(&selected, Default::default()), ["api", "free", "oauth"]);
+    let options = ContinuityObservationOptions {
+        required_auth_kind: Some(CandidateAuthKind::OAuth), disallow_free_auth: true,
+        credential_policy: Some(CandidateCredentialPolicy::CodexAlphaSearchV1),
+        ..Default::default()
+    };
+    assert_eq!(ids(&selected, options), ["oauth"]);
+    assert_eq!(ids(&selected, ContinuityObservationOptions {
+        required_auth_kind: Some(CandidateAuthKind::ApiKey), ..Default::default()
+    }), ["api"]);
+    assert_eq!(ids(&selected, ContinuityObservationOptions { retry_round: Some(2), ..Default::default() }), ["oauth"]);
+    assert!(ids(&selected, ContinuityObservationOptions { retry_round: Some(3), ..Default::default() }).is_empty());
+    assert!(ids(&selected, ContinuityObservationOptions { decisions_route: true, ..Default::default() }).is_empty());
+    selected.scope.credentials = Some(Arc::new([Arc::from("api"), Arc::from("other-provider")].into()));
+    assert_eq!(ids(&selected, Default::default()), ["api"]);
+    selected.pinned = Some(Arc::from("oauth"));
+    assert!(ids(&selected, Default::default()).is_empty());
+    selected.pinned = Some(Arc::from("api"));
+    assert_eq!(ids(&selected, Default::default()), ["api"]);
+    selected.excluded.insert(Arc::from("api"));
+    assert!(ids(&selected, Default::default()).is_empty());
+    selected.excluded.clear();
+    selected.scope.providers = Some(Arc::new([Arc::from("claude")].into()));
+    assert!(ids(&selected, Default::default()).is_empty());
+    selected.scope = Default::default();
+    selected.pinned = None;
+    selected.provider = Arc::from("claude");
+    assert!(ids(&selected, Default::default()).is_empty());
+}
+
+#[test]
+fn continuity_excludes_overlapping_nonquota_shadows_and_force_blocks() {
+    let scheduler = Scheduler::default();
+    let now = Instant::now();
+    let wall = chrono::Utc::now();
+    let ids = ["quota", "shadow", "force", "credential-retry", "challenge", "unauthorized"];
+    scheduler.replace(ids.map(|id| credential(id, "codex")).into()).unwrap();
+    let until = wall + chrono::Duration::seconds(120);
+    let shorter = wall + chrono::Duration::seconds(30);
+    let mut records = Vec::new();
+    for id in ids {
+        let mut record = json!({"provider":"codex","auth_id":id,"model":"",
+            "next_retry_after":until,"updated_at":wall,"force_cooldown_evaluated":true,
+            "quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":until},
+            "last_error":{"http_status":429}});
+        if id == "credential-retry" { record["credential_retry_after"] = json!(shorter); }
+        if id == "force" {
+            record["force_cooldown_until"] = json!(shorter);
+            record["last_error"] = json!({"http_status":503,"code":"force_cooldown"});
+        }
+        if id == "challenge" {
+            record["model"] = json!("m");
+            record["quota"]["reason"] = json!("cloudflare challenge");
+        }
+        if id == "unauthorized" {
+            record["model"] = json!("m");
+            record["quota"]["reason"] = json!("quota");
+            record["quota"]["exceeded"] = json!(false);
+            record["last_error"] = json!({"http_status":401});
+        }
+        records.push(record);
+        if id == "shadow" {
+            records.push(json!({"provider":"codex","auth_id":id,"model":"m",
+                "next_retry_after":until,"updated_at":wall,"force_cooldown_evaluated":true,
+                "credential_quota_propagated":true,
+                "quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":until},
+                "independent_non_quota_cooldown_until":shorter,
+                "independent_state":{"status":"error","unavailable":true,
+                    "next_retry_after":shorter,"last_error":{"http_status":503},
+                    "quota":{"exceeded":false}}}));
+        }
+    }
+    scheduler.restore_cooldown_state(&records, now, wall).unwrap();
+    let selected = request("codex");
+    let observed = scheduler.observe_codex_continuity(&selected, Default::default(), now);
+    assert_eq!(observed.iter().map(|c| c.id.as_ref()).collect::<Vec<_>>(), ["quota"]);
+    let recovered = scheduler.observe_codex_continuity(&selected, Default::default(), now + Duration::from_secs(30));
+    assert_eq!(recovered.iter().map(|c| c.id.as_ref()).collect::<Vec<_>>(),
+        ["credential-retry", "force", "quota", "shadow"]);
+    assert!(recovered.iter().all(|c| c.quota_deadline == Some(now + Duration::from_secs(120))));
+}
+
+#[test]
+fn repeated_continuity_observation_preserves_selectors_affinity_and_capacity() {
+    let now = Instant::now();
+    for strategy in [Strategy::RoundRobin, Strategy::WeightedRoundRobin] {
+        let config = SchedulerConfig { strategy, affinity: AffinityConfig {
+            enabled: true, ..Default::default()
+        }, ..Default::default() };
+        let observed = Scheduler::new(config.clone());
+        let control = Scheduler::new(config);
+        let credentials = ["a", "b", "c"].map(|id| {
+            let mut c = (*credential(id, "codex")).clone();
+            c.capacity = 1;
+            c.weight = if id == "a" { 5 } else { 1 };
+            Arc::new(c)
+        });
+        observed.replace(credentials.clone().into()).unwrap();
+        control.replace(credentials.into()).unwrap();
+        let mut selected = request("codex");
+        for turn in 0..14 {
+            selected.session_id = (turn < 3).then(|| Arc::from("bound"));
+            selected.pinned = (turn == 4).then(|| Arc::from("b"));
+            for _ in 0..3 {
+                let candidates = observed.observe_codex_continuity(&selected, Default::default(), now);
+                assert_eq!(candidates.len(), if selected.pinned.is_some() { 1 } else { 3 });
+            }
+            let actual = observed.acquire(&selected, now).unwrap();
+            let expected = control.acquire(&selected, now).unwrap();
+            assert_eq!(actual.credential.id, expected.credential.id);
+            let mut pinned = selected.clone();
+            pinned.pinned = Some(actual.credential.id.clone());
+            assert_eq!(observed.observe_codex_continuity(&pinned, Default::default(), now).len(), 1);
+            assert_eq!(observed.acquire(&pinned, now).unwrap_err(), SelectionError::PinnedUnavailable);
+            drop(actual);
+            drop(expected);
+        }
+    }
 }

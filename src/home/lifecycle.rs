@@ -66,7 +66,7 @@ impl HomeRuntime {
         mut drain: D,
     ) -> Result<()>
     where
-        F: FnMut(Bytes) -> Fut + Send + 'static,
+        F: FnMut(Arc<HomeClient>, Bytes) -> Fut + Send + 'static,
         Fut: Future<Output = Result<()>> + Send,
         D: FnMut(Arc<HomeClient>, DrainMode) -> DFut,
         DFut: Future<Output = Result<()>>,
@@ -83,6 +83,8 @@ impl HomeRuntime {
             let started = ready_at.clone();
             let current = self.current.clone();
             let published = client.clone();
+            let applying = client.clone();
+            let applying_current = self.current.clone();
             let apply = apply.clone();
             let result = client
                 .clone()
@@ -90,9 +92,16 @@ impl HomeRuntime {
                     cancel.child_token(),
                     move |bytes| {
                         let apply = apply.clone();
+                        let applying = applying.clone();
+                        let current = applying_current.clone();
                         async move {
+                            current.send_replace(None);
                             let mut callback = apply.lock().await;
-                            callback(bytes).await
+                            callback(applying.clone(), bytes).await?;
+                            if applying.heartbeat_ok() {
+                                current.send_replace(Some(applying));
+                            }
+                            Ok(())
                         }
                     },
                     move || {

@@ -1,0 +1,104 @@
+{
+  "chunks": [
+    "event: response.created",
+    "data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"model\":\"muse-ember-1.0\",\"status\":\"in_progress\",\"output\":[]}}",
+    "",
+    "event: response.output_item.added",
+    "data: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\",\"content\":[]}}",
+    "",
+    "event: response.content_part.added",
+    "data: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"refusal\",\"refusal\":\"\"}}",
+    "",
+    "event: response.refusal.delta",
+    "data: {\"type\":\"response.refusal.delta\",\"sequence_number\":3,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"delta\":\"I cannot help.\"}",
+    "",
+    "event: response.refusal.done",
+    "data: {\"type\":\"response.refusal.done\",\"sequence_number\":4,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"refusal\":\"I cannot help.\"}",
+    "",
+    "event: response.content_part.done",
+    "data: {\"type\":\"response.content_part.done\",\"sequence_number\":5,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"refusal\",\"refusal\":\"I cannot help.\"}}",
+    "",
+    "event: response.output_item.done",
+    "data: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"I cannot help.\"}]}}",
+    "",
+    "event: response.done",
+    "data: {\"type\":\"response.done\",\"sequence_number\":7,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"I cannot help.\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens_details\":{\"reasoning_tokens\":1}}}}",
+    ""
+  ],
+  "format": "openai-response",
+  "name": "native_done",
+  "outbound_body": {
+    "model": "muse-ember-1.0",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "hello"
+          }
+        ]
+      }
+    ],
+    "previous_response_id": "resp_parent",
+    "stream": true,
+    "store": false,
+    "parallel_tool_calls": true,
+    "include": [
+      "reasoning.encrypted_content"
+    ],
+    "instructions": ""
+  },
+  "outbound_headers": {
+    "Accept": [
+      "text/event-stream"
+    ],
+    "Accept-Encoding": [
+      "gzip"
+    ],
+    "Authorization": [
+      "Bearer fixture-key"
+    ],
+    "Cache-Control": [
+      "no-cache"
+    ],
+    "Content-Length": [
+      "270"
+    ],
+    "Content-Type": [
+      "application/json"
+    ],
+    "User-Agent": [
+      "muse-build/1.4.14 (non-interactive; macos-aarch64; build dec7d7497fecdad135ec5835a8161dbc92e55b58)"
+    ],
+    "X-Client-Id": [
+      "tbh:exec"
+    ],
+    "X-Meta-Ai-Gateway-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Agent-Role": [
+      "main"
+    ],
+    "X-Tbh-Root-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Thread-Id": [
+      "\u003csession\u003e"
+    ]
+  },
+  "output": "event: response.createddata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"model\":\"muse-ember-1.0\",\"status\":\"in_progress\",\"output\":[]}}event: response.output_item.addeddata: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"in_progress\",\"content\":[]}}event: response.content_part.addeddata: {\"type\":\"response.content_part.added\",\"sequence_number\":2,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"refusal\",\"refusal\":\"\"}}event: response.refusal.deltadata: {\"type\":\"response.refusal.delta\",\"sequence_number\":3,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"delta\":\"I cannot help.\"}event: response.refusal.donedata: {\"type\":\"response.refusal.done\",\"sequence_number\":4,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"refusal\":\"I cannot help.\"}event: response.content_part.donedata: {\"type\":\"response.content_part.done\",\"sequence_number\":5,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"refusal\",\"refusal\":\"I cannot help.\"}}event: response.output_item.donedata: {\"type\":\"response.output_item.done\",\"sequence_number\":6,\"output_index\":0,\"item\":{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"I cannot help.\"}]}}event: response.donedata: {\"type\":\"response.done\",\"sequence_number\":7,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"I cannot help.\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens_details\":{\"reasoning_tokens\":1}}}}",
+  "request": {
+    "model": "muse-ember-1.0",
+    "input": "hello",
+    "previous_response_id": "resp_parent"
+  },
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "stream": true,
+  "upstream_body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"model\":\"muse-ember-1.0\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.subscription_usage\ndata: {\"subscription\":{\"tier\":\"test\"}}\n\nevent: response.done\ndata: {\"type\":\"response.done\",\"sequence_number\":2,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"I cannot help.\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens_details\":{\"reasoning_tokens\":1}}}}\n\n",
+  "upstream_status": 200
+}

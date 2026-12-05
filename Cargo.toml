@@ -14,6 +14,7 @@ base64 = { version = "0.22", default-features = false, features = ["std"] }
 bcrypt = { version = "0.19", default-features = false, features = ["std"] }
 bbolt-rs = { version = "=1.3.10", default-features = false, features = ["compat"] }
 crossterm = { version = "0.29", default-features = false, features = ["events", "windows", "bracketed-paste"] }
+dotenvy = { version = "=0.15.7", default-features = false }
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh", "vendored-openssl"] }
 mdns-sd = { version = "=0.22.1", default-features = false, features = ["async"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "std", "layout-cache"] }
@@ -27,7 +28,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 getrandom = "0.4"
 http = "1"
+hyper = { version = "=1.13.0", default-features = false, features = ["server", "http1", "http2"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["server-auto", "tokio", "service"] }
 libloading = "0.9"
+multer = { version = "3", default-features = false }
 gjson = { version = "=0.8.1", default-features = false }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "serde_json", "cache"] }
 serde = { version = "1", features = ["derive", "rc"] }
@@ -39,10 +43,12 @@ thiserror = "2"
 tiktoken-rs = { version = "=0.12.1", default-features = false }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time", "io-util", "fs", "process"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt", "io"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "=0.6.11", default-features = false, features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 url = { version = "2", features = ["serde"] }
-uuid = { version = "1", features = ["v4", "v5", "serde"] }
+uuid = { version = "1", features = ["v4", "v5", "v7", "serde"] }
 btls = { version = "=0.5.6", default-features = false, features = ["prefix-symbols", "mlkem"] }
 btls-sys = { version = "=0.5.6", default-features = false, features = ["prefix-symbols", "mlkem"] }
 tokio-btls = { version = "=0.5.6", default-features = false, features = ["prefix-symbols"] }
@@ -52,11 +58,11 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 zstd = { version = "0.13", default-features = false }
 http-body-util = "0.1"
 brotli = { version = "9", default-features = false, features = ["std"] }
+zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
-tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 opt-level = "s"
@@ -68,7 +74,9 @@ panic = "unwind"
 
 [patch.crates-io]
 bbolt-rs = { path = "vendor/bbolt-rs" }
+btls = { path = "vendor/btls" }
 btls-sys = { path = "vendor/btls-sys" }
+granit-parser = { path = "vendor/granit-parser" }
 webrtc = { path = "vendor/webrtc" }
 serde_json = { path = "vendor/serde_json" }
 wreq = { path = "vendor/wreq" }

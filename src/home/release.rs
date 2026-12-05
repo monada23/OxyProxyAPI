@@ -44,6 +44,15 @@ impl ReleaseFlusher {
             .unwrap_or_else(|poison| poison.into_inner()) = client;
         self.notify.notify_one();
     }
+    pub(crate) fn record_release(&self, credential_id: String, model: String) -> Result<()> {
+        let mut groups = self.groups.lock().unwrap_or_else(|poison| poison.into_inner());
+        let group = groups.entry((credential_id, model)).or_default();
+        group.latest = group.latest.checked_add(1)
+            .ok_or_else(|| HomeError::Protocol("Home cumulative release sequence overflow".into()))?;
+        drop(groups);
+        self.notify.notify_one();
+        Ok(())
+    }
     pub fn mark_dirty(&self, frame: ReleaseFrame) -> Result<oneshot::Receiver<()>> {
         if frame.credential_id.is_empty() || frame.model.is_empty() || frame.release_seq <= 0 {
             return Err(HomeError::Protocol("invalid cumulative release".into()));

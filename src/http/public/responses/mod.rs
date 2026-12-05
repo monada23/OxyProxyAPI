@@ -1,8 +1,10 @@
 mod error;
+pub mod http;
+pub mod websocket;
 pub use error::{error_chunk, sanitize_error};
 
-use bytes::Bytes;
-use http::StatusCode;
+use ::http::StatusCode;
+use bytes::{Bytes, BytesMut};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -10,6 +12,100 @@ use std::collections::BTreeMap;
 pub struct StreamError {
     pub status: StatusCode,
     pub message: String,
+}
+
+#[derive(Default)]
+struct SseJsonValidationState {
+    pending: BytesMut,
+    pending_error: Option<String>,
+    previous_cr: bool,
+}
+
+impl SseJsonValidationState {
+    fn add_chunk(&mut self, mut chunk: &[u8]) -> Result<Bytes, String> {
+        if let Some(error) = self.pending_error.take() {
+            return Err(error);
+        }
+        if chunk.is_empty() {
+            return Ok(Bytes::new());
+        }
+        if self.previous_cr {
+            if chunk.starts_with(b"\n") {
+                chunk = &chunk[1..];
+            }
+            self.previous_cr = false;
+        }
+        if chunk.is_empty() {
+            return Ok(Bytes::new());
+        }
+        self.previous_cr = chunk.ends_with(b"\r");
+        let normalized;
+        let chunk = if chunk.contains(&b'\r') {
+            let mut bytes = Vec::with_capacity(chunk.len());
+            let mut previous_cr = false;
+            for &byte in chunk {
+                if byte != b'\n' || !previous_cr {
+                    bytes.push(if byte == b'\r' { b'\n' } else { byte });
+                }
+                previous_cr = byte == b'\r';
+            }
+            normalized = bytes;
+            normalized.as_slice()
+        } else {
+            chunk
+        };
+        if !self.pending.is_empty() && !self.pending.ends_with(b"\n") && !chunk.starts_with(b"\n") {
+            let first = trim(chunk.split(|byte| *byte == b'\n').next().unwrap_or_default());
+            if first.starts_with(b"data:") || first.starts_with(b"event:") {
+                self.pending.extend_from_slice(b"\n");
+            }
+        }
+        self.pending.extend_from_slice(chunk);
+        let mut validated = 0;
+        while let Some(end) = self.pending[validated..].windows(2).position(|bytes| bytes == b"\n\n") {
+            let end = validated + end + 2;
+            if let Err(error) = Self::validate(&self.pending[validated..end]) {
+                if validated == 0 {
+                    return Err(error);
+                }
+                self.pending.truncate(validated);
+                self.pending_error = Some(error);
+                return Ok(self.pending.split().freeze());
+            }
+            validated = end;
+        }
+        let tail = &self.pending[validated..];
+        if trim(tail).is_empty() {
+            self.pending.truncate(validated);
+        } else if data_payload(tail).is_none_or(|payload| {
+            let payload = trim(&payload);
+            payload.is_empty() || payload == b"[DONE]"
+                || serde_json::from_slice::<serde::de::IgnoredAny>(payload).is_ok()
+        }) {
+            validated = self.pending.len();
+        }
+        Ok(self.pending.split_to(validated).freeze())
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        self.previous_cr = false;
+        let result = self.pending_error.take().map_or_else(|| Self::validate(&self.pending), Err);
+        self.pending.clear();
+        result
+    }
+
+    fn validate(frame: &[u8]) -> Result<(), String> {
+        let Some(payload) = data_payload(frame) else {
+            return Ok(());
+        };
+        let payload = trim(&payload);
+        if payload.is_empty() || payload == b"[DONE]"
+            || serde_json::from_slice::<serde::de::IgnoredAny>(payload).is_ok()
+        {
+            return Ok(());
+        }
+        Err(format!("invalid SSE data JSON (len={}): {:?}", payload.len(), String::from_utf8_lossy(&payload[..payload.len().min(512)])))
+    }
 }
 
 #[derive(Default)]
@@ -25,6 +121,7 @@ pub struct ResponsesFramer {
     pub terminal_error: Option<StreamError>,
     pub data_frames: usize,
     codex: bool,
+    multiple_responses: bool,
 }
 
 impl ResponsesFramer {
@@ -37,7 +134,7 @@ impl ResponsesFramer {
 
     pub fn push(&mut self, chunk: &[u8]) -> Vec<Bytes> {
         let mut output = Vec::new();
-        if chunk.is_empty() || !self.terminal_event.is_empty() {
+        if chunk.is_empty() || (!self.multiple_responses && !self.terminal_event.is_empty()) {
             return output;
         }
         let mut owned;
@@ -151,7 +248,7 @@ impl ResponsesFramer {
             }
             if new_frame {
                 self.emit_pending(&mut output);
-                if !self.terminal_event.is_empty() {
+                if !self.multiple_responses && !self.terminal_event.is_empty() {
                     return output;
                 }
             }
@@ -163,7 +260,7 @@ impl ResponsesFramer {
             && trim_start(chunk).starts_with(b"data:")
         {
             self.emit_pending(&mut output);
-            if !self.terminal_event.is_empty() {
+            if !self.multiple_responses && !self.terminal_event.is_empty() {
                 return output;
             }
         }
@@ -186,7 +283,7 @@ impl ResponsesFramer {
                     false
                 }
             });
-            if !self.terminal_event.is_empty() {
+            if !self.multiple_responses && !self.terminal_event.is_empty() {
                 self.pending.clear();
                 return output;
             }
@@ -319,6 +416,12 @@ impl ResponsesFramer {
             return None;
         }
         self.data_frames += 1;
+        if self.multiple_responses && kind == "response.created" {
+            self.terminal_event.clear();
+            self.terminal_error = None;
+            self.output_items.clear();
+            self.unindexed_items.clear();
+        }
         if error_event(kind) || payload_has_error(event, &value) {
             if !kind.is_empty() {
                 self.last_event = error::sanitize_text(kind.trim(), 256);

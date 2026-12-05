@@ -1,0 +1,784 @@
+{
+  "cases": [
+    {
+      "compact": false,
+      "count": false,
+      "input": {
+        "model": "kimi-k3[1m]",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "assistant",
+            "content": "  tool preface  ",
+            "tool_calls": [
+              {
+                "id": "c",
+                "type": "function",
+                "function": {
+                  "name": "f",
+                  "arguments": "{}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "call_id": "c",
+            "content": "ok"
+          }
+        ],
+        "temperature": 0.4,
+        "vendor": {
+          "untouched": true
+        }
+      },
+      "model": "kimi-k3[1m]",
+      "name": "chat",
+      "output": {
+        "id": "chat-kimi",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "k3",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "answer"
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 7,
+          "total_tokens": 19
+        }
+      },
+      "raw_response": "{\"id\":\"chat-kimi\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"k3\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":7,\"total_tokens\":19}}",
+      "source": "openai",
+      "status": 0,
+      "stream": false,
+      "wire": {
+        "accept": "application/json",
+        "authorization": "Bearer native-token",
+        "device_id": "auth-device",
+        "path": "/coding/v1/chat/completions",
+        "request": {
+          "messages": [
+            {
+              "content": "hi",
+              "role": "user"
+            },
+            {
+              "content": "  tool preface  ",
+              "reasoning_content": "tool preface",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": "{}",
+                    "name": "f"
+                  },
+                  "id": "c",
+                  "type": "function"
+                }
+              ]
+            },
+            {
+              "call_id": "c",
+              "content": "ok",
+              "role": "tool",
+              "tool_call_id": "c"
+            }
+          ],
+          "model": "k3",
+          "vendor": {
+            "untouched": true
+          }
+        }
+      }
+    },
+    {
+      "compact": false,
+      "count": false,
+      "input": {
+        "model": "kimi-k3",
+        "input": [
+          {
+            "type": "function_call",
+            "call_id": "c",
+            "name": "f",
+            "arguments": "{}"
+          },
+          {
+            "role": "user",
+            "content": "later"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "other",
+            "output": "unrelated"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c",
+            "output": "ok"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "$defs": {
+                "v": {
+                  "type": "string"
+                }
+              },
+              "properties": {
+                "x": {
+                  "$ref": "#/$defs/v"
+                }
+              }
+            }
+          }
+        ],
+        "temperature": 0.6,
+        "thinking": {
+          "type": "disabled"
+        },
+        "vendor": 9
+      },
+      "model": "kimi-k3",
+      "name": "responses",
+      "output": {
+        "id": "resp-kimi",
+        "object": "response",
+        "status": "completed",
+        "model": "k3",
+        "output": [
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "summary text"
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 7,
+          "total_tokens": 19,
+          "input_tokens_details": {
+            "cached_tokens": 3
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      },
+      "raw_response": "{\"id\":\"resp-kimi\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"k3\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"summary text\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"total_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":3},\"output_tokens_details\":{\"reasoning_tokens\":2}}}",
+      "source": "openai-response",
+      "status": 0,
+      "stream": false,
+      "wire": {
+        "accept": "application/json",
+        "authorization": "Bearer native-token",
+        "device_id": "auth-device",
+        "path": "/coding/v1/responses",
+        "request": {
+          "input": [
+            {
+              "arguments": "{}",
+              "call_id": "c",
+              "name": "f",
+              "type": "function_call"
+            },
+            {
+              "call_id": "c",
+              "output": "ok",
+              "type": "function_call_output"
+            },
+            {
+              "content": "later",
+              "role": "user"
+            },
+            {
+              "call_id": "other",
+              "output": "unrelated",
+              "type": "function_call_output"
+            }
+          ],
+          "model": "k3",
+          "stream": false,
+          "temperature": 0.6,
+          "thinking": {
+            "type": "disabled"
+          },
+          "tools": [
+            {
+              "name": "f",
+              "parameters": {
+                "properties": {
+                  "x": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "function"
+            }
+          ],
+          "vendor": 9
+        }
+      }
+    },
+    {
+      "compact": false,
+      "count": false,
+      "input": {
+        "model": "kimi-k3",
+        "max_tokens": 100,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ]
+      },
+      "model": "kimi-k3",
+      "name": "claude",
+      "output": {
+        "id": "msg-kimi",
+        "type": "message",
+        "role": "assistant",
+        "model": "kimi-k3",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "reason",
+            "signature": "sig"
+          },
+          {
+            "type": "text",
+            "text": "answer"
+          },
+          {
+            "type": "tool_use",
+            "id": "call_1",
+            "name": "lookup",
+            "input": {
+              "q": "x"
+            }
+          }
+        ],
+        "stop_reason": "tool_use",
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 7
+        }
+      },
+      "raw_response": "{\"id\":\"msg-kimi\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"k3\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"reason\",\"signature\":\"sig\"},{\"type\":\"text\",\"text\":\"answer\"},{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"lookup\",\"input\":{\"q\":\"x\"}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":12,\"output_tokens\":7}}",
+      "source": "claude",
+      "status": 0,
+      "stream": false,
+      "wire": {
+        "accept": "application/json",
+        "authorization": "Bearer native-token",
+        "device_id": "",
+        "path": "/coding/v1/messages",
+        "request": {
+          "max_tokens": 100,
+          "messages": [
+            {
+              "content": [
+                {
+                  "cache_control": {
+                    "type": "ephemeral"
+                  },
+                  "text": "hi",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "k3",
+          "stream": false
+        }
+      }
+    },
+    {
+      "compact": false,
+      "count": true,
+      "input": {
+        "model": "kimi-k3",
+        "max_tokens": 100,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ]
+      },
+      "model": "kimi-k3",
+      "name": "count",
+      "output": {
+        "input_tokens": 17
+      },
+      "raw_response": "{\"input_tokens\":17}",
+      "source": "claude",
+      "status": 0,
+      "stream": false,
+      "wire": {
+        "accept": "application/json",
+        "authorization": "Bearer native-token",
+        "device_id": "",
+        "path": "/coding/v1/messages/count_tokens",
+        "request": {
+          "max_tokens": 100,
+          "messages": [
+            {
+              "content": "hi",
+              "role": "user"
+            }
+          ],
+          "model": "k3"
+        }
+      }
+    },
+    {
+      "compact": false,
+      "count": false,
+      "input": {
+        "model": "kimi-k3",
+        "input": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "type": "compaction_trigger"
+          }
+        ],
+        "metadata": {
+          "drop": true
+        },
+        "tool_choice": "auto",
+        "temperature": 0.4
+      },
+      "model": "kimi-k3",
+      "name": "compaction",
+      "output": {
+        "object": "response.compaction",
+        "status": "completed",
+        "id": "resp_ag_compact_e4c978af-0feb-41cb-acdf-cd338d2e0bbc",
+        "created_at": 1796313716,
+        "model": "kimi-k3",
+        "output": [
+          {
+            "type": "compaction",
+            "status": "completed",
+            "id": "cmp_ag_compact_e844d3a1-85ff-4afb-884c-33e9f6c323d0",
+            "encrypted_content": "cpa-ag-compact-v1:umcrS118ASZJn4vYD1RpRJNEI5NagC7GHiOcjYOj8rEjvI9duXbcLV7j-dB6mCDAK8iUyiDSrLDxTe4fnSjTmjZYX1ZNKyhxbkW-bYBHf1_m1IPuzIbhLPSRMB3aaXSD"
+          }
+        ],
+        "usage": {
+          "input_tokens_details": {
+            "cached_tokens": 3
+          },
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          },
+          "input_tokens": 12,
+          "output_tokens": 7,
+          "total_tokens": 19
+        }
+      },
+      "raw_response": "{\"id\":\"resp-kimi\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"k3\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"summary text\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"total_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":3},\"output_tokens_details\":{\"reasoning_tokens\":2}}}",
+      "source": "openai-response",
+      "status": 0,
+      "stream": false,
+      "wire": {
+        "accept": "application/json",
+        "authorization": "Bearer native-token",
+        "device_id": "auth-device",
+        "path": "/coding/v1/responses",
+        "request": {
+          "input": [
+            {
+              "content": "hi",
+              "role": "user"
+            },
+            {
+              "content": [
+                {
+                  "text": "Please provide a concise and comprehensive summary of the preceding conversation and task progress so far, including user goals, key findings, actions taken, and current status, so that work can continue smoothly.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "model": "k3",
+          "stream": false
+        }
+      }
+    },
+    {
+      "compact": false,
+      "count": false,
+      "input": {
+        "model": "kimi-k3",
+        "input": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "type": "compaction_trigger"
+          }
+        ],
+        "stream": true
+      },
+      "model": "kimi-k3",
+      "name": "compaction_stream",
+      "output_stream": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"object\":\"response\",\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"id\":\"resp_ag_compact_0312df24-9206-4ff4-add4-6452347086c6\",\"created_at\":1796313716,\"model\":\"kimi-k3\"}}\n\nevent: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":1,\"response\":{\"object\":\"response\",\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"id\":\"resp_ag_compact_0312df24-9206-4ff4-add4-6452347086c6\",\"created_at\":1796313716,\"model\":\"kimi-k3\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":0,\"item\":{\"type\":\"compaction\",\"status\":\"in_progress\",\"id\":\"cmp_ag_compact_1e39574d-d758-4558-9e86-947eb675ef52\",\"encrypted_content\":\"cpa-ag-compact-v1:SD0uZUD35I60VbJSsLkfSxhNEiv7acPMDCCmTIrFe9fqYeFeZKK_r2FC1d8LTCGiJa5NDraMcI7QjiWgYNPY81EaVQqyEX7zySoxY_HagyboMu-PKOCN0HlDrZxspKHA\"}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"type\":\"compaction\",\"status\":\"completed\",\"id\":\"cmp_ag_compact_1e39574d-d758-4558-9e86-947eb675ef52\",\"encrypted_content\":\"cpa-ag-compact-v1:SD0uZUD35I60VbJSsLkfSxhNEiv7acPMDCCmTIrFe9fqYeFeZKK_r2FC1d8LTCGiJa5NDraMcI7QjiWgYNPY81EaVQqyEX7zySoxY_HagyboMu-PKOCN0HlDrZxspKHA\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":4,\"response\":{\"object\":\"response\",\"status\":\"completed\",\"background\":false,\"error\":null,\"id\":\"resp_ag_compact_0312df24-9206-4ff4-add4-6452347086c6\",\"created_at\":1796313716,\"completed_at\":1796313716,\"model\":\"kimi-k3\",\"output\":[{\"type\":\"compaction\",\"status\":\"completed\",\"id\":\"cmp_ag_compact_1e39574d-d758-4558-9e86-947eb675ef52\",\"encrypted_content\":\"cpa-ag-compact-v1:SD0uZUD35I60VbJSsLkfSxhNEiv7acPMDCCmTIrFe9fqYeFeZKK_r2FC1d8LTCGiJa5NDraMcI7QjiWgYNPY81EaVQqyEX7zySoxY_HagyboMu-PKOCN0HlDrZxspKHA\"}],\"usage\":{\"input_tokens_details\":{\"cached_tokens\":3},\"output_tokens_details\":{\"reasoning_tokens\":2},\"input_tokens\":12,\"output_tokens\":7,\"total_tokens\":19}}}\n\n",
+      "raw_response": "{\"id\":\"resp-kimi\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"k3\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"summary text\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"total_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":3},\"output_tokens_details\":{\"reasoning_tokens\":2}}}",
+      "source": "openai-response",
+      "status": 0,
+      "stream": true,
+      "wire": {
+        "accept": "application/json",
+        "authorization": "Bearer native-token",
+        "device_id": "auth-device",
+        "path": "/coding/v1/responses",
+        "request": {
+          "input": [
+            {
+              "content": "hi",
+              "role": "user"
+            },
+            {
+              "content": [
+                {
+                  "text": "Please provide a concise and comprehensive summary of the preceding conversation and task progress so far, including user goals, key findings, actions taken, and current status, so that work can continue smoothly.",
+                  "type": "input_text"
+                }
+              ],
+              "role": "user",
+              "type": "message"
+            }
+          ],
+          "model": "k3",
+          "stream": false
+        }
+      }
+    },
+    {
+      "compact": true,
+      "count": false,
+      "error": "/responses/compact not supported",
+      "error_status": 501,
+      "input": {
+        "model": "kimi-k3",
+        "input": []
+      },
+      "model": "kimi-k3",
+      "name": "compact_rejected",
+      "raw_response": "",
+      "source": "openai-response",
+      "status": 0,
+      "stream": false,
+      "wire": {}
+    },
+    {
+      "compact": true,
+      "count": false,
+      "error": "streaming not supported for /responses/compact",
+      "error_status": 400,
+      "input": {
+        "model": "kimi-k3",
+        "input": []
+      },
+      "model": "kimi-k3",
+      "name": "compact_stream_rejected",
+      "raw_response": "",
+      "source": "openai-response",
+      "status": 0,
+      "stream": true,
+      "wire": {}
+    },
+    {
+      "compact": false,
+      "count": false,
+      "error": "{\"error\":{\"code\":\"TPMRateLimitExceeded\",\"message\":\"tokens per minute limit exceeded\"}}",
+      "error_status": 429,
+      "input": {
+        "model": "kimi-k3",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ]
+      },
+      "model": "kimi-k3",
+      "name": "error429",
+      "raw_response": "{\"error\":{\"code\":\"TPMRateLimitExceeded\",\"message\":\"tokens per minute limit exceeded\"}}",
+      "source": "openai",
+      "status": 429,
+      "stream": false,
+      "wire": {
+        "accept": "application/json",
+        "authorization": "Bearer native-token",
+        "device_id": "auth-device",
+        "path": "/coding/v1/chat/completions",
+        "request": {
+          "messages": [
+            {
+              "content": "hi",
+              "role": "user"
+            }
+          ],
+          "model": "k3"
+        }
+      }
+    },
+    {
+      "compact": false,
+      "count": false,
+      "input": {
+        "model": "kimi-k3",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "stream": true
+      },
+      "model": "kimi-k3",
+      "name": "chat_stream",
+      "output_stream": "{\"id\":\"chat-kimi\",\"model\":\"k3\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"answer\"},\"finish_reason\":null}]}{\"id\":\"chat-kimi\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":7,\"total_tokens\":19}}",
+      "raw_response": "data: {\"id\":\"chat-kimi\",\"model\":\"k3\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"answer\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chat-kimi\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":7,\"total_tokens\":19}}\n\ndata: [DONE]\n\n",
+      "source": "openai",
+      "status": 0,
+      "stream": true,
+      "wire": {
+        "accept": "text/event-stream",
+        "authorization": "Bearer native-token",
+        "device_id": "auth-device",
+        "path": "/coding/v1/chat/completions",
+        "request": {
+          "messages": [
+            {
+              "content": "hi",
+              "role": "user"
+            }
+          ],
+          "model": "k3",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          }
+        }
+      }
+    },
+    {
+      "compact": false,
+      "count": false,
+      "input": {
+        "model": "kimi-k3",
+        "input": "hi",
+        "stream": true
+      },
+      "model": "kimi-k3",
+      "name": "responses_stream",
+      "output_stream": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-kimi\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"k3\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"summary text\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"total_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":3},\"output_tokens_details\":{\"reasoning_tokens\":2}}}}\n\n",
+      "raw_response": "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-kimi\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"k3\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"summary text\"}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":7,\"total_tokens\":19,\"input_tokens_details\":{\"cached_tokens\":3},\"output_tokens_details\":{\"reasoning_tokens\":2}}}}\n\n",
+      "source": "openai-response",
+      "status": 0,
+      "stream": true,
+      "wire": {
+        "accept": "text/event-stream",
+        "authorization": "Bearer native-token",
+        "device_id": "auth-device",
+        "path": "/coding/v1/responses",
+        "request": {
+          "input": "hi",
+          "model": "k3",
+          "stream": true
+        }
+      }
+    }
+  ],
+  "normalization": [
+    {
+      "input": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": "  preface  ",
+            "tool_calls": [
+              {
+                "id": "a"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "ok"
+          }
+        ],
+        "temperature": null
+      },
+      "output": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": "  preface  ",
+            "tool_calls": [
+              {
+                "id": "a"
+              }
+            ],
+            "reasoning_content": "preface"
+          },
+          {
+            "role": "tool",
+            "content": "ok",
+            "tool_call_id": "a"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "messages": [
+          {
+            "role": " assistant ",
+            "content": []
+          },
+          {
+            "role": "assistant",
+            "function_call": {},
+            "content": {}
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {},
+              {
+                "type": "text"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": " first "
+              },
+              {
+                "text": " second "
+              }
+            ],
+            "tool_calls": [
+              {
+                "id": "a"
+              }
+            ]
+          }
+        ]
+      },
+      "output": {
+        "messages": [
+          {
+            "role": "assistant",
+            "function_call": {},
+            "content": {}
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": " first "
+              },
+              {
+                "text": " second "
+              }
+            ],
+            "tool_calls": [
+              {
+                "id": "a"
+              }
+            ],
+            "reasoning_content": "first\nsecond"
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "parameters": {
+                "$defs": {
+                  "s": {
+                    "type": "string"
+                  }
+                },
+                "properties": {
+                  "x": {
+                    "$ref": "#/$defs/s",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "thinking": {
+          "type": "disabled"
+        },
+        "temperature": "0.6"
+      },
+      "output": {
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "parameters": {
+                "properties": {
+                  "x": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        ],
+        "thinking": {
+          "type": "disabled"
+        },
+        "temperature": "0.6"
+      }
+    }
+  ],
+  "persisted_device_id": "persisted-cli-id",
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "source": "internal/runtime/executor/{kimi_executor.go,kimi_thinking_replay.go}; internal/cache/kimi_thinking_replay_cache.go"
+}

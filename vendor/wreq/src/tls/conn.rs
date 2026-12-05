@@ -19,6 +19,7 @@ use btls::{
     ex_data::Index,
     ssl::{Ssl, SslConnector, SslMethod, SslOptions, SslSessionCacheMode},
 };
+use bytes::Bytes;
 use ext::SslConnectorBuilderExt;
 use http::{Uri, Version};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -49,6 +50,7 @@ pub struct HandshakeSettings {
     verify_hostname: bool,
     tls_sni: bool,
     alpn_protocols: Option<Cow<'static, [AlpnProtocol]>>,
+    alpn_protocols_raw: Option<Bytes>,
     alps_protocols: Option<Cow<'static, [AlpsProtocol]>>,
     alps_use_new_codepoint: bool,
     key_shares: Option<Cow<'static, [KeyShare]>>,
@@ -103,6 +105,7 @@ where
     #[inline]
     pub fn no_alpn(&mut self) -> &mut Self {
         self.tls.settings.alpn_protocols = None;
+        self.tls.settings.alpn_protocols_raw = None;
         self
     }
 }
@@ -153,7 +156,9 @@ impl TlsConnector {
         }
 
         // Set ALPN protocols
-        if let Some(version) = descriptor.version() {
+        if let Some(ref encoded) = self.settings.alpn_protocols_raw {
+            cfg.set_alpn_protos(encoded)?;
+        } else if let Some(version) = descriptor.version() {
             match version {
                 Version::HTTP_11 | Version::HTTP_10 | Version::HTTP_09 => {
                     cfg.set_alpn_protos(&AlpnProtocol::HTTP1.encode())?;
@@ -393,6 +398,8 @@ impl TlsConnectorBuilder {
 
         // Set TLS signature algorithms list
         set_option_ref_try!(opts, sigalgs_list, connector, set_sigalgs_list);
+        set_option_ref_try!(opts, cert_sigalgs_list, connector, set_cert_sigalgs_list);
+        set_option_ref_try!(opts, cipher_order, connector, set_client_cipher_order);
 
         // Set TLS prreserve TLS 1.3 cipher list order
         set_option!(
@@ -440,6 +447,7 @@ impl TlsConnectorBuilder {
             verify_hostname: self.verify_hostname,
             no_ticket: opts.psk_skip_session_ticket,
             alpn_protocols,
+            alpn_protocols_raw: opts.alpn_protocols_raw.clone(),
             alps_protocols: opts.alps_protocols.clone(),
             alps_use_new_codepoint: opts.alps_use_new_codepoint,
             enable_ech_grease: opts.enable_ech_grease,

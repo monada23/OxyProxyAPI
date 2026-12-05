@@ -1271,13 +1271,15 @@ index fe5bb9bc7..f2e3a708d 100644
    CRYPTO_MUTEX_init(&lock);
    CRYPTO_new_ex_data(&ex_data);
  }
-@@ -536,7 +537,8 @@ SSL *SSL_new(SSL_CTX *ctx) {
+@@ -536,7 +537,10 @@ SSL *SSL_new(SSL_CTX *ctx) {
    if (!ssl->config->supported_group_list.CopyFrom(ctx->supported_group_list) ||
        !ssl->config->alpn_client_proto_list.CopyFrom(
            ctx->alpn_client_proto_list) ||
 -      !ssl->config->verify_sigalgs.CopyFrom(ctx->verify_sigalgs)) {
 +      !ssl->config->verify_sigalgs.CopyFrom(ctx->verify_sigalgs) ||
-+      !ssl->config->delegated_credentials.CopyFrom(ctx->delegated_credentials)) {
++      !ssl->config->delegated_credentials.CopyFrom(ctx->delegated_credentials) ||
++      !ssl->config->cert_sigalgs.CopyFrom(ctx->cert_sigalgs) ||
++      !ssl->config->client_cipher_order.CopyFrom(ctx->client_cipher_order)) {
      return nullptr;
    }
  

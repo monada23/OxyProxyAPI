@@ -33,6 +33,9 @@ pub enum CommandMode {
 }
 impl CliOptions {
     pub fn mode(&self) -> CommandMode {
+        if self.discover_subcommand || self.boolean("discover") || self.boolean("discover-json") {
+            return CommandMode::Discover;
+        }
         if !self.string("vertex-import").is_empty() {
             return CommandMode::VertexImport;
         }
@@ -58,9 +61,7 @@ impl CliOptions {
                 return mode;
             }
         }
-        if self.discover_subcommand || self.boolean("discover") || self.boolean("discover-json") {
-            CommandMode::Discover
-        } else if self.boolean("tui") {
+        if self.boolean("tui") {
             CommandMode::Tui
         } else {
             CommandMode::Server
@@ -68,7 +69,7 @@ impl CliOptions {
     }
 }
 
-pub fn import_vertex(
+pub async fn import_vertex(
     store: &Credentials,
     path: &Path,
     prefix: &str,
@@ -133,7 +134,7 @@ pub fn import_vertex(
         format!("{project} ({email})")
     };
     let value = json!({"type":"vertex","project_id":project,"email":email,"location":"global","prefix":prefix,"label":label,"service_account":account});
-    store.save(&name, &value)?;
+    store.save_authoritative(&name, &value).await?;
     store
         .snapshot()
         .iter()
@@ -362,7 +363,7 @@ pub async fn browser_login(
     }
     let result=async{let parameters=tokio::select!{_=cancel.cancelled()=>return Err(RuntimeError::Invalid("OAuth login cancelled".into())),result=tokio::time::timeout(Duration::from_secs(600),receiver)=>result.map_err(|_|RuntimeError::Invalid("OAuth login timed out".into()))?.map_err(|_|RuntimeError::Invalid("OAuth callback closed".into()))?};
         let value=manager.callback_parameters(&state,&parameters,options.proxy.clone()).await?;
-        if let Some(target)=siwc_target{store.bind_siwc(target,&value)}else{store.save_login(value,options.saved_proxy.as_deref())}
+        if let Some(target)=siwc_target{store.bind_siwc(target,&value).await}else{store.save_login(value,options.saved_proxy.as_deref()).await}
     }.await;
     stop.cancel();
     server.await??;
@@ -399,7 +400,9 @@ pub async fn device_login(
         }
     }
     let value = manager.poll_device(device, options.proxy.clone()).await?;
-    store.save_login(value, options.saved_proxy.as_deref())
+    store
+        .save_login(value, options.saved_proxy.as_deref())
+        .await
 }
 
 #[cfg(test)]
@@ -413,6 +416,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(options.mode(), CommandMode::BrowserLogin("codex"));
+        let options = CliOptions::parse(
+            ["-codex-login", "-discover-json"].map(str::to_owned),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(options.mode(), CommandMode::Discover);
         let options = CliOptions::parse(
             ["-login-proxy", "file:///private"].map(str::to_owned),
             &BTreeMap::new(),

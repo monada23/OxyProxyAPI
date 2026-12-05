@@ -1,13 +1,27 @@
 use super::{NativePlugin, PluginError, PluginRegistration};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio_util::sync::CancellationToken;
 
 pub struct PluginAdapter {
     pub native: NativePlugin,
     pub registration: PluginRegistration,
+    fused: AtomicBool,
 }
 impl PluginAdapter {
+    pub fn is_active(&self) -> bool {
+        !self.fused.load(Ordering::Acquire) && !self.native.is_closed()
+    }
+    pub(crate) fn report_failure(&self, error: &PluginError) {
+        if matches!(error, PluginError::CallbackPanic) {
+            self.fused.store(true, Ordering::Release);
+        }
+        tracing::warn!(plugin = self.native.id(), %error, "plugin callback failed");
+    }
+
     pub async fn register(
         native: NativePlugin,
         cancellation: CancellationToken,
@@ -17,6 +31,7 @@ impl PluginAdapter {
         Ok(Arc::new(Self {
             native,
             registration,
+            fused: AtomicBool::new(false),
         }))
     }
 
@@ -26,8 +41,32 @@ impl PluginAdapter {
         &self,
         cancel: CancellationToken,
         method: &str,
-        mut request: Value,
+        request: Value,
     ) -> Result<Value, PluginError> {
+        self.invoke_inner(cancel, method, request, None).await
+    }
+
+    pub async fn invoke_with_context(
+        &self,
+        cancel: CancellationToken,
+        method: &str,
+        request: Value,
+        context: Arc<crate::core::RequestContext>,
+    ) -> Result<Value, PluginError> {
+        self.invoke_inner(cancel, method, request, Some(context))
+            .await
+    }
+
+    async fn invoke_inner(
+        &self,
+        cancel: CancellationToken,
+        method: &str,
+        mut request: Value,
+        context: Option<Arc<crate::core::RequestContext>>,
+    ) -> Result<Value, PluginError> {
+        if !self.is_active() {
+            return Err(PluginError::Closed);
+        }
         let capability = match method {
             "model.register" => "model_registrar",
             "model.static" | "model.for_auth" => "model_provider",
@@ -81,8 +120,8 @@ impl PluginAdapter {
             .into_iter()
             .any(|name| caps.get(name).and_then(Value::as_bool) == Some(true))
         {
-            object.remove("Body");
-            object.remove("DecodedBody");
+            object.insert("Body".into(), Value::Null);
+            object.insert("DecodedBody".into(), Value::Null);
         }
         if matches!(
             method,
@@ -95,7 +134,7 @@ impl PluginAdapter {
                 "request_interceptor_omit_body_after"
             };
             if caps.get(flag).and_then(Value::as_bool) == Some(true) {
-                object.remove("Body");
+                object.insert("Body".into(), Value::Null);
             }
         }
         if method == "response.intercept_stream_chunk"
@@ -105,11 +144,11 @@ impl PluginAdapter {
                 .is_some_and(|index| index >= 0)
         {
             if schema >= 3 {
-                object.remove("OriginalRequest");
-                object.remove("RequestBody");
+                object.insert("OriginalRequest".into(), Value::Null);
+                object.insert("RequestBody".into(), Value::Null);
             }
             if schema >= 5 {
-                object.remove("HistoryChunks");
+                object.insert("HistoryChunks".into(), Value::Null);
             }
         }
         if method == "websocket.response_event" && schema < 4 {
@@ -117,21 +156,49 @@ impl PluginAdapter {
                 "WebSocket observer requires schema 4".into(),
             ));
         }
+        let scope = self.native.open_callback(cancel.clone())?;
+        if let Some(context) = context {
+            scope.bind_request(context)?;
+        }
         if method == "scheduler.pick"
             && schema >= 11
             && caps.get("scheduler_pick_cancel").and_then(Value::as_bool) == Some(true)
         {
-            let selection_id = object
-                .entry("SelectionID")
-                .or_insert_with(|| Value::String(uuid::Uuid::new_v4().to_string()))
-                .clone();
+            let options = object.entry("Options").or_insert(Value::Null);
+            if options.is_null() {
+                *options = json!({});
+            }
+            let metadata = options
+                .as_object_mut()
+                .ok_or_else(|| PluginError::Call("scheduler Options must be an object".into()))?
+                .entry("Metadata")
+                .or_insert(Value::Null);
+            if metadata.is_null() {
+                *metadata = json!({});
+            }
+            let metadata = metadata
+                .as_object_mut()
+                .ok_or_else(|| PluginError::Call("scheduler Metadata must be an object".into()))?;
+            let selection_id = match metadata
+                .get("selection_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                Some(id) => id.to_owned(),
+                None => {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    metadata.insert("selection_id".into(), Value::String(id.clone()));
+                    id
+                }
+            };
             let plugin_meta = object.get("Plugin").cloned().unwrap_or(Value::Null);
             let native = self.native.clone();
             let watched = cancel.clone();
             let notifier = tokio::spawn(async move {
                 watched.cancelled().await;
                 let notification =
-                    json!({"Plugin":plugin_meta,"SelectionID":selection_id,"Reason":"canceled"});
+                    json!({"plugin":plugin_meta,"selection_id":selection_id,"reason":"canceled"});
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_secs(5),
                     native.rpc::<Value>(
@@ -142,13 +209,13 @@ impl PluginAdapter {
                 )
                 .await;
             });
-            let result = self.native.rpc(cancel.clone(), method, &request).await;
+            let result = self.native.rpc_with_scope(&scope, method, &request).await;
             if !cancel.is_cancelled() {
                 notifier.abort();
             }
             return result;
         }
-        self.native.rpc(cancel, method, &request).await
+        self.native.rpc_with_scope(&scope, method, &request).await
     }
 
     pub async fn execute_stream(
@@ -157,6 +224,19 @@ impl PluginAdapter {
         cancel: CancellationToken,
         request: Value,
     ) -> Result<super::stream::PluginStream, PluginError> {
+        bridge.execute_stream(&self.native, cancel, request).await
+    }
+
+    pub async fn execute_stream_with_context(
+        &self,
+        bridge: &Arc<super::stream::StreamBridge>,
+        cancel: CancellationToken,
+        request: Value,
+        context: Arc<crate::core::RequestContext>,
+    ) -> Result<super::stream::PluginStream, PluginError> {
+        if !self.is_active() {
+            return Err(PluginError::Closed);
+        }
         if self
             .registration
             .capabilities
@@ -166,7 +246,9 @@ impl PluginAdapter {
         {
             return Err(PluginError::Call("plugin does not declare executor".into()));
         }
-        bridge.execute_stream(&self.native, cancel, request).await
+        bridge
+            .execute_stream_with_context(&self.native, cancel, request, context)
+            .await
     }
 
     pub async fn patch_body(

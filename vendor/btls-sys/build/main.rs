@@ -472,6 +472,7 @@ fn ensure_patches_applied(config: &Config) -> io::Result<()> {
 
     println!("cargo:warning=applying patch to boringssl");
     apply_patch(config, "boringssl.patch")?;
+    apply_patch(config, "oxy-native.patch")?;
 
     println!("cargo:warning=applying loongarch patch to boringssl");
     apply_patch(config, "boringssl-loongarch.patch")?;
@@ -664,6 +665,9 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    println!("cargo:rerun-if-changed=deps/boringssl");
+    println!("cargo:rerun-if-changed=patches");
+    println!("cargo:rerun-if-changed=build");
     let config = Config::from_env()?;
     ensure_patches_applied(&config)?;
     if !config.env.docs_rs {

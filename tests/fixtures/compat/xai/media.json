@@ -1,0 +1,121 @@
+{
+  "cases": [
+    {
+      "alt": "images/edits",
+      "format": "openai-image",
+      "input": {
+        "model": "grok-image",
+        "image": {
+          "image_url": " https://image.test/input "
+        }
+      },
+      "output": {
+        "data": [
+          {
+            "url": "https://image.test/result"
+          }
+        ],
+        "usage": {
+          "cost_in_usd_ticks": 101
+        }
+      }
+    },
+    {
+      "alt": "videos",
+      "format": "openai-video",
+      "input": {
+        "request_id": "job/a"
+      },
+      "output": {
+        "request_id": "job/a",
+        "status": "done",
+        "usage": {
+          "cost_in_usd_ticks": 101
+        }
+      }
+    },
+    {
+      "alt": "videos/extensions",
+      "format": "openai-video",
+      "input": {
+        "model": "grok-video",
+        "video": {
+          "url": "https://video.test/input"
+        }
+      },
+      "output": {
+        "request_id": "job/a",
+        "status": "done",
+        "usage": {
+          "cost_in_usd_ticks": 101
+        }
+      }
+    },
+    {
+      "alt": "audio/speech",
+      "format": "openai-speech",
+      "input": {
+        "model": "tts",
+        "voice": "ara",
+        "input": "hello"
+      },
+      "output": {
+        "bytes": [
+          0,
+          1,
+          255,
+          2
+        ]
+      }
+    }
+  ],
+  "requests": [
+    {
+      "accept": "application/json",
+      "authorization": "Bearer fixture-token",
+      "body": {
+        "image": {
+          "url": "https://image.test/input"
+        },
+        "model": "grok-image"
+      },
+      "idempotency_key": "",
+      "method": "POST",
+      "path": "/v1/images/edits"
+    },
+    {
+      "accept": "application/json",
+      "authorization": "Bearer fixture-token",
+      "body": null,
+      "idempotency_key": "",
+      "method": "GET",
+      "path": "/v1/videos/job%2Fa"
+    },
+    {
+      "accept": "application/json",
+      "authorization": "Bearer fixture-token",
+      "body": {
+        "model": "grok-video",
+        "video": {
+          "url": "https://video.test/input"
+        }
+      },
+      "idempotency_key": "media-once",
+      "method": "POST",
+      "path": "/v1/videos/extensions"
+    },
+    {
+      "accept": "*/*",
+      "authorization": "Bearer fixture-token",
+      "body": {
+        "input": "hello",
+        "model": "tts",
+        "voice": "ara"
+      },
+      "idempotency_key": "",
+      "method": "POST",
+      "path": "/v1/tts"
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

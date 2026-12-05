@@ -1,0 +1,2394 @@
+{
+  "cases": [
+    {
+      "name": "text",
+      "format": "interactions",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "status": "completed",
+        "steps": [
+          {
+            "content": [
+              {
+                "text": "hello",
+                "type": "text"
+              }
+            ],
+            "type": "model_output"
+          }
+        ],
+        "usage": {
+          "cache_write_tokens": 5,
+          "total_cached_tokens": 10,
+          "total_input_tokens": 115,
+          "total_output_tokens": 20,
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "text",
+      "format": "interactions",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "event_type": "interaction.created",
+          "interaction": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2"
+          }
+        },
+        {
+          "event_type": "step.start",
+          "index": 0,
+          "step": {
+            "type": "model_output"
+          }
+        },
+        {
+          "delta": {
+            "text": "hello",
+            "type": "text"
+          },
+          "event_type": "step.delta",
+          "index": 0
+        },
+        {
+          "event_type": "step.stop",
+          "index": 0
+        },
+        {
+          "event_type": "interaction.completed",
+          "interaction": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "status": "completed",
+            "usage": {
+              "cache_write_tokens": 5,
+              "total_cached_tokens": 10,
+              "total_input_tokens": 115,
+              "total_output_tokens": 20,
+              "total_tokens": 135
+            }
+          }
+        },
+        "[DONE]"
+      ]
+    },
+    {
+      "name": "text",
+      "format": "openai",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "content": "hello",
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 0,
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 20,
+          "prompt_tokens": 115,
+          "prompt_tokens_details": {
+            "cached_tokens": 10
+          },
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "text",
+      "format": "openai",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant"
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {
+                "content": "hello"
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {},
+              "finish_reason": "stop",
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk",
+          "usage": {
+            "completion_tokens": 20,
+            "prompt_tokens": 115,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            },
+            "total_tokens": 135
+          }
+        }
+      ]
+    },
+    {
+      "name": "text",
+      "format": "openai-response",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "object": "response",
+        "output": [
+          {
+            "content": [
+              {
+                "text": "hello",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 115,
+          "input_tokens_details": {
+            "cached_tokens": 10
+          },
+          "output_tokens": 20,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "text",
+      "format": "openai-response",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "response": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "object": "response",
+            "output": [],
+            "status": "in_progress"
+          },
+          "sequence_number": 1,
+          "type": "response.created"
+        },
+        {
+          "item": {
+            "content": [],
+            "id": "item_FIXTURE",
+            "role": "assistant",
+            "status": "in_progress",
+            "type": "message"
+          },
+          "output_index": 0,
+          "sequence_number": 2,
+          "type": "response.output_item.added"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "part": {
+            "text": "",
+            "type": "output_text"
+          },
+          "sequence_number": 3,
+          "type": "response.content_part.added"
+        },
+        {
+          "content_index": 0,
+          "delta": "hello",
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "sequence_number": 4,
+          "type": "response.output_text.delta"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "logprobs": [],
+          "output_index": 0,
+          "sequence_number": 5,
+          "text": "hello",
+          "type": "response.output_text.done"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "part": {
+            "text": "hello",
+            "type": "output_text"
+          },
+          "sequence_number": 6,
+          "type": "response.content_part.done"
+        },
+        {
+          "item": {
+            "content": [
+              {
+                "text": "hello",
+                "type": "output_text"
+              }
+            ],
+            "id": "item_FIXTURE",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message"
+          },
+          "output_index": 0,
+          "sequence_number": 7,
+          "type": "response.output_item.done"
+        },
+        {
+          "response": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "object": "response",
+            "output": [
+              {
+                "content": [
+                  {
+                    "text": "hello",
+                    "type": "output_text"
+                  }
+                ],
+                "id": "item_FIXTURE",
+                "role": "assistant",
+                "status": "completed",
+                "type": "message"
+              }
+            ],
+            "status": "completed",
+            "usage": {
+              "input_tokens": 115,
+              "input_tokens_details": {
+                "cached_tokens": 10
+              },
+              "output_tokens": 20,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 135
+            }
+          },
+          "sequence_number": 8,
+          "type": "response.completed"
+        },
+        "[DONE]"
+      ]
+    },
+    {
+      "name": "text",
+      "format": "claude",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "content": [
+          {
+            "text": "hello",
+            "type": "text"
+          }
+        ],
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "role": "assistant",
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_creation_input_tokens": 5,
+          "cache_read_input_tokens": 10,
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    },
+    {
+      "name": "text",
+      "format": "claude",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "message": {
+            "content": [],
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "role": "assistant",
+            "stop_reason": null,
+            "stop_sequence": null,
+            "type": "message",
+            "usage": {
+              "input_tokens": 0,
+              "output_tokens": 0
+            }
+          },
+          "type": "message_start"
+        },
+        {
+          "content_block": {
+            "text": "",
+            "type": "text"
+          },
+          "index": 0,
+          "type": "content_block_start"
+        },
+        {
+          "delta": {
+            "text": "hello",
+            "type": "text_delta"
+          },
+          "index": 0,
+          "type": "content_block_delta"
+        },
+        {
+          "index": 0,
+          "type": "content_block_stop"
+        },
+        {
+          "delta": {
+            "stop_reason": "end_turn",
+            "stop_sequence": null
+          },
+          "type": "message_delta",
+          "usage": {
+            "cache_creation_input_tokens": 5,
+            "cache_read_input_tokens": 10,
+            "input_tokens": 100,
+            "output_tokens": 20
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ]
+    },
+    {
+      "name": "text",
+      "format": "gemini",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP",
+            "index": 0
+          }
+        ],
+        "modelVersion": "devin/swe-2",
+        "responseId": "interaction_FIXTURE",
+        "usageMetadata": {
+          "cachedContentTokenCount": 10,
+          "candidatesTokenCount": 20,
+          "promptTokenCount": 115,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 115
+            }
+          ],
+          "totalTokenCount": 135
+        }
+      }
+    },
+    {
+      "name": "text",
+      "format": "gemini",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ],
+                "role": "model"
+              },
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE"
+        },
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": ""
+                  }
+                ],
+                "role": "model"
+              },
+              "finishReason": "STOP",
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE",
+          "usageMetadata": {
+            "cachedContentTokenCount": 10,
+            "candidatesTokenCount": 20,
+            "promptTokenCount": 115,
+            "promptTokensDetails": [
+              {
+                "modality": "TEXT",
+                "tokenCount": 115
+              }
+            ],
+            "totalTokenCount": 135
+          }
+        }
+      ]
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "interactions",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "status": "completed",
+        "steps": [
+          {
+            "content": [
+              {
+                "text": "reason",
+                "type": "text"
+              }
+            ],
+            "signature": "sealed.v1.signature",
+            "signature_type": "sealed",
+            "thought_signature": "sealed.v1.signature",
+            "type": "thought"
+          },
+          {
+            "arguments": {
+              "query": "hi"
+            },
+            "call_id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "name": "lookup",
+            "type": "function_call"
+          },
+          {
+            "content": [
+              {
+                "text": "hello",
+                "type": "text"
+              }
+            ],
+            "type": "model_output"
+          }
+        ],
+        "usage": {
+          "cache_write_tokens": 5,
+          "total_cached_tokens": 10,
+          "total_input_tokens": 115,
+          "total_output_tokens": 20,
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "interactions",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "event_type": "interaction.created",
+          "interaction": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2"
+          }
+        },
+        {
+          "event_type": "step.start",
+          "index": 0,
+          "step": {
+            "type": "thought"
+          }
+        },
+        {
+          "delta": {
+            "content": {
+              "text": "reason",
+              "type": "text"
+            },
+            "text": "reason",
+            "type": "thought_summary"
+          },
+          "event_type": "step.delta",
+          "index": 0
+        },
+        {
+          "delta": {
+            "signature": "sealed.v1.signature",
+            "signature_type": "sealed",
+            "type": "thought_signature"
+          },
+          "event_type": "step.delta",
+          "index": 0
+        },
+        {
+          "event_type": "step.stop",
+          "index": 0
+        },
+        {
+          "event_type": "step.start",
+          "index": 1,
+          "step": {
+            "arguments": {},
+            "call_id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "name": "lookup",
+            "type": "function_call"
+          }
+        },
+        {
+          "delta": {
+            "arguments": "{\"query\":\"hi\"}",
+            "type": "arguments_delta"
+          },
+          "event_type": "step.delta",
+          "index": 1
+        },
+        {
+          "event_type": "step.stop",
+          "index": 1
+        },
+        {
+          "event_type": "step.start",
+          "index": 2,
+          "step": {
+            "type": "model_output"
+          }
+        },
+        {
+          "delta": {
+            "text": "hello",
+            "type": "text"
+          },
+          "event_type": "step.delta",
+          "index": 2
+        },
+        {
+          "event_type": "step.stop",
+          "index": 2
+        },
+        {
+          "event_type": "interaction.completed",
+          "interaction": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "status": "completed",
+            "usage": {
+              "cache_write_tokens": 5,
+              "total_cached_tokens": 10,
+              "total_input_tokens": 115,
+              "total_output_tokens": 20,
+              "total_tokens": 135
+            }
+          }
+        },
+        "[DONE]"
+      ]
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "openai",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "tool_calls",
+            "index": 0,
+            "message": {
+              "content": "hello",
+              "reasoning_content": "reason",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": "{\"query\":\"hi\"}",
+                    "name": "lookup"
+                  },
+                  "id": "cpa_tid_v1_Y2FsbCBvbmU",
+                  "type": "function"
+                }
+              ]
+            }
+          }
+        ],
+        "created": 0,
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 20,
+          "prompt_tokens": 115,
+          "prompt_tokens_details": {
+            "cached_tokens": 10
+          },
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "openai",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant"
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {
+                "reasoning_content": "reason"
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {
+                "tool_calls": [
+                  {
+                    "function": {
+                      "arguments": "",
+                      "name": "lookup"
+                    },
+                    "id": "cpa_tid_v1_Y2FsbCBvbmU",
+                    "index": 0,
+                    "type": "function"
+                  }
+                ]
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {
+                "tool_calls": [
+                  {
+                    "function": {
+                      "arguments": "{\"query\":\"hi\"}"
+                    },
+                    "index": 0
+                  }
+                ]
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {
+                "content": "hello"
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {},
+              "finish_reason": "tool_calls",
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk",
+          "usage": {
+            "completion_tokens": 20,
+            "prompt_tokens": 115,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            },
+            "total_tokens": 135
+          }
+        }
+      ]
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "openai-response",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "object": "response",
+        "output": [
+          {
+            "encrypted_content": "sealed.v1.signature",
+            "summary": [
+              {
+                "text": "reason",
+                "type": "summary_text"
+              }
+            ],
+            "type": "reasoning"
+          },
+          {
+            "arguments": "{\"query\":\"hi\"}",
+            "call_id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "name": "lookup",
+            "status": "completed",
+            "type": "function_call"
+          },
+          {
+            "content": [
+              {
+                "text": "hello",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 115,
+          "input_tokens_details": {
+            "cached_tokens": 10
+          },
+          "output_tokens": 20,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "openai-response",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "response": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "object": "response",
+            "output": [],
+            "status": "in_progress"
+          },
+          "sequence_number": 1,
+          "type": "response.created"
+        },
+        {
+          "item": {
+            "encrypted_content": "",
+            "id": "item_FIXTURE",
+            "status": "in_progress",
+            "summary": [],
+            "type": "reasoning"
+          },
+          "output_index": 0,
+          "sequence_number": 2,
+          "type": "response.output_item.added"
+        },
+        {
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "part": {
+            "text": "",
+            "type": "summary_text"
+          },
+          "sequence_number": 3,
+          "summary_index": 0,
+          "type": "response.reasoning_summary_part.added"
+        },
+        {
+          "delta": "reason",
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "sequence_number": 4,
+          "summary_index": 0,
+          "type": "response.reasoning_summary_text.delta"
+        },
+        {
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "sequence_number": 5,
+          "summary_index": 0,
+          "text": "reason",
+          "type": "response.reasoning_summary_text.done"
+        },
+        {
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "part": {
+            "text": "reason",
+            "type": "summary_text"
+          },
+          "sequence_number": 6,
+          "summary_index": 0,
+          "type": "response.reasoning_summary_part.done"
+        },
+        {
+          "item": {
+            "encrypted_content": "sealed.v1.signature",
+            "id": "item_FIXTURE",
+            "status": "completed",
+            "summary": [
+              {
+                "text": "reason",
+                "type": "summary_text"
+              }
+            ],
+            "type": "reasoning"
+          },
+          "output_index": 0,
+          "sequence_number": 7,
+          "type": "response.output_item.done"
+        },
+        {
+          "item": {
+            "arguments": "",
+            "call_id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "name": "lookup",
+            "status": "in_progress",
+            "type": "function_call"
+          },
+          "output_index": 1,
+          "sequence_number": 8,
+          "type": "response.output_item.added"
+        },
+        {
+          "delta": "{\"query\":\"hi\"}",
+          "item_id": "cpa_tid_v1_Y2FsbCBvbmU",
+          "output_index": 1,
+          "sequence_number": 9,
+          "type": "response.function_call_arguments.delta"
+        },
+        {
+          "arguments": "{\"query\":\"hi\"}",
+          "item_id": "cpa_tid_v1_Y2FsbCBvbmU",
+          "output_index": 1,
+          "sequence_number": 10,
+          "type": "response.function_call_arguments.done"
+        },
+        {
+          "item": {
+            "arguments": "{\"query\":\"hi\"}",
+            "call_id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "name": "lookup",
+            "status": "completed",
+            "type": "function_call"
+          },
+          "output_index": 1,
+          "sequence_number": 11,
+          "type": "response.output_item.done"
+        },
+        {
+          "item": {
+            "content": [],
+            "id": "item_FIXTURE",
+            "role": "assistant",
+            "status": "in_progress",
+            "type": "message"
+          },
+          "output_index": 2,
+          "sequence_number": 12,
+          "type": "response.output_item.added"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "output_index": 2,
+          "part": {
+            "text": "",
+            "type": "output_text"
+          },
+          "sequence_number": 13,
+          "type": "response.content_part.added"
+        },
+        {
+          "content_index": 0,
+          "delta": "hello",
+          "item_id": "item_FIXTURE",
+          "output_index": 2,
+          "sequence_number": 14,
+          "type": "response.output_text.delta"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "logprobs": [],
+          "output_index": 2,
+          "sequence_number": 15,
+          "text": "hello",
+          "type": "response.output_text.done"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "output_index": 2,
+          "part": {
+            "text": "hello",
+            "type": "output_text"
+          },
+          "sequence_number": 16,
+          "type": "response.content_part.done"
+        },
+        {
+          "item": {
+            "content": [
+              {
+                "text": "hello",
+                "type": "output_text"
+              }
+            ],
+            "id": "item_FIXTURE",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message"
+          },
+          "output_index": 2,
+          "sequence_number": 17,
+          "type": "response.output_item.done"
+        },
+        {
+          "response": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "object": "response",
+            "output": [
+              {
+                "encrypted_content": "sealed.v1.signature",
+                "id": "item_FIXTURE",
+                "status": "completed",
+                "summary": [
+                  {
+                    "text": "reason",
+                    "type": "summary_text"
+                  }
+                ],
+                "type": "reasoning"
+              },
+              {
+                "arguments": "{\"query\":\"hi\"}",
+                "call_id": "cpa_tid_v1_Y2FsbCBvbmU",
+                "id": "cpa_tid_v1_Y2FsbCBvbmU",
+                "name": "lookup",
+                "status": "completed",
+                "type": "function_call"
+              },
+              {
+                "content": [
+                  {
+                    "text": "hello",
+                    "type": "output_text"
+                  }
+                ],
+                "id": "item_FIXTURE",
+                "role": "assistant",
+                "status": "completed",
+                "type": "message"
+              }
+            ],
+            "status": "completed",
+            "usage": {
+              "input_tokens": 115,
+              "input_tokens_details": {
+                "cached_tokens": 10
+              },
+              "output_tokens": 20,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 135
+            }
+          },
+          "sequence_number": 18,
+          "type": "response.completed"
+        },
+        "[DONE]"
+      ]
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "claude",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "content": [
+          {
+            "signature": "sealed.v1.signature",
+            "thinking": "reason",
+            "type": "thinking"
+          },
+          {
+            "id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "input": {
+              "query": "hi"
+            },
+            "name": "lookup",
+            "type": "tool_use"
+          },
+          {
+            "text": "hello",
+            "type": "text"
+          }
+        ],
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "role": "assistant",
+        "stop_reason": "tool_use",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_creation_input_tokens": 5,
+          "cache_read_input_tokens": 10,
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "claude",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "message": {
+            "content": [],
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "role": "assistant",
+            "stop_reason": null,
+            "stop_sequence": null,
+            "type": "message",
+            "usage": {
+              "input_tokens": 0,
+              "output_tokens": 0
+            }
+          },
+          "type": "message_start"
+        },
+        {
+          "content_block": {
+            "thinking": "",
+            "type": "thinking"
+          },
+          "index": 0,
+          "type": "content_block_start"
+        },
+        {
+          "delta": {
+            "thinking": "reason",
+            "type": "thinking_delta"
+          },
+          "index": 0,
+          "type": "content_block_delta"
+        },
+        {
+          "delta": {
+            "signature": "sealed.v1.signature",
+            "type": "signature_delta"
+          },
+          "index": 0,
+          "type": "content_block_delta"
+        },
+        {
+          "index": 0,
+          "type": "content_block_stop"
+        },
+        {
+          "content_block": {
+            "id": "cpa_tid_v1_Y2FsbCBvbmU",
+            "input": {},
+            "name": "lookup",
+            "type": "tool_use"
+          },
+          "index": 1,
+          "type": "content_block_start"
+        },
+        {
+          "delta": {
+            "partial_json": "{\"query\":\"hi\"}",
+            "type": "input_json_delta"
+          },
+          "index": 1,
+          "type": "content_block_delta"
+        },
+        {
+          "index": 1,
+          "type": "content_block_stop"
+        },
+        {
+          "content_block": {
+            "text": "",
+            "type": "text"
+          },
+          "index": 2,
+          "type": "content_block_start"
+        },
+        {
+          "delta": {
+            "text": "hello",
+            "type": "text_delta"
+          },
+          "index": 2,
+          "type": "content_block_delta"
+        },
+        {
+          "index": 2,
+          "type": "content_block_stop"
+        },
+        {
+          "delta": {
+            "stop_reason": "tool_use",
+            "stop_sequence": null
+          },
+          "type": "message_delta",
+          "usage": {
+            "cache_creation_input_tokens": 5,
+            "cache_read_input_tokens": 10,
+            "input_tokens": 100,
+            "output_tokens": 20
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ]
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "gemini",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "reason",
+                  "thought": true,
+                  "thoughtSignature": "sealed.v1.signature"
+                },
+                {
+                  "functionCall": {
+                    "args": {
+                      "query": "hi"
+                    },
+                    "id": "cpa_tid_v1_Y2FsbCBvbmU",
+                    "name": "lookup"
+                  }
+                },
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP",
+            "index": 0
+          }
+        ],
+        "modelVersion": "devin/swe-2",
+        "responseId": "interaction_FIXTURE",
+        "usageMetadata": {
+          "cachedContentTokenCount": 10,
+          "candidatesTokenCount": 20,
+          "promptTokenCount": 115,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 115
+            }
+          ],
+          "totalTokenCount": 135
+        }
+      }
+    },
+    {
+      "name": "thought_tool_text",
+      "format": "gemini",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000084a06726561736f6e000000002432220a0863616c6c206f6e6512066c6f6f6b75701a0e7b227175657279223a226869227d00000000071a0568656c6c6f000000001e52137365616c65642e76312e7369676e6174757265aa01067365616c6564000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "reason",
+                    "thought": true
+                  }
+                ],
+                "role": "model"
+              },
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE"
+        },
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "",
+                    "thought": true,
+                    "thoughtSignature": "sealed.v1.signature"
+                  }
+                ],
+                "role": "model"
+              },
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE"
+        },
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "args": {
+                        "query": "hi"
+                      },
+                      "id": "cpa_tid_v1_Y2FsbCBvbmU",
+                      "name": "lookup"
+                    }
+                  }
+                ],
+                "role": "model"
+              },
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE"
+        },
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ],
+                "role": "model"
+              },
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE"
+        },
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": ""
+                  }
+                ],
+                "role": "model"
+              },
+              "finishReason": "STOP",
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE",
+          "usageMetadata": {
+            "cachedContentTokenCount": 10,
+            "candidatesTokenCount": 20,
+            "promptTokenCount": 115,
+            "promptTokensDetails": [
+              {
+                "modality": "TEXT",
+                "tokenCount": 115
+              }
+            ],
+            "totalTokenCount": 135
+          }
+        }
+      ]
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "interactions",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "status": "completed",
+        "steps": [
+          {
+            "content": [
+              {
+                "text": "hello",
+                "type": "text"
+              }
+            ],
+            "type": "model_output"
+          }
+        ],
+        "usage": {
+          "cache_write_tokens": 5,
+          "total_cached_tokens": 10,
+          "total_input_tokens": 115,
+          "total_output_tokens": 20,
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "interactions",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "event_type": "interaction.created",
+          "interaction": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2"
+          }
+        },
+        {
+          "event_type": "step.start",
+          "index": 0,
+          "step": {
+            "type": "model_output"
+          }
+        },
+        {
+          "delta": {
+            "text": "hello",
+            "type": "text"
+          },
+          "event_type": "step.delta",
+          "index": 0
+        },
+        {
+          "event_type": "step.stop",
+          "index": 0
+        },
+        {
+          "event_type": "interaction.completed",
+          "interaction": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "status": "completed",
+            "usage": {
+              "cache_write_tokens": 5,
+              "total_cached_tokens": 10,
+              "total_input_tokens": 115,
+              "total_output_tokens": 20,
+              "total_tokens": 135
+            }
+          }
+        },
+        "[DONE]"
+      ]
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "openai",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "content": "hello",
+              "role": "assistant"
+            }
+          }
+        ],
+        "created": 0,
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 20,
+          "prompt_tokens": 115,
+          "prompt_tokens_details": {
+            "cached_tokens": 10
+          },
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "openai",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant"
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {
+                "content": "hello"
+              },
+              "finish_reason": null,
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk"
+        },
+        {
+          "choices": [
+            {
+              "delta": {},
+              "finish_reason": "stop",
+              "index": 0
+            }
+          ],
+          "created": 0,
+          "id": "interaction_FIXTURE",
+          "model": "devin/swe-2",
+          "object": "chat.completion.chunk",
+          "usage": {
+            "completion_tokens": 20,
+            "prompt_tokens": 115,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            },
+            "total_tokens": 135
+          }
+        }
+      ]
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "openai-response",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "object": "response",
+        "output": [
+          {
+            "content": [
+              {
+                "text": "hello",
+                "type": "output_text"
+              }
+            ],
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 115,
+          "input_tokens_details": {
+            "cached_tokens": 10
+          },
+          "output_tokens": 20,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 135
+        }
+      }
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "openai-response",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "response": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "object": "response",
+            "output": [],
+            "status": "in_progress"
+          },
+          "sequence_number": 1,
+          "type": "response.created"
+        },
+        {
+          "item": {
+            "content": [],
+            "id": "item_FIXTURE",
+            "role": "assistant",
+            "status": "in_progress",
+            "type": "message"
+          },
+          "output_index": 0,
+          "sequence_number": 2,
+          "type": "response.output_item.added"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "part": {
+            "text": "",
+            "type": "output_text"
+          },
+          "sequence_number": 3,
+          "type": "response.content_part.added"
+        },
+        {
+          "content_index": 0,
+          "delta": "hello",
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "sequence_number": 4,
+          "type": "response.output_text.delta"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "logprobs": [],
+          "output_index": 0,
+          "sequence_number": 5,
+          "text": "hello",
+          "type": "response.output_text.done"
+        },
+        {
+          "content_index": 0,
+          "item_id": "item_FIXTURE",
+          "output_index": 0,
+          "part": {
+            "text": "hello",
+            "type": "output_text"
+          },
+          "sequence_number": 6,
+          "type": "response.content_part.done"
+        },
+        {
+          "item": {
+            "content": [
+              {
+                "text": "hello",
+                "type": "output_text"
+              }
+            ],
+            "id": "item_FIXTURE",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message"
+          },
+          "output_index": 0,
+          "sequence_number": 7,
+          "type": "response.output_item.done"
+        },
+        {
+          "response": {
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "object": "response",
+            "output": [
+              {
+                "content": [
+                  {
+                    "text": "hello",
+                    "type": "output_text"
+                  }
+                ],
+                "id": "item_FIXTURE",
+                "role": "assistant",
+                "status": "completed",
+                "type": "message"
+              }
+            ],
+            "status": "completed",
+            "usage": {
+              "input_tokens": 115,
+              "input_tokens_details": {
+                "cached_tokens": 10
+              },
+              "output_tokens": 20,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 135
+            }
+          },
+          "sequence_number": 8,
+          "type": "response.completed"
+        },
+        "[DONE]"
+      ]
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "claude",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "content": [
+          {
+            "text": "hello",
+            "type": "text"
+          }
+        ],
+        "id": "interaction_FIXTURE",
+        "model": "devin/swe-2",
+        "role": "assistant",
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_creation_input_tokens": 5,
+          "cache_read_input_tokens": 10,
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "claude",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "message": {
+            "content": [],
+            "id": "interaction_FIXTURE",
+            "model": "devin/swe-2",
+            "role": "assistant",
+            "stop_reason": null,
+            "stop_sequence": null,
+            "type": "message",
+            "usage": {
+              "input_tokens": 0,
+              "output_tokens": 0
+            }
+          },
+          "type": "message_start"
+        },
+        {
+          "content_block": {
+            "text": "",
+            "type": "text"
+          },
+          "index": 0,
+          "type": "content_block_start"
+        },
+        {
+          "delta": {
+            "text": "hello",
+            "type": "text_delta"
+          },
+          "index": 0,
+          "type": "content_block_delta"
+        },
+        {
+          "index": 0,
+          "type": "content_block_stop"
+        },
+        {
+          "delta": {
+            "stop_reason": "end_turn",
+            "stop_sequence": null
+          },
+          "type": "message_delta",
+          "usage": {
+            "cache_creation_input_tokens": 5,
+            "cache_read_input_tokens": 10,
+            "input_tokens": 100,
+            "output_tokens": 20
+          }
+        },
+        {
+          "type": "message_stop"
+        }
+      ]
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "gemini",
+      "stream": false,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "response": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP",
+            "index": 0
+          }
+        ],
+        "modelVersion": "devin/swe-2",
+        "responseId": "interaction_FIXTURE",
+        "usageMetadata": {
+          "cachedContentTokenCount": 10,
+          "candidatesTokenCount": 20,
+          "promptTokenCount": 115,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 115
+            }
+          ],
+          "totalTokenCount": 135
+        }
+      }
+    },
+    {
+      "name": "usage_snapshots",
+      "format": "gemini",
+      "stream": true,
+      "request": {
+        "model": "devin/swe-2",
+        "session_id": "source-session",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "frames_hex": "00000000071a0568656c6c6f000000000a3a08106418022005280a000000000a3a08106418142005280a02000000027b7d",
+      "events": [
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ],
+                "role": "model"
+              },
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE"
+        },
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": ""
+                  }
+                ],
+                "role": "model"
+              },
+              "finishReason": "STOP",
+              "index": 0
+            }
+          ],
+          "modelVersion": "devin/swe-2",
+          "responseId": "interaction_FIXTURE",
+          "usageMetadata": {
+            "cachedContentTokenCount": 10,
+            "candidatesTokenCount": 20,
+            "promptTokenCount": 115,
+            "promptTokensDetails": [
+              {
+                "modality": "TEXT",
+                "tokenCount": 115
+              }
+            ],
+            "totalTokenCount": 135
+          }
+        }
+      ]
+    }
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

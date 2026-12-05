@@ -1,0 +1,213 @@
+{
+  "chunks": null,
+  "format": "openai-response",
+  "name": "tools",
+  "outbound_body": {
+    "model": "muse-ember-1.0",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "hello"
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "type": "web_search"
+      },
+      {
+        "type": "function",
+        "name": "exec_command",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "yield_time_ms": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      {
+        "type": "namespace",
+        "name": "muse",
+        "description": "Muse Code tool set.",
+        "tools": [
+          {
+            "type": "function",
+            "name": "submit_reminder_decision",
+            "description": "Submit this reminder child's explicit decision.",
+            "parameters": {
+              "additionalProperties": false,
+              "properties": {
+                "advisory_text": {
+                  "description": "Short text to deliver to the main agent when reminding.",
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "confidence": {
+                  "description": "Confidence in the decision.",
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "decision": {
+                  "enum": [
+                    "remind",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "priority": {
+                  "description": "Requested reminder priority.",
+                  "enum": [
+                    "low",
+                    "normal",
+                    "high"
+                  ],
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "reason": {
+                  "description": "Brief reason for reminding or staying silent.",
+                  "type": "string"
+                },
+                "skill_id": {
+                  "description": "The listed skill id to remind when needs_reminder is true.",
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "visible_for_steps": {
+                  "description": "Requested ephemeral visibility length in main model steps.",
+                  "maximum": 8,
+                  "minimum": 1,
+                  "type": [
+                    "null",
+                    "integer"
+                  ]
+                }
+              },
+              "required": [
+                "advisory_text",
+                "confidence",
+                "decision",
+                "priority",
+                "reason",
+                "skill_id",
+                "visible_for_steps"
+              ],
+              "type": "object"
+            },
+            "strict": true
+          }
+        ]
+      }
+    ],
+    "include": [
+      "reasoning.encrypted_content"
+    ],
+    "stream": true,
+    "store": false,
+    "parallel_tool_calls": true,
+    "prompt_cache_retention": "24h",
+    "instructions": ""
+  },
+  "outbound_headers": {
+    "Accept": [
+      "text/event-stream"
+    ],
+    "Accept-Encoding": [
+      "gzip"
+    ],
+    "Authorization": [
+      "Bearer fixture-key"
+    ],
+    "Cache-Control": [
+      "no-cache"
+    ],
+    "Content-Length": [
+      "1558"
+    ],
+    "Content-Type": [
+      "application/json"
+    ],
+    "User-Agent": [
+      "muse-build/1.4.14 (non-interactive; macos-aarch64; build dec7d7497fecdad135ec5835a8161dbc92e55b58)"
+    ],
+    "X-Client-Id": [
+      "tbh:exec"
+    ],
+    "X-Meta-Ai-Gateway-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Agent-Role": [
+      "main"
+    ],
+    "X-Tbh-Root-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Thread-Id": [
+      "\u003csession\u003e"
+    ]
+  },
+  "output": "{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens_details\":{\"reasoning_tokens\":1}}}",
+  "request": {
+    "model": "muse-ember-1.0",
+    "input": "hello",
+    "tools": [
+      {
+        "type": "web_search",
+        "search_content_types": [
+          "text"
+        ]
+      },
+      {
+        "type": "function",
+        "name": "exec_command",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "yield_time_ms": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    ],
+    "include": [
+      "output.encrypted_content",
+      "web_search_call.results"
+    ],
+    "prompt_cache_retention": " 24h ",
+    "safety_identifier": "x",
+    "client_metadata": {
+      "x": 1
+    },
+    "stream_options": {
+      "include_usage": true
+    }
+  },
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "stream": false,
+  "upstream_body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"model\":\"muse-ember-1.0\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.subscription_usage\ndata: {\"subscription\":{\"tier\":\"test\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens_details\":{\"reasoning_tokens\":1}}}}\n\n",
+  "upstream_status": 200
+}

@@ -1,0 +1,354 @@
+{
+  "cases": [
+    {
+      "endpoint": "/chat/completions",
+      "entry": {
+        "id": "gemini-4-neon",
+        "supported_endpoints": [
+          "/chat/completions"
+        ],
+        "capabilities": {
+          "supports": {
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "vision": true
+          }
+        }
+      },
+      "format": "openai",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Agent-Task-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Client-Session-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "id": "chat-normalize",
+      "input": {
+        "model": "gemini-4-neon",
+        "messages": [
+          {
+            "role": "developer",
+            "content": "policy"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "one"
+              },
+              {
+                "type": "text",
+                "text": "two"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "f"
+            }
+          }
+        ]
+      },
+      "output": {
+        "messages": [
+          {
+            "content": "policy",
+            "role": "system"
+          },
+          {
+            "content": "onetwo",
+            "role": "assistant"
+          }
+        ],
+        "model": "gemini-4-neon",
+        "snippy": {
+          "enabled": false
+        },
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "temperature": 1,
+        "tool_choice": "validated",
+        "tools": [
+          {
+            "function": {
+              "name": "f"
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "source": "openai",
+      "stream": true
+    },
+    {
+      "endpoint": "/responses",
+      "entry": {
+        "id": "gpt-5.3-codex",
+        "supported_endpoints": [
+          "/responses"
+        ],
+        "capabilities": {
+          "supports": {
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        }
+      },
+      "format": "openai-response",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Agent-Task-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Client-Session-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "id": "responses-normalize",
+      "input": {
+        "model": "gpt-5.3-codex",
+        "input": [
+          {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "f",
+            "arguments": "{}"
+          }
+        ],
+        "reasoning": {
+          "effort": "high"
+        },
+        "tools": [
+          {
+            "type": "function",
+            "name": "f"
+          }
+        ]
+      },
+      "output": {
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "input": [
+          {
+            "arguments": "{}",
+            "call_id": "call_1",
+            "id": "fc_call_1",
+            "name": "f",
+            "status": "completed",
+            "type": "function_call"
+          }
+        ],
+        "model": "gpt-5.3-codex",
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "high"
+        },
+        "store": false,
+        "text": {
+          "verbosity": "low"
+        },
+        "tools": [
+          {
+            "name": "f",
+            "strict": false,
+            "type": "function"
+          }
+        ]
+      },
+      "source": "openai",
+      "stream": false
+    },
+    {
+      "endpoint": "/v1/messages",
+      "entry": {
+        "id": "claude-sonnet-5.5",
+        "supported_endpoints": [
+          "/v1/messages"
+        ],
+        "capabilities": {
+          "supports": {
+            "adaptive_thinking": "adaptive_only",
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        }
+      },
+      "format": "claude",
+      "headers": {
+        "Anthropic-Beta": [
+          "thinking-binding-controls-2026-08-01,fallback-credit-2026-07-01"
+        ],
+        "Anthropic-Version": [
+          "2023-06-01"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Copilot-Vision-Request": [
+          "true"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Agent-Task-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Client-Session-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Id": [
+          "00000000-0000-0000-0000-000000000000"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "id": "messages-normalize",
+      "input": {
+        "model": "claude-sonnet-5.5",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "abc"
+                }
+              }
+            ]
+          }
+        ],
+        "thinking": {
+          "type": "adaptive"
+        }
+      },
+      "output": {
+        "messages": [
+          {
+            "content": [
+              {
+                "source": {
+                  "data": "abc",
+                  "media_type": "image/png",
+                  "type": "base64"
+                },
+                "type": "image"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "claude-sonnet-5.5",
+        "stream": true,
+        "temperature": 1,
+        "thinking": {
+          "block_binding": {
+            "prefix_mismatch_behavior": "drop_block"
+          },
+          "type": "adaptive"
+        }
+      },
+      "source": "claude",
+      "stream": true
+    }
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

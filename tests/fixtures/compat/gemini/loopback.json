@@ -1,0 +1,438 @@
+{
+  "calls": [
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ],
+        "x_unknown": {
+          "keep": true
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:generateContent"
+    },
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "x_unknown": {
+          "keep": true
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:countTokens"
+    },
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 64,
+          "temperature": 0.4
+        },
+        "model": "gemini-2.5-flash",
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ],
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be precise."
+            }
+          ],
+          "role": "user"
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:generateContent"
+    },
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be precise."
+            }
+          ],
+          "role": "user"
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:countTokens"
+    },
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 64
+        },
+        "model": "gemini-2.5-flash",
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ],
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be precise."
+            }
+          ]
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:generateContent"
+    },
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be precise."
+            }
+          ]
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:countTokens"
+    },
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 64
+        },
+        "model": "gemini-2.5-flash",
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ],
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be precise."
+            }
+          ]
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:generateContent"
+    },
+    {
+      "api_key": "loopback-key",
+      "body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be precise."
+            }
+          ]
+        }
+      },
+      "method": "POST",
+      "path": "/v1beta/models/gemini-2.5-flash:countTokens"
+    }
+  ],
+  "results": [
+    {
+      "count": {
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 15
+          }
+        ],
+        "totalTokens": 15
+      },
+      "response": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "Hello."
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP",
+            "index": 0
+          }
+        ],
+        "modelVersion": "gemini-2.5-flash",
+        "responseId": "fixture-response",
+        "usageMetadata": {
+          "cachedContentTokenCount": 2,
+          "candidatesTokenCount": 4,
+          "promptTokenCount": 11,
+          "totalTokenCount": 15
+        }
+      },
+      "source": "gemini"
+    },
+    {
+      "count": {
+        "totalTokens": 15
+      },
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "content": "Hello.",
+              "reasoning_content": null,
+              "role": "assistant",
+              "tool_calls": null
+            },
+            "native_finish_reason": "stop"
+          }
+        ],
+        "created": 0,
+        "id": "fixture-response",
+        "model": "gemini-2.5-flash",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 11,
+          "prompt_tokens_details": {
+            "cached_tokens": 2
+          },
+          "total_tokens": 15
+        }
+      },
+      "source": "openai"
+    },
+    {
+      "count": {
+        "totalTokens": 15
+      },
+      "response": {
+        "background": false,
+        "created_at": 1796385949,
+        "error": null,
+        "id": "resp_fixture-response",
+        "incomplete_details": null,
+        "instructions": "Be precise.",
+        "max_output_tokens": 64,
+        "model": "alias",
+        "object": "response",
+        "output": [
+          {
+            "content": [
+              {
+                "annotations": [],
+                "logprobs": [],
+                "text": "Hello.",
+                "type": "output_text"
+              }
+            ],
+            "id": "msg_fixture-response_0",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 11,
+          "input_tokens_details": {
+            "cached_tokens": 2
+          },
+          "output_tokens": 4,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          },
+          "total_tokens": 15
+        }
+      },
+      "source": "openai-response"
+    },
+    {
+      "count": {
+        "input_tokens": 15
+      },
+      "response": {
+        "content": [
+          {
+            "text": "Hello.",
+            "type": "text"
+          }
+        ],
+        "id": "fixture-response",
+        "model": "gemini-2.5-flash",
+        "role": "assistant",
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "cache_read_input_tokens": 2,
+          "input_tokens": 9,
+          "output_tokens": 4
+        }
+      },
+      "source": "claude"
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

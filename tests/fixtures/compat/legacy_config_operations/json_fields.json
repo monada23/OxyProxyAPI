@@ -1,0 +1,60 @@
+{
+  "ClaudeKey": [
+    "api-key",
+    "base-url",
+    "proxy-url",
+    "models"
+  ],
+  "ClaudeModel": [
+    "name",
+    "alias"
+  ],
+  "CloakConfig": [],
+  "CodexKey": [
+    "api-key",
+    "base-url",
+    "proxy-url",
+    "models"
+  ],
+  "CodexModel": [
+    "name",
+    "alias"
+  ],
+  "GeminiKey": [
+    "api-key"
+  ],
+  "GeminiModel": [
+    "name",
+    "alias"
+  ],
+  "OAuthModelAlias": [
+    "name",
+    "alias"
+  ],
+  "OpenAICompatibility": [
+    "name",
+    "base-url",
+    "models"
+  ],
+  "OpenAICompatibilityAPIKey": [
+    "api-key"
+  ],
+  "OpenAICompatibilityModel": [
+    "name",
+    "alias"
+  ],
+  "ProxyConnectionPoolConfig": [],
+  "RequestScopedErrorRule": [],
+  "SensitivePatternRule": [
+    "pattern",
+    "replacement"
+  ],
+  "ThinkingSupport": [],
+  "VertexCompatKey": [
+    "api-key"
+  ],
+  "VertexCompatModel": [
+    "name",
+    "alias"
+  ]
+}

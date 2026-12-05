@@ -274,7 +274,30 @@ pub(super) fn start_attempt(
 }
 
 pub(super) fn settle(conn: &mut Connection, settlement: &mut Settlement) -> Result<(), StoreError> {
+    settle_inner(conn, settlement, None)
+}
+
+pub(super) fn settle_phases(
+    conn: &mut Connection,
+    settlement: &mut Settlement,
+    completions: Vec<PhaseCompletion>,
+) -> Result<(), StoreError> {
+    settle_inner(conn, settlement, Some(completions))
+}
+
+fn settle_inner(
+    conn: &mut Connection,
+    settlement: &mut Settlement,
+    completions: Option<Vec<PhaseCompletion>>,
+) -> Result<(), StoreError> {
     let tx = conn.transaction()?;
+    let completions = match completions {
+        Some(completions) => Some(completions),
+        None => phases::conservative_legacy(&tx, settlement)?,
+    };
+    let phase_info = completions
+        .map(|completions| phases::prepare(&tx, settlement, completions))
+        .transpose()?;
     let attempt = settlement.attempt_id.to_string();
     let row:Option<(i64,String,Option<i64>,Option<i64>,String,String,String,String,String,String,String)>=tx.query_row("SELECT key_id,request_id,pricing_id,pricing_revision,credential_id,provider_id,model,requested_model,service_tier,operation,billing_status FROM attempts WHERE attempt_id=?",[&attempt],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?))).optional()?;
     let Some((
@@ -320,7 +343,9 @@ pub(super) fn settle(conn: &mut Connection, settlement: &mut Settlement) -> Resu
     if settlement.records.iter().filter(|r| !r.additional).count() > 1 {
         return Err(StoreError::Conflict("multiple_primary_executions".into()));
     }
-    let missing_primary = settlement.accepted && !settlement.records.iter().any(|r| !r.additional);
+    let missing_primary = phase_info.is_none()
+        && settlement.accepted
+        && !settlement.records.iter().any(|r| !r.additional);
     if missing_primary {
         settlement.records.push(UsageRecord {
             execution_id: settlement.attempt_id,
@@ -349,7 +374,8 @@ pub(super) fn settle(conn: &mut Connection, settlement: &mut Settlement) -> Resu
         {
             return Err(StoreError::Conflict("execution_identity_mismatch".into()));
         }
-        if !record.additional
+        if phase_info.is_none()
+            && !record.additional
             && (&*record.model != model
                 || &*record.service_tier != tier
                 || &*record.operation != operation)
@@ -358,7 +384,17 @@ pub(super) fn settle(conn: &mut Connection, settlement: &mut Settlement) -> Resu
                 "primary_billing_identity_changed".into(),
             ));
         }
-        let captured = if record.additional {
+        let registered: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM execution_phases WHERE execution_id=?)",
+            [record.execution_id.to_string()],
+            |r| r.get(0),
+        )?;
+        if phase_info.is_none() && registered {
+            return Err(StoreError::Conflict("execution_id_reused".into()));
+        }
+        let captured = if phase_info.is_some() {
+            record.pricing_revision
+        } else if record.additional {
             book.find(
                 &record.provider,
                 &record.model,
@@ -376,7 +412,22 @@ pub(super) fn settle(conn: &mut Connection, settlement: &mut Settlement) -> Resu
         record.detail = usage::normalize_detail(&record.detail, &record.provider, "");
     }
     settlement.records.sort_by_key(|r| r.execution_id);
-    let digest=Sha256::digest(serde_json::to_vec(&serde_json::json!({"records":settlement.records,"accepted":settlement.accepted,"failed":settlement.failed,"completed_at":settlement.completed_at,"missing_primary":missing_primary})).map_err(|e|StoreError::Invalid(e.to_string()))?).to_vec();
+    let mut unknown: Vec<_> = phase_info
+        .as_ref()
+        .map(|p| p.unknown.iter().copied().collect())
+        .unwrap_or_default();
+    unknown.sort_unstable();
+    let mut delivery = serde_json::json!({"records":settlement.records,"accepted":settlement.accepted,"failed":settlement.failed,"completed_at":settlement.completed_at,"missing_primary":missing_primary});
+    if let Some(phases) = &phase_info {
+        delivery["phase_results"] = serde_json::to_value(&phases.completions)
+            .map_err(|e| StoreError::Invalid(e.to_string()))?;
+        delivery["unknown_phases"] =
+            serde_json::to_value(unknown).map_err(|e| StoreError::Invalid(e.to_string()))?;
+    }
+    let digest = Sha256::digest(
+        serde_json::to_vec(&delivery).map_err(|e| StoreError::Invalid(e.to_string()))?,
+    )
+    .to_vec();
     if let Some(old) = tx
         .query_row(
             "SELECT digest FROM settlement_deliveries WHERE attempt_id=?",
@@ -401,13 +452,21 @@ pub(super) fn settle(conn: &mut Connection, settlement: &mut Settlement) -> Resu
             .map(|(id, revision)| price_revision(&tx, id, revision))
             .transpose()?
             .flatten();
-        let priced =
-            if (missing_primary && !record.additional) || (reported_parent && record.additional) {
-                None
-            } else {
-                spec.as_ref()
-                    .map(|spec| usage::price_execution(&record.detail, spec))
-            };
+        let covered = phase_info
+            .as_ref()
+            .map_or(reported_parent && record.additional, |p| {
+                p.covered.contains(&record.execution_id)
+            });
+        let unknown = (missing_primary && !record.additional)
+            || phase_info
+                .as_ref()
+                .is_some_and(|p| p.unknown.contains(&record.execution_id));
+        let priced = if unknown || covered {
+            None
+        } else {
+            spec.as_ref()
+                .map(|spec| usage::price_execution(&record.detail, spec))
+        };
         let (status, cost, raw) = match priced {
             Some(Ok(result)) if result.cost_ticks.is_some() => (
                 if result.cost_ticks == Some(0) {
@@ -419,7 +478,7 @@ pub(super) fn settle(conn: &mut Connection, settlement: &mut Settlement) -> Resu
                 result.raw_cost,
             ),
             Some(Err(usage::UsageError::Overflow)) => return Err(accounting_overflow()),
-            _ if reported_parent && record.additional => (
+            _ if covered => (
                 "covered_by_parent",
                 None,
                 record
@@ -609,7 +668,30 @@ pub(super) fn persist_failed_settlement(
     conn: &mut Connection,
     settlement: &Settlement,
 ) -> Result<(), StoreError> {
+    persist_failed_inner(conn, &mut settlement.clone(), None)
+}
+
+pub(super) fn persist_failed_phases(
+    conn: &mut Connection,
+    mut settlement: Settlement,
+    completions: Vec<PhaseCompletion>,
+) -> Result<(), StoreError> {
+    persist_failed_inner(conn, &mut settlement, Some(completions))
+}
+
+fn persist_failed_inner(
+    conn: &mut Connection,
+    settlement: &mut Settlement,
+    completions: Option<Vec<PhaseCompletion>>,
+) -> Result<(), StoreError> {
     let tx = conn.transaction()?;
+    let completions = match completions {
+        Some(completions) => Some(completions),
+        None => phases::conservative_legacy(&tx, settlement)?,
+    };
+    let phase_info = completions
+        .map(|completions| phases::prepare(&tx, settlement, completions))
+        .transpose()?;
     let attempt = settlement.attempt_id.to_string();
     let state: Option<(i64, String)> = tx
         .query_row(
@@ -655,11 +737,12 @@ pub(super) fn persist_failed_settlement(
                     .or_else(|| detail.get("cost_details").and_then(|v| v.get(field)))
             })
             .map(Value::to_string);
-        let record_status = if reported_parent && record.additional {
-            "covered_by_parent"
-        } else {
-            status
-        };
+        let covered = phase_info
+            .as_ref()
+            .map_or(reported_parent && record.additional, |p| {
+                p.covered.contains(&record.execution_id)
+            });
+        let record_status = if covered { "covered_by_parent" } else { status };
         insert_usage_part(
             &tx,
             record.execution_id,
@@ -755,29 +838,58 @@ pub(super) fn recover_attempt(conn: &mut Connection, only: Option<Uuid>) -> Resu
         } else {
             "unpriced"
         };
-        insert_usage_part(
-            &tx,
-            uuid,
-            uuid,
-            uuid,
-            request_uuid,
-            key,
-            &provider,
-            &credential,
-            &model,
-            &requested,
-            &tier,
-            &operation,
-            false,
-            true,
-            started,
-            &serde_json::json!({}),
-            status,
-            None,
-            None,
-            price,
-            revision,
-        )?;
+        let registered = phases::descriptors(&tx, uuid)?;
+        if registered.is_empty() {
+            insert_usage_part(
+                &tx,
+                uuid,
+                uuid,
+                uuid,
+                request_uuid,
+                key,
+                &provider,
+                &credential,
+                &model,
+                &requested,
+                &tier,
+                &operation,
+                false,
+                true,
+                started,
+                &serde_json::json!({}),
+                status,
+                None,
+                None,
+                price,
+                revision,
+            )?;
+        } else {
+            for (index, phase) in registered.iter().enumerate() {
+                insert_usage_part(
+                    &tx,
+                    phase.execution_id,
+                    uuid,
+                    uuid,
+                    request_uuid,
+                    key,
+                    &provider,
+                    &credential,
+                    &phase.model,
+                    &requested,
+                    &phase.service_tier,
+                    &phase.operation,
+                    index != 0,
+                    true,
+                    phase.started_at,
+                    &serde_json::json!({}),
+                    status,
+                    None,
+                    None,
+                    phase.pricing_revision.map(|p| p.0),
+                    phase.pricing_revision.map(|p| p.1),
+                )?;
+            }
+        }
         tx.execute("UPDATE attempts SET billing_status=?,failed=1,accepted=1,settled_at=? WHERE attempt_id=?",params![status,started,attempt])?;
         tx.execute(
             "DELETE FROM liability_blocks WHERE attempt_id=?",

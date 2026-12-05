@@ -1,0 +1,247 @@
+{
+  "capsule": "cpa-ag-compact-v1:F2PMivyu5gecmcZrT1qDtcZdVEsGFgDvBg7zj93eOqZofQR3bixc-t9h5VhG1HO8guUYL18m1CINnSgUBu2UVaYTMy_STYLwBjBV47qyNWw369rbv-lz5QmB0LCKpXCXM9rjzw",
+  "cases": [
+    {
+      "request": {
+        "input": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "type": "additional_tools",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read"
+              }
+            ]
+          },
+          {
+            "type": "compaction_trigger"
+          }
+        ],
+        "additional_tools": [
+          {
+            "type": "function",
+            "name": "write"
+          }
+        ],
+        "tool_choice": {
+          "type": "allowed_tools",
+          "tools": [
+            {
+              "type": "function",
+              "name": "read"
+            }
+          ]
+        },
+        "previous_response_id": "old",
+        "stream": true
+      },
+      "summary": {
+        "input": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Please provide a concise and comprehensive summary of the preceding conversation and task progress so far, including user goals, key findings, actions taken, and current status, so that work can continue smoothly."
+              }
+            ]
+          }
+        ],
+        "stream": false,
+        "additional_tools": [
+          {
+            "type": "function",
+            "name": "write"
+          }
+        ]
+      },
+      "body": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "c1",
+                "name": "read",
+                "input": {
+                  "path": "a"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "c1",
+                "content": "ok"
+              }
+            ]
+          }
+        ]
+      },
+      "final": {
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Tool call read (c1): {\"path\":\"a\"}"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Tool result c1: ok"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "input": "hi",
+        "tools": [
+          {
+            "type": "function",
+            "name": "read"
+          }
+        ],
+        "metadata": {
+          "x": 1
+        },
+        "text": {
+          "format": {
+            "type": "json_object"
+          }
+        }
+      },
+      "summary": {
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Please provide a concise and comprehensive summary of the preceding conversation and task progress so far, including user goals, key findings, actions taken, and current status, so that work can continue smoothly."
+              }
+            ]
+          }
+        ],
+        "stream": false,
+        "tools": [
+          {
+            "type": "function",
+            "name": "read"
+          }
+        ]
+      },
+      "body": {
+        "tools": [
+          {
+            "name": "read",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "c1",
+                "name": "read",
+                "input": {}
+              }
+            ]
+          }
+        ],
+        "tool_choice": {
+          "type": "any"
+        }
+      },
+      "final": {
+        "tools": [
+          {
+            "name": "read",
+            "input_schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "c1",
+                "name": "read",
+                "input": {}
+              }
+            ]
+          }
+        ],
+        "tool_choice": {
+          "type": "none"
+        }
+      }
+    }
+  ],
+  "response": {
+    "object": "response.compaction",
+    "status": "completed",
+    "id": "resp_ag_compact_1874989a-9f94-4e5a-8bb5-3b3e6b86ff9e",
+    "created_at": 1796308335,
+    "model": "claude",
+    "output": [
+      {
+        "type": "compaction",
+        "status": "completed",
+        "id": "cmp_ag_compact_3704cac8-1278-4176-99ef-789c64ee4493",
+        "encrypted_content": "cpa-ag-compact-v1:F2PMivyu5gecmcZrT1qDtcZdVEsGFgDvBg7zj93eOqZofQR3bixc-t9h5VhG1HO8guUYL18m1CINnSgUBu2UVaYTMy_STYLwBjBV47qyNWw369rbv-lz5QmB0LCKpXCXM9rjzw"
+      }
+    ],
+    "usage": {
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "input_tokens": 3,
+      "output_tokens": 4,
+      "total_tokens": 7
+    }
+  },
+  "summary": "Go sealed summary"
+}

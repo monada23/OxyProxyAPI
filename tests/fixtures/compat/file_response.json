@@ -1,0 +1,519 @@
+{
+  "cases": [
+    {
+      "name": "whole",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": null,
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "head",
+      "method": "HEAD",
+      "file": "plain.log",
+      "headers": null,
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "html",
+      "method": "GET",
+      "file": "management.html",
+      "headers": null,
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/html; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "missing",
+      "method": "GET",
+      "file": "missing.log",
+      "headers": null,
+      "status": 404,
+      "response_headers": {
+        "content-length": "19",
+        "content-type": "text/plain; charset=utf-8",
+        "x-content-type-options": "nosniff"
+      },
+      "body": "404 page not found\n"
+    },
+    {
+      "name": "empty",
+      "method": "GET",
+      "file": "empty.log",
+      "headers": null,
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "0",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "range bytes=1-3",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=1-3"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "3",
+        "content-range": "bytes 1-3/6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "bcd"
+    },
+    {
+      "name": "range bytes=2-",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=2-"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "4",
+        "content-range": "bytes 2-5/6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "cdef"
+    },
+    {
+      "name": "range bytes=-2",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=-2"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "2",
+        "content-range": "bytes 4-5/6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "ef"
+    },
+    {
+      "name": "range bytes=0-0,4-5",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=0-0,4-5"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "343",
+        "content-type": "multipart/byteranges; boundary=BOUNDARY",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "--BOUNDARY\r\nContent-Range: bytes 0-0/6\r\nContent-Type: text/plain; charset=utf-8\r\n\r\na\r\n--BOUNDARY\r\nContent-Range: bytes 4-5/6\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nef\r\n--BOUNDARY--\r\n"
+    },
+    {
+      "name": "range bytes=0-5,0-5",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=0-5,0-5"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "range bytes=99-100",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=99-100"
+      },
+      "status": 416,
+      "response_headers": {
+        "content-length": "33",
+        "content-range": "bytes */6",
+        "content-type": "text/plain; charset=utf-8",
+        "x-content-type-options": "nosniff"
+      },
+      "body": "invalid range: failed to overlap\n"
+    },
+    {
+      "name": "range bytes=99-100,1-2",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=99-100,1-2"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "2",
+        "content-range": "bytes 1-2/6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "bc"
+    },
+    {
+      "name": "range bytes=-0",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=-0"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "0",
+        "content-range": "bytes 6-5/6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "range bytes=0-999",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=0-999"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-range": "bytes 0-5/6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "empty range",
+      "method": "GET",
+      "file": "empty.log",
+      "headers": {
+        "Range": "bytes=0-1"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "0",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "head multipart",
+      "method": "HEAD",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=0-0,4-5"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "343",
+        "content-type": "multipart/byteranges; boundary=BOUNDARY",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "bounded ranges",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "Range": "bytes=0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0,0-0"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "if range Mon, 15 Jun 2026 12:34:56 GMT",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Range": "Mon, 15 Jun 2026 12:34:56 GMT",
+        "Range": "bytes=1-3"
+      },
+      "status": 206,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "3",
+        "content-range": "bytes 1-3/6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "bcd"
+    },
+    {
+      "name": "if range Mon, 15 Jun 2026 11:34:56 GMT",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Range": "Mon, 15 Jun 2026 11:34:56 GMT",
+        "Range": "bytes=1-3"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "if range Mon, 15 Jun 2026 13:34:56 GMT",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Range": "Mon, 15 Jun 2026 13:34:56 GMT",
+        "Range": "bytes=1-3"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "if range \"not-generated\"",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Range": "\"not-generated\"",
+        "Range": "bytes=1-3"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "if range W/\"not-generated\"",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Range": "W/\"not-generated\"",
+        "Range": "bytes=1-3"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "map[If-Modified-Since:Mon, 15 Jun 2026 12:34:56 GMT]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Modified-Since": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "status": 304,
+      "response_headers": {
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "map[If-Modified-Since:Mon, 15 Jun 2026 13:34:56 GMT]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Modified-Since": "Mon, 15 Jun 2026 13:34:56 GMT"
+      },
+      "status": 304,
+      "response_headers": {
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "map[If-Modified-Since:Mon, 15 Jun 2026 11:34:56 GMT]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Modified-Since": "Mon, 15 Jun 2026 11:34:56 GMT"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "map[If-None-Match:*]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-None-Match": "*"
+      },
+      "status": 304,
+      "response_headers": {
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "map[If-Modified-Since:Mon, 15 Jun 2026 13:34:56 GMT If-None-Match:\"other\"]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Modified-Since": "Mon, 15 Jun 2026 13:34:56 GMT",
+        "If-None-Match": "\"other\""
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "map[If-Match:* If-Unmodified-Since:Mon, 15 Jun 2026 11:34:56 GMT]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Match": "*",
+        "If-Unmodified-Since": "Mon, 15 Jun 2026 11:34:56 GMT"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "map[If-Match:\"other\"]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Match": "\"other\""
+      },
+      "status": 412,
+      "response_headers": {
+        "content-length": "0",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "map[If-Unmodified-Since:Mon, 15 Jun 2026 11:34:56 GMT]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Unmodified-Since": "Mon, 15 Jun 2026 11:34:56 GMT"
+      },
+      "status": 412,
+      "response_headers": {
+        "content-length": "0",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "map[If-Unmodified-Since:Mon, 15 Jun 2026 12:34:56 GMT]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Unmodified-Since": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "status": 200,
+      "response_headers": {
+        "accept-ranges": "bytes",
+        "content-length": "6",
+        "content-type": "text/plain; charset=utf-8",
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": "abcdef"
+    },
+    {
+      "name": "map[If-Modified-Since:Monday, 15-Jun-26 12:34:56 UTC]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Modified-Since": "Monday, 15-Jun-26 12:34:56 UTC"
+      },
+      "status": 304,
+      "response_headers": {
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    },
+    {
+      "name": "map[If-Modified-Since:Mon Jun 15 12:34:56 2026]",
+      "method": "GET",
+      "file": "plain.log",
+      "headers": {
+        "If-Modified-Since": "Mon Jun 15 12:34:56 2026"
+      },
+      "status": 304,
+      "response_headers": {
+        "last-modified": "Mon, 15 Jun 2026 12:34:56 GMT"
+      },
+      "body": ""
+    }
+  ],
+  "go_version": "go1.26.10",
+  "mtime_unix": 1781526896,
+  "source": "net/http/fs.go ServeFile; CLIProxyAPI 1c0d1cd5 Gin Context.File / Context.FileAttachment"
+}

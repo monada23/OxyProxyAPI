@@ -50,24 +50,6 @@ fn text(v: &Value) -> &str {
 fn kind(v: &Value) -> &str {
     text(&v["type"])
 }
-pub fn confirmed(headers: &HeaderMap, body: &Value) -> bool {
-    let ua = headers
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    ua.starts_with("claude-cli/")
-        && headers.get("x-app").is_some_and(|v| v == "cli")
-        && headers.get("x-stainless-lang").is_some_and(|v| v == "js")
-        && body
-            .pointer("/metadata/user_id")
-            .and_then(Value::as_str)
-            .is_some_and(|s| {
-                s.starts_with("user_")
-                    || serde_json::from_str::<Value>(s).is_ok_and(|v| {
-                        v.get("device_id").is_some() && v.get("session_id").is_some()
-                    })
-            })
-}
 pub fn legacy(model: &str) -> bool {
     let model = model.to_lowercase();
     [
@@ -106,9 +88,10 @@ pub fn policy(
     config: &Value,
     headers: &HeaderMap,
     body: &Value,
+    count: bool,
 ) -> Policy {
     let cli = cli(auth);
-    let native = confirmed(headers, body);
+    let native = super::detection::confirmed(headers, body, count, config);
     let mode = attr(auth, "cloak_mode");
     let mode = if mode.is_empty() {
         if config["disable-claude-cloak-mode"] == true {
@@ -145,11 +128,12 @@ pub fn policy(
     }
 }
 pub fn sanitize(body: &mut Value, model: &str) {
+    let sanitize_signatures = signature::provider_for_model(model) == signature::Provider::Claude;
     if let Some(messages) = body["messages"].as_array_mut() {
         for message in messages.iter_mut() {
             if let Some(parts) = message["content"].as_array_mut() {
                 parts.retain_mut(|part| {
-                    if kind(part) == "tool_use" {
+                    if sanitize_signatures && kind(part) == "tool_use" {
                         if let Some(map) = part.as_object_mut() {
                             for key in [
                                 "signature",
@@ -178,6 +162,9 @@ pub fn sanitize(body: &mut Value, model: &str) {
                         *part = json!({"type":"text","text":thinking});
                         return !text(&part["text"]).is_empty();
                     }
+                    if !sanitize_signatures {
+                        return true;
+                    }
                     match signature::normalize_claude_native(sig) {
                         Ok(sig) => {
                             part["signature"] = json!(sig);
@@ -188,9 +175,11 @@ pub fn sanitize(body: &mut Value, model: &str) {
                 });
             }
         }
-        messages.retain(|m| !m["content"].is_array() || !array(&m["content"]).is_empty());
+        if sanitize_signatures {
+            messages.retain(|m| !m["content"].is_array() || !array(&m["content"]).is_empty());
+        }
     }
-    if let Some(tools) = body["tools"].as_array_mut() {
+    if let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) {
         for tool in tools {
             if kind(tool).starts_with("web_search") {
                 for key in ["allowed_domains", "blocked_domains"] {
@@ -268,7 +257,7 @@ pub fn cloak(
     date: &str,
 ) -> Result<(), ExecutionError> {
     if policy.uncloak {
-        if let Some(system) = body["system"].as_array_mut() {
+        if let Some(system) = body.get_mut("system").and_then(Value::as_array_mut) {
             system.retain(|p| {
                 !text(&p["text"]).starts_with("x-anthropic-billing-header:")
                     && !text(&p["text"]).starts_with("You are Claude Code,")
@@ -284,6 +273,7 @@ pub fn cloak(
     } else {
         text_blocks(&body["system"])?
     };
+    let helper = super::detection::probe(body) || super::detection::helper(body);
     let model = text(&body["model"]).to_owned();
     if count {
         body.as_object_mut().unwrap().remove("system");
@@ -360,7 +350,7 @@ pub fn cloak(
                 .map(|part| json!({"role":"system","content":[part]}));
             messages.splice(end..end, inserted);
         }
-        if !count {
+        if !count && !helper {
             let content = &mut messages[first]["content"];
             if let Some(s) = content.as_str() {
                 *content = json!([{"type":"text","text":s,"cache_control":{"type":"ephemeral"}}]);
@@ -547,16 +537,25 @@ fn cache_paths(value: &Value, path: &str, output: &mut Vec<String>) {
     }
 }
 pub fn cache(body: &mut Value, owned: bool, upgrade: bool, explicit: bool) {
+    let helper = super::detection::probe(body) || super::detection::helper(body);
     if owned {
         let mut paths = Vec::new();
         cache_paths(&body["system"], "/system", &mut paths);
         if paths.is_empty() {
-            if let Some(last) = body["system"].as_array_mut().and_then(|v| v.last_mut()) {
+            if let Some(last) = body
+                .get_mut("system")
+                .and_then(Value::as_array_mut)
+                .and_then(|v| v.last_mut())
+            {
                 last["cache_control"] = json!({"type":"ephemeral"});
             }
         }
         if body.get("system").is_none() {
-            if let Some(last) = body["tools"].as_array_mut().and_then(|v| v.last_mut()) {
+            if let Some(last) = body
+                .get_mut("tools")
+                .and_then(Value::as_array_mut)
+                .and_then(|v| v.last_mut())
+            {
                 last["cache_control"] = json!({"type":"ephemeral"});
             }
         }
@@ -622,7 +621,9 @@ pub fn cache(body: &mut Value, owned: bool, upgrade: bool, explicit: bool) {
             if !value.is_object() {
                 continue;
             }
-            if owned && upgrade && value.get("ttl").is_none() {
+            if helper && !explicit {
+                value.as_object_mut().unwrap().remove("ttl");
+            } else if owned && upgrade && value.get("ttl").is_none() {
                 value["ttl"] = json!("1h");
             }
             if !explicit {
@@ -820,6 +821,11 @@ pub fn headers(
             }
         }
     }
+    if (super::detection::probe(body) || super::detection::helper(body))
+        && body.get("prompt_cache_options").is_none()
+    {
+        betas.retain(|v| v != "extended-cache-ttl-2025-04-11");
+    }
     if body["speed"] == "fast" && !betas.iter().any(|v| v == "fast-mode-2026-02-01") {
         betas.push("fast-mode-2026-02-01".into());
     }
@@ -869,7 +875,7 @@ pub fn headers(
                 insert(&mut headers, name, value)?;
             }
         }
-        if !count {
+        if !count && (!policy.native || !headers.contains_key("x-stainless-timeout")) {
             insert(
                 &mut headers,
                 "x-stainless-timeout",
@@ -877,7 +883,9 @@ pub fn headers(
             )?;
         }
         insert(&mut headers, "connection", "keep-alive")?;
-        if let Some(session) = &context.session_id {
+        if !policy.native
+            && let Some(session) = &context.session_id
+        {
             insert(&mut headers, "x-claude-code-session-id", session)?;
         }
         if first_party(url) && !headers.contains_key("x-client-request-id") {

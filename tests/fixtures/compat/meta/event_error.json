@@ -1,0 +1,79 @@
+{
+  "chunks": null,
+  "error": "{\"type\":\"error\",\"error\":{\"code\":429,\"message\":\"busy\"}}",
+  "error_status": 429,
+  "format": "openai-response",
+  "name": "event_error",
+  "outbound_body": {
+    "model": "muse-ember-1.0",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "hello"
+          }
+        ]
+      }
+    ],
+    "stream": true,
+    "store": false,
+    "parallel_tool_calls": true,
+    "include": [
+      "reasoning.encrypted_content"
+    ],
+    "instructions": ""
+  },
+  "outbound_headers": {
+    "Accept": [
+      "text/event-stream"
+    ],
+    "Accept-Encoding": [
+      "gzip"
+    ],
+    "Authorization": [
+      "Bearer fixture-key"
+    ],
+    "Cache-Control": [
+      "no-cache"
+    ],
+    "Content-Length": [
+      "233"
+    ],
+    "Content-Type": [
+      "application/json"
+    ],
+    "User-Agent": [
+      "muse-build/1.4.14 (non-interactive; macos-aarch64; build dec7d7497fecdad135ec5835a8161dbc92e55b58)"
+    ],
+    "X-Client-Id": [
+      "tbh:exec"
+    ],
+    "X-Meta-Ai-Gateway-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Agent-Role": [
+      "main"
+    ],
+    "X-Tbh-Root-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Thread-Id": [
+      "\u003csession\u003e"
+    ]
+  },
+  "output": "",
+  "request": {
+    "model": "muse-ember-1.0",
+    "input": "hello"
+  },
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "stream": false,
+  "upstream_body": "data: {\"type\":\"error\",\"error\":{\"code\":429,\"message\":\"busy\"}}\n\n",
+  "upstream_status": 200
+}

@@ -1,0 +1,7 @@
+[
+  {"path":"/v1/videos","input":{"prompt":"movie","duration":9},"upstream_path":"/videos/generations","expected":{"model":"grok-imagine-video","prompt":"movie","duration":9}},
+  {"path":"/v1/videos/generations","input":{"model":"grok-imagine-video","prompt":"movie","duration":9},"upstream_path":"/videos/generations","expected":{"model":"grok-imagine-video","duration":9}},
+  {"path":"/v1/videos/edits","input":{"model":"grok-imagine-video","prompt":"edit","video":{"url":"https://fixture.invalid/movie.mp4"}},"upstream_path":"/videos/edits","expected":{"model":"grok-imagine-video","video":{"url":"https://fixture.invalid/movie.mp4"}}},
+  {"path":"/v1/videos/extensions","input":{"model":"grok-imagine-video","prompt":"extend","video":{"url":"https://fixture.invalid/movie.mp4"}},"upstream_path":"/videos/extensions","expected":{"model":"grok-imagine-video","prompt":"extend"}},
+  {"path":"/openai/v1/videos","input":{"model":"sora-2","prompt":"movie","seconds":"9","size":"1280x720"},"upstream_path":"/videos/generations","expected":{"model":"grok-imagine-video","prompt":"movie","duration":9,"aspect_ratio":"16:9","resolution":"720p"}}
+]

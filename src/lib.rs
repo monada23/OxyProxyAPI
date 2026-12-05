@@ -1,7 +1,10 @@
+#![recursion_limit = "256"]
+
 pub mod config;
 pub mod core;
 pub mod home;
 pub mod http;
+pub mod logging;
 pub mod plugin;
 pub mod providers;
 pub mod registry;

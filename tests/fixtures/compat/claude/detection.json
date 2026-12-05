@@ -1,0 +1,524 @@
+[
+  {
+    "name": "standard",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      }
+    },
+    "count": false,
+    "confirmed": true,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "claude-cli/2.1.322 (external, cli)",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.322 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      }
+    },
+    "count": false,
+    "confirmed": true,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "claude-cli/2.1.320 (external, cli)",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.320 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      }
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "claude-cli/2.1.321 (external, sdk-py)",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, sdk-py)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      }
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "claude-cli/2.1.321 (external, sdk-ts, agent-sdk/0.3.220)",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, sdk-ts, agent-sdk/0.3.220)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      }
+    },
+    "count": false,
+    "confirmed": true,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "claude-cli/2.1.321 (external, cli, foo/a, foo/b)",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, cli, foo/a, foo/b)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      }
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "count-no-metadata",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "model": "claude",
+      "messages": []
+    },
+    "count": true,
+    "confirmed": true,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "message-no-metadata",
+    "headers": {
+      "Anthropic-Beta": [
+        "claude-code-20250219,interleaved-thinking-2025-05-14"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ]
+    },
+    "body": {
+      "model": "claude",
+      "messages": []
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "minimal-helper",
+    "headers": {
+      "Accept": [
+        "application/json"
+      ],
+      "Accept-Encoding": [
+        "gzip, deflate, br, zstd"
+      ],
+      "Anthropic-Beta": [
+        "oauth-2025-04-20,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05"
+      ],
+      "Anthropic-Dangerous-Direct-Browser-Access": [
+        "true"
+      ],
+      "Anthropic-Version": [
+        "2023-06-01"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ],
+      "X-Claude-Code-Session-Id": [
+        "11111111-2222-4333-8444-555555555555"
+      ],
+      "X-Client-Request-Id": [
+        "66666666-7777-4888-8999-aaaaaaaaaaaa"
+      ],
+      "X-Stainless-Arch": [
+        "arm64"
+      ],
+      "X-Stainless-Lang": [
+        "js"
+      ],
+      "X-Stainless-Os": [
+        "MacOS"
+      ],
+      "X-Stainless-Package-Version": [
+        "0.128.0"
+      ],
+      "X-Stainless-Retry-Count": [
+        "0"
+      ],
+      "X-Stainless-Runtime": [
+        "node"
+      ],
+      "X-Stainless-Runtime-Version": [
+        "v26.12.1"
+      ],
+      "X-Stainless-Timeout": [
+        "600"
+      ]
+    },
+    "body": {
+      "model": "claude-haiku-4-5-20251001",
+      "max_tokens": 1,
+      "messages": [
+        {
+          "role": "user",
+          "content": "helper probe"
+        }
+      ],
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      }
+    },
+    "count": false,
+    "confirmed": true,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "structured-helper",
+    "headers": {
+      "Accept": [
+        "application/json"
+      ],
+      "Accept-Encoding": [
+        "gzip, deflate, br, zstd"
+      ],
+      "Anthropic-Beta": [
+        "oauth-2025-04-20,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,structured-outputs-2025-12-15"
+      ],
+      "Anthropic-Dangerous-Direct-Browser-Access": [
+        "true"
+      ],
+      "Anthropic-Version": [
+        "2023-06-01"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ],
+      "X-Claude-Code-Session-Id": [
+        "11111111-2222-4333-8444-555555555555"
+      ],
+      "X-Client-Request-Id": [
+        "66666666-7777-4888-8999-aaaaaaaaaaaa"
+      ],
+      "X-Stainless-Arch": [
+        "arm64"
+      ],
+      "X-Stainless-Lang": [
+        "js"
+      ],
+      "X-Stainless-Os": [
+        "MacOS"
+      ],
+      "X-Stainless-Package-Version": [
+        "0.128.0"
+      ],
+      "X-Stainless-Retry-Count": [
+        "0"
+      ],
+      "X-Stainless-Runtime": [
+        "node"
+      ],
+      "X-Stainless-Runtime-Version": [
+        "v26.12.1"
+      ],
+      "X-Stainless-Timeout": [
+        "600"
+      ]
+    },
+    "body": {
+      "model": "claude-haiku-4-5-20251001",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "helper probe"
+            }
+          ]
+        }
+      ],
+      "system": [
+        {
+          "type": "text",
+          "text": "x-anthropic-billing-header: cc_version=2.1.258; cc_entrypoint=cli; cch=00000;"
+        },
+        {
+          "type": "text",
+          "text": "You are Claude Code, Anthropic's official CLI for Claude."
+        },
+        {
+          "type": "text",
+          "text": "Return a short title."
+        }
+      ],
+      "tools": [],
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      },
+      "max_tokens": 32000,
+      "thinking": {
+        "type": "disabled"
+      },
+      "temperature": 1,
+      "output_config": {
+        "format": {
+          "type": "json_schema",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "stream": true
+    },
+    "count": false,
+    "confirmed": true,
+    "probe": false,
+    "helper": true
+  },
+  {
+    "name": "title280-helper",
+    "headers": {
+      "Accept": [
+        "application/json"
+      ],
+      "Accept-Encoding": [
+        "gzip, deflate, br, zstd"
+      ],
+      "Anthropic-Beta": [
+        "oauth-2025-04-20,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,structured-outputs-2025-12-15,server-side-fallback-2026-06-01,fallback-credit-2026-06-01,cache-diagnosis-2026-04-07"
+      ],
+      "Anthropic-Dangerous-Direct-Browser-Access": [
+        "true"
+      ],
+      "Anthropic-Version": [
+        "2023-06-01"
+      ],
+      "Content-Type": [
+        "application/json"
+      ],
+      "User-Agent": [
+        "claude-cli/2.1.321 (external, cli)"
+      ],
+      "X-App": [
+        "cli"
+      ],
+      "X-Claude-Code-Session-Id": [
+        "11111111-2222-4333-8444-555555555555"
+      ],
+      "X-Client-Request-Id": [
+        "66666666-7777-4888-8999-aaaaaaaaaaaa"
+      ],
+      "X-Stainless-Arch": [
+        "arm64"
+      ],
+      "X-Stainless-Lang": [
+        "js"
+      ],
+      "X-Stainless-Os": [
+        "MacOS"
+      ],
+      "X-Stainless-Package-Version": [
+        "0.128.0"
+      ],
+      "X-Stainless-Retry-Count": [
+        "0"
+      ],
+      "X-Stainless-Runtime": [
+        "node"
+      ],
+      "X-Stainless-Runtime-Version": [
+        "v26.12.1"
+      ],
+      "X-Stainless-Timeout": [
+        "600"
+      ]
+    },
+    "body": {
+      "model": "claude-haiku-4-5-20251001",
+      "max_tokens": 80,
+      "messages": [
+        {
+          "role": "user",
+          "content": "generate title"
+        }
+      ],
+      "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"
+      },
+      "output_config": {
+        "format": {
+          "type": "json_schema",
+          "schema": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "count": false,
+    "confirmed": true,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "{\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"quota\"}]}",
+    "headers": null,
+    "body": {
+      "max_tokens": 1,
+      "messages": [
+        {
+          "role": "user",
+          "content": "quota"
+        }
+      ]
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": true,
+    "helper": true
+  },
+  {
+    "name": "{\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"ordinary\"}]}",
+    "headers": null,
+    "body": {
+      "max_tokens": 1,
+      "messages": [
+        {
+          "role": "user",
+          "content": "ordinary"
+        }
+      ]
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "{\"messages\":[{\"role\":\"user\",\"content\":\"Return a short title\"}]}",
+    "headers": null,
+    "body": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Return a short title"
+        }
+      ]
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": false,
+    "helper": false
+  },
+  {
+    "name": "{\"system\":\"Return a short title\",\"messages\":[]}",
+    "headers": null,
+    "body": {
+      "system": "Return a short title",
+      "messages": []
+    },
+    "count": false,
+    "confirmed": false,
+    "probe": false,
+    "helper": true
+  }
+]

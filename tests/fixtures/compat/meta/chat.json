@@ -1,0 +1,85 @@
+{
+  "chunks": null,
+  "format": "openai",
+  "name": "chat",
+  "outbound_body": {
+    "instructions": "",
+    "stream": true,
+    "reasoning": {
+      "effort": "medium"
+    },
+    "parallel_tool_calls": true,
+    "include": [
+      "reasoning.encrypted_content"
+    ],
+    "model": "muse-ember-1.0",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "hello"
+          }
+        ]
+      }
+    ],
+    "store": false
+  },
+  "outbound_headers": {
+    "Accept": [
+      "text/event-stream"
+    ],
+    "Accept-Encoding": [
+      "gzip"
+    ],
+    "Authorization": [
+      "Bearer fixture-key"
+    ],
+    "Cache-Control": [
+      "no-cache"
+    ],
+    "Content-Length": [
+      "265"
+    ],
+    "Content-Type": [
+      "application/json"
+    ],
+    "User-Agent": [
+      "muse-build/1.4.14 (non-interactive; macos-aarch64; build dec7d7497fecdad135ec5835a8161dbc92e55b58)"
+    ],
+    "X-Client-Id": [
+      "tbh:exec"
+    ],
+    "X-Meta-Ai-Gateway-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Agent-Role": [
+      "main"
+    ],
+    "X-Tbh-Root-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Thread-Id": [
+      "\u003csession\u003e"
+    ]
+  },
+  "output": "{\"id\":\"resp_fixture\",\"object\":\"chat.completion\",\"created\":1710000000,\"model\":\"muse-ember-1.0\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"hello\",\"reasoning_content\":null,\"tool_calls\":null},\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":3,\"total_tokens\":15,\"prompt_tokens\":12,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":1}}}",
+  "request": {
+    "model": "muse-ember-1.0",
+    "messages": [
+      {
+        "role": "user",
+        "content": "hello"
+      }
+    ]
+  },
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "stream": false,
+  "upstream_body": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"model\":\"muse-ember-1.0\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.subscription_usage\ndata: {\"subscription\":{\"tier\":\"test\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"created_at\":1710000000,\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens_details\":{\"reasoning_tokens\":1}}}}\n\n",
+  "upstream_status": 200
+}

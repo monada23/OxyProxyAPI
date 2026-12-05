@@ -1,0 +1,83 @@
+{
+  "input": {
+    "type": "response.completed",
+    "response": {
+      "output": [
+        {
+          "type": "function_call",
+          "id": "i",
+          "call_id": "c",
+          "name": "namespace__apply_patch",
+          "arguments": "{\"input\":\"patch\"}"
+        }
+      ]
+    }
+  },
+  "output": [
+    {
+      "type": "response.output_item.added",
+      "output_index": 0,
+      "sequence_number": 1,
+      "item": {
+        "type": "custom_tool_call",
+        "id": "i",
+        "call_id": "c",
+        "name": "apply_patch",
+        "namespace": "namespace",
+        "input": ""
+      }
+    },
+    {
+      "type": "response.custom_tool_call_input.done",
+      "item_id": "i",
+      "call_id": "c",
+      "output_index": 0,
+      "sequence_number": 2,
+      "input": "patch"
+    },
+    {
+      "type": "response.output_item.done",
+      "output_index": 0,
+      "sequence_number": 3,
+      "item": {
+        "type": "custom_tool_call",
+        "id": "i",
+        "call_id": "c",
+        "name": "apply_patch",
+        "input": "patch",
+        "namespace": "namespace"
+      }
+    },
+    {
+      "type": "response.completed",
+      "response": {
+        "output": [
+          {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "input": "patch",
+            "namespace": "namespace"
+          }
+        ]
+      },
+      "sequence_number": 4
+    }
+  ],
+  "request": {
+    "tools": [
+      {
+        "type": "namespace",
+        "name": "namespace",
+        "tools": [
+          {
+            "type": "custom",
+            "name": "apply_patch"
+          }
+        ]
+      }
+    ]
+  },
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

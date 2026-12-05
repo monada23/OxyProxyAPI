@@ -649,17 +649,25 @@ fn detail_breakdown(usage: &Value) -> Option<TokenBreakdown> {
     {
         return None;
     }
+    let (input, output, total, partial) = match (input, output, total) {
+        (Some(input), Some(output), total) => (input, output, total.unwrap_or(0), false),
+        (Some(input), None, Some(total)) if total >= input => (input, 0, total, true),
+        (None, Some(output), Some(total)) if total >= output => (0, output, total, true),
+        (Some(input), None, None) => (input, 0, -1, true),
+        (None, Some(output), None) => (0, output, -1, true),
+        (None, None, Some(total)) if total >= 0 => (0, 0, total, true),
+        _ => return Some(subset_breakdown(0, 0, 0, 0, 0, -1, false)),
+    };
     Some(subset_breakdown(
-        input.unwrap_or(0),
-        if input.is_some() { read } else { 0 },
-        if input.is_some() { write } else { 0 },
-        output.unwrap_or(0),
-        if output.is_some() { reasoning } else { 0 },
-        total.unwrap_or(0),
-        input.is_none() || output.is_none(),
+        input,
+        if input > 0 { read } else { 0 },
+        if input > 0 { write } else { 0 },
+        output,
+        if output > 0 { reasoning } else { 0 },
+        total,
+        partial,
     ))
 }
-
 fn parse_openai_style_detail(usage: &Value) -> Option<Map<String, Value>> {
     let source = usage.as_object()?;
     let mut out = Map::new();

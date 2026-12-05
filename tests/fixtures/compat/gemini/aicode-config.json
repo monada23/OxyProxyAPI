@@ -1,0 +1,123 @@
+{
+  "cases": [
+    {
+      "experiences": {
+        "gemini-test": "chat-test",
+        "model_placeholder_m37": "chat-test"
+      },
+      "flags": {
+        "use-aicode-fetch-licenses": true,
+        "use-aicode-jetski-endpoint": true
+      },
+      "input": {
+        "experimentConfig": {
+          "enabledExperimentIds": [
+            101
+          ],
+          "experimentFlags": [
+            {
+              "name": "use-aicode-jetski-endpoint",
+              "boolValue": true
+            },
+            {
+              "name": "use-aicode-fetch-licenses",
+              "stringValue": "true"
+            }
+          ]
+        },
+        "agySurfaceConfig": {
+          "agentExperiences": {
+            "defaultExperience": "chat-test",
+            "experienceNames": [
+              "chat-test"
+            ]
+          }
+        },
+        "availableExperiences": [
+          {
+            "name": "chat-test",
+            "model": {
+              "modelId": "gemini-test",
+              "supportsThoughtCirculation": true
+            },
+            "surfaceConfig": {
+              "clientModelEnumName": "MODEL_PLACEHOLDER_M37"
+            }
+          }
+        ],
+        "availableModels": [
+          {
+            "modelId": "gemini-test",
+            "displayName": "Test model",
+            "outputTokenLimit": 65536
+          }
+        ]
+      },
+      "models": {
+        "gemini-test": "MODEL_PLACEHOLDER_M37"
+      },
+      "parse_ok": true,
+      "publish_ok": true
+    },
+    {
+      "input": {},
+      "parse_ok": false,
+      "publish_ok": false
+    },
+    {
+      "input": {
+        "experimentConfig": {
+          "experimentFlags": [
+            {
+              "name": "x",
+              "boolValue": true
+            },
+            {
+              "name": "x",
+              "boolValue": false
+            }
+          ]
+        }
+      },
+      "parse_ok": false,
+      "publish_ok": false
+    },
+    {
+      "input": {
+        "experimentConfig": {
+          "experimentFlags": [
+            {
+              "name": "x",
+              "boolValue": "true"
+            }
+          ]
+        }
+      },
+      "parse_ok": true,
+      "publish_ok": false
+    },
+    {
+      "input": {
+        "experimentConfig": {
+          "experimentFlags": []
+        },
+        "experiment_config": {
+          "experiment_flags": [
+            {
+              "name": "x",
+              "bool_value": true
+            }
+          ]
+        }
+      },
+      "parse_ok": false,
+      "publish_ok": false
+    }
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "wire": {
+    "authorization": "Bearer fixture-aicode-token",
+    "method": "GET",
+    "path": "/v1alpha:fetchConfig"
+  }
+}

@@ -17,6 +17,7 @@ use oxyproxy_api::{
     },
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -95,6 +96,21 @@ struct ObjectPeer {
     objects: BTreeMap<String, (String, Bytes)>,
     next: u64,
     requests: Vec<(Method, String, HeaderMap)>,
+    omit_put_etag: bool,
+}
+fn sigv4_encode(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+    }
+    encoded
 }
 async fn object_request(State(state): State<Arc<Mutex<ObjectPeer>>>, request: Request) -> Response {
     let (method, uri, headers) = (
@@ -113,6 +129,70 @@ async fn object_request(State(state): State<Arc<Mutex<ObjectPeer>>>, request: Re
     );
     assert!(query["X-Amz-Credential"].starts_with("fixture/"));
     assert_eq!(query["X-Amz-Signature"].len(), 64);
+    let date = &query["X-Amz-Date"];
+    let (access_key, scope) = query["X-Amz-Credential"].split_once('/').unwrap();
+    assert_eq!(access_key, "fixture");
+    assert_eq!(scope, format!("{}/us-east-1/s3/aws4_request", &date[..8]));
+    let signed_headers = &query["X-Amz-SignedHeaders"];
+    let names: Vec<_> = signed_headers.split(';').collect();
+    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(names.contains(&"host"));
+    for name in headers
+        .keys()
+        .filter(|name| matches!(name.as_str(), "if-match" | "if-none-match"))
+    {
+        assert!(names.contains(&name.as_str()));
+    }
+    let mut canonical_headers = String::new();
+    for name in names {
+        assert_eq!(name, name.to_ascii_lowercase());
+        assert!(headers.contains_key(name));
+        let values: Vec<_> = headers
+            .get_all(name)
+            .iter()
+            .map(|value| {
+                value
+                    .to_str()
+                    .unwrap()
+                    .split_ascii_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        canonical_headers.push_str(name);
+        canonical_headers.push(':');
+        canonical_headers.push_str(&values.join(","));
+        canonical_headers.push('\n');
+    }
+    let mut canonical_query: Vec<_> = query
+        .iter()
+        .filter(|(name, _)| name.as_str() != "X-Amz-Signature")
+        .map(|(name, value)| (sigv4_encode(name), sigv4_encode(value)))
+        .collect();
+    canonical_query.sort_unstable();
+    let canonical_query = canonical_query
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let canonical_request = format!(
+        "{method}\n{}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\nUNSIGNED-PAYLOAD",
+        uri.path(),
+    );
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{date}\n{scope}\n{:x}",
+        Sha256::digest(canonical_request.as_bytes()),
+    );
+    let date_key = btls::hash::hmac_sha256(b"AWS4fixture-secret", date[..8].as_bytes()).unwrap();
+    let region_key = btls::hash::hmac_sha256(&date_key, b"us-east-1").unwrap();
+    let service_key = btls::hash::hmac_sha256(&region_key, b"s3").unwrap();
+    let signing_key = btls::hash::hmac_sha256(&service_key, b"aws4_request").unwrap();
+    let expected = btls::hash::hmac_sha256(&signing_key, string_to_sign.as_bytes()).unwrap();
+    let signature = &query["X-Amz-Signature"];
+    let received: [u8; 32] = std::array::from_fn(|index| {
+        u8::from_str_radix(&signature[index * 2..index * 2 + 2], 16).unwrap()
+    });
+    assert_eq!(received, expected, "S3 signature for {method} {uri}");
     let mut state = state.lock().unwrap();
     let path = uri.path().to_owned();
     state
@@ -157,9 +237,11 @@ async fn object_request(State(state): State<Arc<Mutex<ObjectPeer>>>, request: Re
                 state.next += 1;
                 let etag = format!("\"{}\"", state.next);
                 state.objects.insert(path, (etag.clone(), body));
-                response
-                    .headers_mut()
-                    .insert(http::header::ETAG, HeaderValue::from_str(&etag).unwrap());
+                if !state.omit_put_etag {
+                    response
+                        .headers_mut()
+                        .insert(http::header::ETAG, HeaderValue::from_str(&etag).unwrap());
+                }
             }
         }
         Method::DELETE => {
@@ -204,6 +286,14 @@ async fn s3_real_http_conditionals_mirror_and_refresh_journal() {
         transport(),
     )
     .unwrap();
+    assert!(store.bootstrap(Some(b"port: [\n")).await.is_err());
+    assert!(
+        !state
+            .lock()
+            .unwrap()
+            .objects
+            .contains_key("/bucket/tenant/config/config.yaml")
+    );
     store.bootstrap(Some(b"port: 8317\n")).await.unwrap();
     store
         .save_auth(
@@ -213,6 +303,14 @@ async fn s3_real_http_conditionals_mirror_and_refresh_journal() {
         .await
         .unwrap();
     store.save_config(b"port: 8318\n").await.unwrap();
+    assert!(store.save_auth("invalid.json", &json!([])).await.is_err());
+    assert!(store.save_config(b"port: [\n").await.is_err());
+    state.lock().unwrap().omit_put_etag = true;
+    store.save_config(b"port: 8318\n").await.unwrap();
+    assert!(store.save_config(b"port: 8320\n").await.is_err());
+    state.lock().unwrap().omit_put_etag = false;
+    store.bootstrap(None).await.unwrap();
+    let last_published = std::fs::read(&store.mirror.config_path).unwrap();
     state.lock().unwrap().objects.insert(
         "/bucket/tenant/config/config.yaml".into(),
         ("\"concurrent\"".into(), Bytes::from_static(b"port: 8319\n")),
@@ -220,7 +318,7 @@ async fn s3_real_http_conditionals_mirror_and_refresh_journal() {
     assert!(store.save_config(b"port: 8320\n").await.is_err());
     assert_eq!(
         std::fs::read(&store.mirror.config_path).unwrap(),
-        b"port: 8318\n"
+        last_published
     );
     let key = "a".repeat(64);
     assert!(store.refresh_claim(&key).await.unwrap());
@@ -319,3 +417,149 @@ fn git_conflict_preserves_local_file_and_unrelated_staged_index() {
     );
 }
 use std::path::Path;
+
+#[test]
+fn git_tracks_remote_default_and_preserves_local_ahead_commits() {
+    let root = tempfile::tempdir().unwrap();
+    let remote = root.path().join("remote.git");
+    let bare = git2::Repository::init_bare(&remote).unwrap();
+    let config = |name: &str, branch: &str| GitConfig {
+        url: remote.to_string_lossy().into_owned(),
+        username: String::new(),
+        token: String::new(),
+        branch: branch.into(),
+        local_path: root.path().join(name),
+    };
+    let seed = GitStore::open(config("seed", "main")).unwrap();
+    seed.save_config(b"port: 8317\n").unwrap();
+    bare.set_head("refs/heads/main").unwrap();
+    let follower = GitStore::open(config("follower", "")).unwrap();
+    let repo = git2::Repository::open(&follower.mirror.root).unwrap();
+    assert_eq!(repo.head().unwrap().name().unwrap(), "refs/heads/main");
+    let base = repo.head().unwrap().target().unwrap();
+    bare.reference(
+        "refs/heads/other",
+        base,
+        false,
+        "test default branch change",
+    )
+    .unwrap();
+    bare.set_head("refs/heads/other").unwrap();
+    follower.sync().unwrap();
+    assert_eq!(repo.head().unwrap().name().unwrap(), "refs/heads/other");
+    std::fs::write(follower.mirror.root.join("user.txt"), b"user commit").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("user.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("User", "user@example.test").unwrap();
+    let parent = repo.find_commit(base).unwrap();
+    let ahead = repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "user commit",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+    follower.sync().unwrap();
+    assert_eq!(repo.head().unwrap().target(), Some(ahead));
+    assert_eq!(
+        std::fs::read(follower.mirror.root.join("user.txt")).unwrap(),
+        b"user commit"
+    );
+    assert!(
+        follower
+            .save_auth("cannot-upload-user-commit.json", &json!({"type":"codex"}))
+            .is_err()
+    );
+    assert!(
+        !follower
+            .mirror
+            .auth_dir
+            .join("cannot-upload-user-commit.json")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn s3_cloud_standby_never_uploads_invalid_local_config_and_mirrors_remote_standby() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new(Mutex::new(ObjectPeer::default()));
+    let peer = state.clone();
+    let stop = CancellationToken::new();
+    let stopped = stop.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            axum::Router::new()
+                .fallback(object_request)
+                .with_state(peer),
+        )
+        .with_graceful_shutdown(stopped.cancelled_owned())
+        .await
+        .unwrap();
+    });
+    let root = tempfile::tempdir().unwrap();
+    let store = S3Store::new(
+        S3Config {
+            endpoint,
+            bucket: "bucket".into(),
+            access_key: "fixture".into(),
+            secret_key: "fixture-secret".into(),
+            region: "us-east-1".into(),
+            prefix: "tenant".into(),
+            path_style: true,
+            local_path: root.path().into(),
+        },
+        transport(),
+    )
+    .unwrap();
+    std::fs::write(&store.mirror.config_path, b"port: [\n").unwrap();
+    store.bootstrap_optional(None, true).await.unwrap();
+    assert_eq!(
+        std::fs::read(&store.mirror.config_path).unwrap(),
+        b"port: [\n"
+    );
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .all(|(method, path, _)| *method != Method::PUT || !path.ends_with("config.yaml"))
+    );
+    {
+        let mut state = state.lock().unwrap();
+        state.objects.insert(
+            "/bucket/tenant/config/config.yaml".into(),
+            (
+                "\"remote-standby\"".into(),
+                Bytes::from_static(b"port: [\n# remote standby\n"),
+            ),
+        );
+    }
+    store.bootstrap_optional(None, true).await.unwrap();
+    assert_eq!(
+        std::fs::read(&store.mirror.config_path).unwrap(),
+        b"port: [\n# remote standby\n"
+    );
+    store
+        .save_config(b"port: 8317\nserver: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n")
+        .await
+        .unwrap();
+    let state = state.lock().unwrap();
+    let (_, _, headers) = state
+        .requests
+        .iter()
+        .rev()
+        .find(|(method, path, _)| *method == Method::PUT && path.ends_with("config.yaml"))
+        .unwrap();
+    assert_eq!(headers[http::header::IF_MATCH], "\"remote-standby\"");
+    drop(state);
+    stop.cancel();
+    server.await.unwrap();
+}

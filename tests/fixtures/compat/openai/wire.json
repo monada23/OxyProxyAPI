@@ -1,0 +1,69 @@
+[
+  {
+    "authorization": "Bearer key",
+    "custom": "static",
+    "input": {
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ],
+      "unknown": {
+        "keep": true
+      }
+    },
+    "path": "/v1/chat/completions",
+    "request": {
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ],
+      "unknown": {
+        "keep": true
+      }
+    },
+    "response": "{\"id\":\"chatcmpl-fixed\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"reasoning_content\":\"think\",\"content\":\"answer\",\"tool_calls\":[{\"id\":\"a\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{\\\"x\\\":1}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":40,\"total_tokens\":160,\"prompt_tokens_details\":{\"cached_tokens\":20},\"completion_tokens_details\":{\"reasoning_tokens\":4}}}",
+    "stream": false,
+    "user_agent": "cli-proxy-openai-compat"
+  },
+  {
+    "authorization": "Bearer key",
+    "custom": "static",
+    "input": {
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ],
+      "unknown": {
+        "keep": true
+      }
+    },
+    "path": "/v1/chat/completions",
+    "request": {
+      "model": "m",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ],
+      "unknown": {
+        "keep": true
+      },
+      "stream_options": {
+        "include_usage": true
+      }
+    },
+    "response": "{\"id\":\"chatcmpl-fixed\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}{\"id\":\"chatcmpl-fixed\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\"},\"finish_reason\":null}]}{\"id\":\"chatcmpl-fixed\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\"},\"finish_reason\":null}]}{\"id\":\"chatcmpl-fixed\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}{\"id\":\"chatcmpl-fixed\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":40,\"total_tokens\":160,\"prompt_tokens_details\":{\"cached_tokens\":20}}}",
+    "stream": true,
+    "user_agent": "cli-proxy-openai-compat"
+  }
+]

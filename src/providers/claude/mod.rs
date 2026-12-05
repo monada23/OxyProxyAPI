@@ -1,10 +1,17 @@
 // Claude Messages executor; upstream CLIProxyAPI source is MIT licensed.
 mod aliases;
+pub mod compaction;
+mod continuity;
+mod detection;
 mod signing;
 mod state;
 mod tokens;
+pub(crate) mod tool_search;
 mod wire;
 pub use state::{ClaudeState, PreparedState};
+pub use tokens::count as count_input_tokens;
+mod capture;
+mod diagnostics;
 
 use crate::{
     core::{
@@ -77,7 +84,7 @@ impl ClaudeProvider {
     }
     pub async fn prepare(
         &self,
-        request: ExecutionRequest,
+        mut request: ExecutionRequest,
         credential: Arc<CredentialSnapshot>,
         context: Arc<RequestContext>,
         cancel: CancellationToken,
@@ -86,17 +93,50 @@ impl ClaudeProvider {
         let credential = self.prepare_auth(credential, cancel.clone()).await?;
         let base_model = thinking::parse_suffix(&request.model).model.to_owned();
         let info = self.catalogs.lookup_in(&base_model, "claude");
+        let search = self
+            .config
+            .pointer("/upstream/claude/tool-search")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(claude::client_tool_search_enabled);
+        if request.source_format.as_ref() == "openai-response"
+            && search
+            && !tool_search::supported(&credential, &base_model)
+        {
+            request.payload = tool_search::strip(&request.payload)?;
+            request.original_payload = tool_search::strip(&request.original_payload)?;
+        }
+        if request.source_format.as_ref() == "openai-response" {
+            request.payload = compaction::expand(&request.payload)?;
+            if !request.original_payload.is_empty() {
+                request.original_payload = compaction::expand(&request.original_payload)?;
+            }
+        }
+        let compact = request.source_format.as_ref() == "openai-response"
+            && (compaction::requested(&request.path, &request.payload)
+                || compaction::requested("", &request.original_payload));
+        if compact {
+            if !compaction::requested("", &request.payload)
+                && compaction::requested("", &request.original_payload)
+            {
+                request.payload = request.original_payload.clone();
+            }
+            request.payload = compaction::summary(&request.payload)?;
+            request.original_payload = request.payload.clone();
+        }
         let source = request.source_format.as_ref();
         let count = request.operation.as_ref() == "count_tokens";
-        let upstream_stream = !count && (request.stream || source != "claude");
-        let translated = claude::translate_request(
-            source,
+        let upstream_stream =
+            !compact && !count && (request.stream || request.response_format.as_ref() != "claude");
+        let translated = claude::hooks::request(
+            &request,
             &base_model,
-            request.payload.clone(),
             upstream_stream,
             &context,
             info.as_deref(),
-        )?;
+            search,
+            &cancel,
+        )
+        .await?;
         let mut body: Value = serde_json::from_slice(&translated.body)
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
         if !body.is_object() {
@@ -135,12 +175,43 @@ impl ClaudeProvider {
                             && part["signature"].as_str().is_none_or(str::is_empty)
                         {
                             if let Some(text) = part["thinking"].as_str() {
-                                if let Some(signature) = self.signatures.get(
-                                    &credential.id,
-                                    &base_model,
-                                    text,
-                                    Instant::now(),
-                                ) {
+                                let signature = if let ClaudeState::Home(_) = &self.state {
+                                    let key = format!(
+                                        "cpa:signature:{}:{}:{}",
+                                        state::hash(&credential.id),
+                                        crate::translate::common::signature::model_group(
+                                            &base_model
+                                        ),
+                                        state::hash(text)
+                                    );
+                                    match self.state.get(&key, &cancel).await? {
+                                        Some(raw) => {
+                                            self.state
+                                                .cas(
+                                                    &key,
+                                                    Some(raw.clone()),
+                                                    raw.clone(),
+                                                    Duration::from_secs(604800),
+                                                    &cancel,
+                                                )
+                                                .await?;
+                                            Some(Arc::<str>::from(
+                                                std::str::from_utf8(&raw).map_err(|e| {
+                                                    failure(StatusCode::BAD_GATEWAY, e.to_string())
+                                                })?,
+                                            ))
+                                        }
+                                        None => None,
+                                    }
+                                } else {
+                                    self.signatures.get(
+                                        &credential.id,
+                                        &base_model,
+                                        text,
+                                        Instant::now(),
+                                    )
+                                };
+                                if let Some(signature) = signature {
                                     part["signature"] = json!(signature);
                                 }
                             }
@@ -149,15 +220,30 @@ impl ClaudeProvider {
                 }
             }
         }
-        let policy = wire::policy(&credential, &self.config, &request.headers, &body);
+        let policy = wire::policy(
+            &credential,
+            &self.config,
+            &request.headers,
+            &original,
+            count,
+        );
         let endpoint = endpoint(&credential, count)?;
         let direct = wire::first_party(&endpoint);
         let local_count = count && (!direct || wire::token(&credential).trim().is_empty());
         let mut prepared_state = PreparedState {
             owner: credential.id.to_string(),
             local_count,
+            tool_search: search,
             ..Default::default()
         };
+        if !count && policy.cloak && !detection::probe(&original) && !detection::helper(&original) {
+            if let Some(session) = &context.session_id {
+                prepared_state.diagnostics = self
+                    .state
+                    .begin_continuity(&credential.id, session, &body, true, &cancel)
+                    .await?;
+            }
+        }
         if source == "claude"
             && !wire::oauth(&credential)
             && credential
@@ -176,33 +262,7 @@ impl ClaudeProvider {
                     .state
                     .replay_snapshot(&family, session, &cancel)
                     .await?;
-                if let Some(messages) = body["messages"].as_array_mut() {
-                    for message in messages {
-                        if message["role"] != "assistant" {
-                            continue;
-                        }
-                        for cached in &snapshot.contents {
-                            let matches = message["content"].as_array().is_some_and(|parts| {
-                                parts
-                                    .iter()
-                                    .filter(|p| p["type"] == "tool_use")
-                                    .any(|part| {
-                                        cached.as_array().is_some_and(|old| {
-                                            old.iter().any(|p| {
-                                                p["id"] == part["id"]
-                                                    && p["name"] == part["name"]
-                                                    && p["input"] == part["input"]
-                                            })
-                                        })
-                                    })
-                            });
-                            if matches {
-                                message["content"] = cached.clone();
-                                break;
-                            }
-                        }
-                    }
-                }
+                prepared_state.replay_applied = ClaudeState::restore_replay(&mut body, &snapshot);
                 prepared_state.replay = Some(snapshot);
             }
         }
@@ -213,6 +273,25 @@ impl ClaudeProvider {
         let date = self.session_date(&context, &cancel).await?;
         if !local_count {
             wire::cloak(&mut body, &credential, &policy, &context, count, &date)?;
+        }
+        if let Some(diagnostics) = &prepared_state.diagnostics {
+            let helper = detection::probe(&original) || detection::helper(&original);
+            diagnostics::billing(
+                &mut body,
+                if helper {
+                    ""
+                } else {
+                    &diagnostics.previous_request
+                },
+                if helper { "" } else { &diagnostics.prompt_id },
+            );
+            if direct
+                && policy.cli
+                && !helper
+                && self.config["claude-header-defaults"]["inject-diagnostics"] != false
+            {
+                body["diagnostics"] = json!({"previous_message_id":if diagnostics.previous_message.is_empty() { Value::Null } else { json!(diagnostics.previous_message) }});
+            }
         }
         if !count {
             if body
@@ -235,6 +314,10 @@ impl ClaudeProvider {
         wire::cache(&mut body, !count && !policy.native, policy.cli, explicit);
         wire::sanitize(&mut body, &base_model);
         wire::normalize(&mut body, policy.native, count, direct, policy.cli)?;
+        if compact {
+            compaction::finalize_body(&mut body);
+        }
+        prepared_state.compact = compact;
         let translated_payload = Bytes::from(
             serde_json::to_vec(&body)
                 .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?,
@@ -396,7 +479,7 @@ impl ClaudeProvider {
     }
     pub async fn execute(
         &self,
-        prepared: PreparedExecution,
+        mut prepared: PreparedExecution,
         credential: Arc<CredentialSnapshot>,
         context: Arc<RequestContext>,
         cancel: CancellationToken,
@@ -439,14 +522,34 @@ impl ClaudeProvider {
             pool(&credential),
             wire::ordered_headers(&prepared.request.headers),
         );
-        let response = tokio::select! {_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),response=self.transport.send(request)=>response.map_err(|e|failure(StatusCode::BAD_GATEWAY,e.to_string()))?};
+        let capture = capture::begin(&context, &prepared.request, &credential);
+        let response = tokio::select! {_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),response=self.transport.send(request)=>response.map_err(|e| { if let Some(capture) = &capture { let _ = capture.record_error(&e.to_string()); } failure(StatusCode::BAD_GATEWAY,e.to_string()) })?};
         let status = response.status;
         let mut headers = response.headers;
-        let body = sniff_gzip(response.body, cancel.clone())
+        prepared.metadata.insert(
+            "claude_upstream_request_id".into(),
+            json!(
+                headers
+                    .get("request-id")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("")
+            ),
+        );
+        let body = capture::response(capture, status, &headers, response.body);
+        let body = sniff_gzip(body, cancel.clone())
             .await
             .map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?;
         if !status.is_success() {
             let body = collect(body, cancel.clone()).await?;
+            if execution_state.replay_applied
+                && matches!(status.as_u16(), 400 | 422)
+                && let Some(snapshot) = &execution_state.replay
+                && String::from_utf8_lossy(&body)
+                    .to_ascii_lowercase()
+                    .contains("signature")
+            {
+                self.state.replay_clear(snapshot, &cancel).await?;
+            }
             return Err(upstream_error(status, headers, body));
         }
         if let Some(observation) = &prepared.observation {
@@ -461,19 +564,38 @@ impl ClaudeProvider {
                 .await?;
         }
         let state_store = self.state.clone();
-        if prepared.stream {
+        let body = if let Some(profile) = &execution_state.thread {
+            let is_sse = headers
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.contains("text/event-stream"));
+            if (prepared.stream && !execution_state.compact) || is_sse {
+                continuity::withhold_thread(
+                    body,
+                    state_store.clone(),
+                    profile.clone(),
+                    cancel.clone(),
+                )
+            } else {
+                body
+            }
+        } else {
+            body
+        };
+        if prepared.stream && !execution_state.compact {
             headers.insert(
                 http::header::CONTENT_TYPE,
                 HeaderValue::from_static("text/event-stream"),
             );
             let input = body.into_data_stream();
-            let state = ResponseState::new(
+            let state = ResponseState::new_with_tool_search(
                 &prepared.source_format,
                 &prepared.upstream_model,
                 prepared.original_payload.clone(),
                 prepared.translated_payload.clone(),
                 &context,
                 None,
+                execution_state.tool_search,
             );
             let output = stream::unfold(
                 (
@@ -531,17 +653,14 @@ impl ClaudeProvider {
                             return None;
                         }
                         if let Some(frame) = decoder.next_frame() {
-                            let frame = restore_frame(frame, &restore);
-                            match claude::translate_response(
-                                &prepared.source_format,
-                                &prepared.upstream_model,
-                                prepared.original_payload.clone(),
-                                prepared.translated_payload.clone(),
+                            let frame = restore_frame(
                                 frame,
-                                &mut translator,
-                                &context,
-                                None,
-                            ) {
+                                &restore,
+                                execution_state.response_model.as_deref(),
+                            );
+                            match claude::hooks::frame(frame, &mut translator, &context, &cancel)
+                                .await
+                            {
                                 Ok(frames) => queue.extend(frames),
                                 Err(error) => {
                                     ended = true;
@@ -566,26 +685,35 @@ impl ClaudeProvider {
                                 }
                             }
                             if let Some(observation) = &prepared.observation {
-                                if let Some(detail) =
-                                    crate::usage::parse_claude(&translator.collected_message())
-                                {
-                                    observation.replace_primary_detail(detail);
-                                }
                                 if translator.terminal {
+                                    if let Some(detail) =
+                                        crate::usage::parse_claude(&translator.collected_message())
+                                    {
+                                        observation.replace_primary_detail(detail);
+                                    }
                                     observation.mark_terminal();
                                 }
                             }
-                            if translator.terminal {
+                            if translator.terminal && !translator.failed {
                                 let message = translator.collected_message();
                                 remember_signatures(
                                     &signatures,
                                     &credential,
                                     &prepared.upstream_model,
                                     &message,
-                                );
-                                if let Err(error) =
-                                    commit_state(&state_store, &execution_state, &message, &cancel)
-                                        .await
+                                    &state_store,
+                                )
+                                .await;
+                                if let Err(error) = commit_state(
+                                    &state_store,
+                                    &execution_state,
+                                    &message,
+                                    prepared.metadata["claude_upstream_request_id"]
+                                        .as_str()
+                                        .unwrap_or(""),
+                                    &cancel,
+                                )
+                                .await
                                 {
                                     ended = true;
                                     return Some((
@@ -637,31 +765,78 @@ impl ClaudeProvider {
                             None => {
                                 ended = true;
                                 if let Some(frame) = decoder.finish() {
-                                    let frame = restore_frame(frame, &restore);
-                                    if let Ok(frames) = claude::translate_response(
-                                        &prepared.source_format,
-                                        &prepared.upstream_model,
-                                        prepared.original_payload.clone(),
-                                        prepared.translated_payload.clone(),
+                                    let frame = restore_frame(
+                                        frame,
+                                        &restore,
+                                        execution_state.response_model.as_deref(),
+                                    );
+                                    if let Ok(frames) = claude::hooks::frame(
                                         frame,
                                         &mut translator,
                                         &context,
-                                        None,
-                                    ) {
+                                        &cancel,
+                                    )
+                                    .await
+                                    {
                                         queue.extend(frames);
                                     }
-                                }
-                                if let Some(observation) = &prepared.observation {
-                                    if let Some(detail) =
-                                        crate::usage::parse_claude(&translator.collected_message())
-                                    {
-                                        observation.replace_primary_detail(detail);
+                                    if translator.terminal && !translator.failed {
+                                        let message = translator.collected_message();
+                                        remember_signatures(
+                                            &signatures,
+                                            &credential,
+                                            &prepared.upstream_model,
+                                            &message,
+                                            &state_store,
+                                        )
+                                        .await;
+                                        if let Err(error) = commit_state(
+                                            &state_store,
+                                            &execution_state,
+                                            &message,
+                                            prepared.metadata["claude_upstream_request_id"]
+                                                .as_str()
+                                                .unwrap_or(""),
+                                            &cancel,
+                                        )
+                                        .await
+                                        {
+                                            return Some((
+                                                Err(std::io::Error::other(error.to_string())),
+                                                (
+                                                    input,
+                                                    decoder,
+                                                    translator,
+                                                    queue,
+                                                    ended,
+                                                    prepared,
+                                                    context,
+                                                    cancel,
+                                                    restore,
+                                                    signatures,
+                                                    credential,
+                                                    state_store,
+                                                    execution_state,
+                                                ),
+                                            ));
+                                        }
                                     }
+                                }
+                                queue.extend(translator.finalize_tool_input());
+                                if let Some(observation) = &prepared.observation {
                                     if translator.terminal {
+                                        if let Some(detail) = crate::usage::parse_claude(
+                                            &translator.collected_message(),
+                                        ) {
+                                            observation.replace_primary_detail(detail);
+                                        }
                                         observation.mark_terminal();
                                     }
                                 }
-                                if !translator.terminal && !cancel.is_cancelled() {
+                                if !translator.terminal
+                                    && !cancel.is_cancelled()
+                                    && queue.is_empty()
+                                {
                                     return Some((
                                         Err(std::io::Error::new(
                                             std::io::ErrorKind::UnexpectedEof,
@@ -722,67 +897,113 @@ impl ClaudeProvider {
         }
         let mut parsed = serde_json::from_slice::<Value>(&bytes).ok();
         if let Some(message) = &parsed {
-            commit_state(&state_store, &execution_state, message, &cancel).await?;
+            if let Some(message) = continuity::policy_refusal(message) {
+                return Err(continuity::refusal_error(message));
+            }
+            remember_signatures(
+                &self.signatures,
+                &credential,
+                &prepared.upstream_model,
+                message,
+                &self.state,
+            )
+            .await;
         }
         let bytes = if let Some(value) = parsed.as_mut() {
             aliases::restore(value, &restore);
+            restore_model(value, execution_state.response_model.as_deref());
             Bytes::from(
                 serde_json::to_vec(value)
                     .map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?,
             )
         } else {
-            restore_sse(bytes, &restore)
+            restore_sse(bytes, &restore, execution_state.response_model.as_deref())
         };
-        if let Some(observation) = &prepared.observation {
-            if let Some(value) = parsed.as_ref() {
-                if let Some(detail) = crate::usage::parse_claude(value) {
-                    observation.replace_primary_detail(detail);
+        let message = if let Some(message) = &parsed {
+            message.clone()
+        } else {
+            let mut state = ResponseState::new(
+                "claude",
+                &prepared.upstream_model,
+                prepared.original_payload.clone(),
+                prepared.translated_payload.clone(),
+                &context,
+                None,
+            );
+            let mut decoder = SseDecoder::default();
+            decoder.push(&bytes);
+            while let Some(frame) = decoder.next_frame().or_else(|| decoder.finish()) {
+                let event: Value =
+                    serde_json::from_slice(&claude::event_data(&frame)).unwrap_or(Value::Null);
+                if let Some(message) = continuity::policy_refusal(&event) {
+                    return Err(continuity::refusal_error(message));
                 }
-                observation.mark_terminal();
-                remember_signatures(
-                    &self.signatures,
-                    &credential,
-                    &prepared.upstream_model,
-                    value,
-                );
-            } else {
-                let mut state = ResponseState::new(
+                if event["type"] == "error" {
+                    return Err(failure(StatusCode::BAD_GATEWAY, event["error"].to_string()));
+                }
+                claude::translate_response(
                     "claude",
                     &prepared.upstream_model,
                     prepared.original_payload.clone(),
                     prepared.translated_payload.clone(),
+                    frame,
+                    &mut state,
                     &context,
                     None,
-                );
-                let mut decoder = SseDecoder::default();
-                decoder.push(&bytes);
-                while let Some(frame) = decoder.next_frame().or_else(|| decoder.finish()) {
-                    claude::translate_response(
-                        "claude",
-                        &prepared.upstream_model,
-                        prepared.original_payload.clone(),
-                        prepared.translated_payload.clone(),
-                        frame,
-                        &mut state,
-                        &context,
-                        None,
-                    )?;
-                }
-                if let Some(detail) = crate::usage::parse_claude(&state.collected_message()) {
-                    observation.replace_primary_detail(detail);
-                }
-                if state.terminal {
-                    observation.mark_terminal();
-                } else {
-                    let mut error = failure(
-                        StatusCode::BAD_GATEWAY,
-                        "upstream stream closed before message_stop",
-                    );
-                    error.accepted = true;
-                    error.stream_truncated = true;
-                    return Err(error);
-                }
+                )?;
             }
+            if !state.terminal {
+                let mut error = failure(
+                    StatusCode::BAD_GATEWAY,
+                    "upstream stream closed before message_stop",
+                );
+                error.accepted = true;
+                error.stream_truncated = true;
+                return Err(error);
+            }
+            let message = state.collected_message();
+            remember_signatures(
+                &self.signatures,
+                &credential,
+                &prepared.upstream_model,
+                &message,
+                &self.state,
+            )
+            .await;
+            message
+        };
+        if let Some(observation) = &prepared.observation {
+            if let Some(detail) = crate::usage::parse_claude(&message) {
+                observation.replace_primary_detail(detail);
+            }
+            observation.mark_terminal();
+        }
+        if execution_state.compact {
+            let message = &message;
+            let body = compaction::response(&prepared.upstream_model, message, prepared.stream)?;
+            commit_state(
+                &state_store,
+                &execution_state,
+                message,
+                prepared.metadata["claude_upstream_request_id"]
+                    .as_str()
+                    .unwrap_or(""),
+                &cancel,
+            )
+            .await?;
+            if prepared.stream {
+                headers.insert(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/event-stream"),
+                );
+            }
+            return Ok(ExecutionResponse {
+                status,
+                headers,
+                body: Body::from(body),
+                incomplete: false,
+                metadata: BTreeMap::new(),
+            });
         }
         let incomplete = parsed.as_ref().is_some_and(|v| {
             matches!(
@@ -790,15 +1011,26 @@ impl ClaudeProvider {
                 Some("max_tokens" | "model_context_window_exceeded")
             )
         });
-        let converted = claude::translate_nonstream(
+        let mut translator = ResponseState::new_with_tool_search(
             &prepared.source_format,
             &prepared.upstream_model,
-            prepared.original_payload,
-            prepared.translated_payload,
-            bytes,
+            prepared.original_payload.clone(),
+            prepared.translated_payload.clone(),
             &context,
             None,
-        )?;
+            execution_state.tool_search,
+        );
+        let converted = claude::hooks::nonstream(bytes, &mut translator, &context, &cancel).await?;
+        commit_state(
+            &state_store,
+            &execution_state,
+            &message,
+            prepared.metadata["claude_upstream_request_id"]
+                .as_str()
+                .unwrap_or(""),
+            &cancel,
+        )
+        .await?;
         Ok(ExecutionResponse {
             status,
             headers,
@@ -1193,9 +1425,11 @@ pub(crate) fn failure(status: StatusCode, message: impl Into<String>) -> Executi
         headers: HeaderMap::new(),
         retry_after: None,
         request_scoped: true,
+        credential_scoped: false,
         stream_truncated: false,
         transient_rate_limit: false,
         accepted: false,
+        replay: Default::default(),
     }
 }
 fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> ExecutionError {
@@ -1216,9 +1450,11 @@ fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> Execut
         headers,
         retry_after,
         request_scoped,
+        credential_scoped: false,
         stream_truncated: false,
         transient_rate_limit: status == StatusCode::TOO_MANY_REQUESTS && !request_scoped,
         accepted: false,
+        replay: Default::default(),
     }
 }
 fn merge_profile(update: &mut Value, profile: &Value, authoritative: bool) {
@@ -1242,35 +1478,52 @@ fn merge_profile(update: &mut Value, profile: &Value, authoritative: bool) {
         }
     }
 }
-fn restore_frame(frame: Bytes, names: &BTreeMap<String, String>) -> Bytes {
-    if names.is_empty() {
+fn restore_model(value: &mut Value, model: Option<&str>) -> bool {
+    let Some(model) = model else { return false };
+    let mut changed = false;
+    for path in ["/model", "/message/model"] {
+        if let Some(value) = value.pointer_mut(path) {
+            if value.as_str() != Some(model) {
+                *value = json!(model);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+fn restore_frame(frame: Bytes, names: &BTreeMap<String, String>, model: Option<&str>) -> Bytes {
+    if names.is_empty() && model.is_none() {
         return frame;
     }
     let payload = claude::event_data(&frame);
     let Ok(mut value) = serde_json::from_slice::<Value>(&payload) else {
         return frame;
     };
+    if !restore_model(&mut value, model) && names.is_empty() {
+        return frame;
+    }
     aliases::restore(&mut value, names);
     let event = value["type"].as_str().unwrap_or("message");
     Bytes::from(format!("event: {event}\ndata: {value}\n\n"))
 }
-fn restore_sse(body: Bytes, names: &BTreeMap<String, String>) -> Bytes {
-    if names.is_empty() {
+fn restore_sse(body: Bytes, names: &BTreeMap<String, String>, model: Option<&str>) -> Bytes {
+    if names.is_empty() && model.is_none() {
         return body;
     }
     let mut decoder = SseDecoder::default();
     decoder.push(&body);
     let mut out = Vec::with_capacity(body.len());
     while let Some(frame) = decoder.next_frame().or_else(|| decoder.finish()) {
-        out.extend_from_slice(&restore_frame(frame, names));
+        out.extend_from_slice(&restore_frame(frame, names, model));
     }
     Bytes::from(out)
 }
-fn remember_signatures(
+async fn remember_signatures(
     cache: &SignatureCache,
     credential: &CredentialSnapshot,
     model: &str,
     message: &Value,
+    state: &ClaudeState,
 ) {
     if let Some(parts) = message["content"].as_array() {
         for part in parts {
@@ -1278,6 +1531,29 @@ fn remember_signatures(
                 if let (Some(text), Some(signature)) =
                     (part["thinking"].as_str(), part["signature"].as_str())
                 {
+                    if let ClaudeState::Home(_) = state {
+                        if !text.is_empty() && signature.len() >= 50 {
+                            let key = format!(
+                                "cpa:signature:{}:{}:{}",
+                                state::hash(&credential.id),
+                                crate::translate::common::signature::model_group(model),
+                                state::hash(text)
+                            );
+                            if let Err(error) = state
+                                .set(
+                                    &key,
+                                    Bytes::copy_from_slice(signature.as_bytes()),
+                                    Duration::from_secs(604800),
+                                    false,
+                                    &CancellationToken::new(),
+                                )
+                                .await
+                            {
+                                tracing::warn!(%error,"Claude signature persistence failed");
+                            }
+                        }
+                        continue;
+                    }
                     cache.put(
                         credential.id.clone(),
                         model,
@@ -1345,8 +1621,19 @@ async fn commit_state(
     store: &ClaudeState,
     state: &PreparedState,
     message: &Value,
+    request_id: &str,
     cancel: &CancellationToken,
 ) -> Result<(), ExecutionError> {
+    if let Some(diagnostics) = &state.diagnostics {
+        store
+            .commit_continuity(
+                diagnostics,
+                message["id"].as_str().unwrap_or(""),
+                request_id,
+                cancel,
+            )
+            .await?;
+    }
     if let Some(profile) = &state.thread {
         store
             .commit_thread(profile, message["id"].as_str().unwrap_or(""), cancel)

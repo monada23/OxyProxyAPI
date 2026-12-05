@@ -1,0 +1,8 @@
+{
+  "main_log": "[2026-06-15 10:00:00] first\n[2026-06-15 10:00:01] second\n[2026-06-15 10:00:02] third\n",
+  "tail_limit": 2,
+  "tail_lines": ["[2026-06-15 10:00:01] second", "[2026-06-15 10:00:02] third"],
+  "models": {
+    "claude": [{"id":"fixture-claude-model","object":"model","owned_by":"anthropic"}]
+  }
+}

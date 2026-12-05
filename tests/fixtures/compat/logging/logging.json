@@ -1,0 +1,87 @@
+{
+  "deferred_response": "=== API RESPONSE 1 ===\nTimestamp: \u003cTIME\u003e\n\nStatus: 502\nHeaders:\nAuthorization: Bearer abcd...mnop\n\nBody:\nevent: error\ndata: {\"error\":true}\n",
+  "diagnostics": [
+    {
+      "input": "dial https://user:password@example.com: token=very-private\naccess token expired",
+      "redacted": "dial https://user:password@example.com: token=very-private\naccess token expired",
+      "safe": "dial https://[REDACTED]@example.com: token=\"[REDACTED]\" access token expired",
+      "signals": "dial_failed"
+    },
+    {
+      "input": "upstream replied ya29.secret-token and 1//refresh_token and sk-0123456789abcdefghijkl",
+      "redacted": "upstream replied [REDACTED] and [REDACTED] and [REDACTED]",
+      "safe": "upstream replied [REDACTED] and [REDACTED] and [REDACTED]",
+      "signals": "error_type=*errors.errorString"
+    },
+    {
+      "input": "GET https://example.com/?plt=appeal-secret\u0026ok=1",
+      "redacted": "GET https://example.com/?plt=[REDACTED]\u0026ok=1",
+      "safe": "GET https://example.com/?plt=[REDACTED]\u0026ok=1",
+      "signals": "error_type=*errors.errorString"
+    },
+    {
+      "input": "status code 502: connection reset",
+      "redacted": "status code 502: connection reset",
+      "safe": "status code 502: connection reset",
+      "signals": "connection_reset status=502"
+    },
+    {
+      "input": "Authorization: Bearer abcdefghijklmnop",
+      "redacted": "Authorization: Bearer abcdefghijklmnop",
+      "safe": "Authorization: \"[REDACTED]\"",
+      "signals": "error_type=*errors.errorString"
+    }
+  ],
+  "filenames": [
+    {
+      "filename": "v1-responses-2026-12-03T000000-12345678.log",
+      "url": "/v1/responses"
+    },
+    {
+      "filename": "a-b-2026-12-03T000000-12345678.log",
+      "url": "/../../a\\b"
+    },
+    {
+      "filename": "你好-a-2026-12-03T000000-12345678.log",
+      "url": "/你好///a:*?q=1"
+    },
+    {
+      "filename": "root-2026-12-03T000000-12345678.log",
+      "url": "/"
+    }
+  ],
+  "headers": [
+    {
+      "key": "Authorization",
+      "masked": "Bearer abcd...mnop",
+      "value": "Bearer abcdefghijklmnop"
+    },
+    {
+      "key": "X-Api-Key",
+      "masked": "12...56",
+      "value": "123456"
+    },
+    {
+      "key": "Copilot-Session-Token",
+      "masked": "[REDACTED]",
+      "value": "not-for-logs"
+    },
+    {
+      "key": "Cookie",
+      "masked": "foo=...6789",
+      "value": "foo=123456789"
+    },
+    {
+      "key": "Content-Type",
+      "masked": "text/plain",
+      "value": "text/plain"
+    },
+    {
+      "key": "X-Secret",
+      "masked": "ab",
+      "value": "ab"
+    }
+  ],
+  "plain_log": "=== REQUEST INFO ===\nVersion: fixture-version\nURL: /v1/chat/completions\nMethod: POST\nDownstream Transport: http\nTimestamp: 2026-12-03T00:00:00Z\n\n\n=== HEADERS ===\nAuthorization: Bearer abcd...mnop\n\n\n=== REQUEST BODY ===\n{\"hello\":\"world\"}\n\n\n=== RESPONSE ===\nStatus: 200\n\nHeaders:\n\u003cnone\u003e\n\nBody:\nok\n",
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

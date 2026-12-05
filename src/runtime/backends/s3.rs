@@ -34,6 +34,7 @@ pub struct S3Store {
     config_etag: Mutex<Option<HeaderValue>>,
     claims: Mutex<HashSet<String>>,
     conditional_ready: Mutex<bool>,
+    config_gate: Mutex<()>,
 }
 impl S3Store {
     pub fn new(config: S3Config, transport: Arc<Transport>) -> Result<Self> {
@@ -75,6 +76,7 @@ impl S3Store {
             config_etag: Mutex::new(None),
             claims: Mutex::new(HashSet::new()),
             conditional_ready: Mutex::new(false),
+            config_gate: Mutex::new(()),
         })
     }
     fn key(&self, suffix: &str) -> String {
@@ -216,35 +218,93 @@ impl S3Store {
         Ok(())
     }
     pub async fn bootstrap(&self, seed: Option<&[u8]>) -> Result<()> {
+        self.bootstrap_optional(seed, false).await
+    }
+    pub async fn bootstrap_optional(&self, seed: Option<&[u8]>, optional: bool) -> Result<()> {
+        let _gate = self.config_gate.lock().await;
+        let local = match self.mirror.config_snapshot() {
+            Err(RuntimeError::Io(error))
+                if optional && error.kind() == std::io::ErrorKind::IsADirectory =>
+            {
+                return Ok(());
+            }
+            value => value?,
+        };
         self.ensure_bucket().await?;
         let key = self.key("config/config.yaml");
-        let (mut status, mut headers, mut bytes) = self
-            .send(Method::GET, &key, HeaderMap::new(), Bytes::new())
-            .await?;
-        if status == StatusCode::NOT_FOUND {
-            let seed =
-                seed.ok_or_else(|| RuntimeError::Storage("remote configuration missing".into()))?;
-            let mut condition = HeaderMap::new();
-            condition.insert(http::header::IF_NONE_MATCH, HeaderValue::from_static("*"));
-            let (created, _, _) = self
-                .send(Method::PUT, &key, condition, Bytes::copy_from_slice(seed))
-                .await?;
-            if !created.is_success() && created != StatusCode::PRECONDITION_FAILED {
-                return Err(RuntimeError::Storage(format!(
-                    "S3 config creation returned {created}"
-                )));
-            }
-            (status, headers, bytes) = self
+        let mut winner = None;
+        let mut synchronized = false;
+        for _ in 0..5 {
+            let (status, headers, bytes) = self
                 .send(Method::GET, &key, HeaderMap::new(), Bytes::new())
                 .await?;
+            let missing = status == StatusCode::NOT_FOUND;
+            if !missing && !status.is_success() {
+                return Err(RuntimeError::Storage(format!(
+                    "S3 config GET returned {status}"
+                )));
+            }
+            let input = if missing {
+                local.as_deref().or(seed).unwrap_or_default()
+            } else {
+                &bytes
+            };
+            let prepared = crate::config::Config::prepare_upload_optional(input, optional)
+                .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
+            let Some(prepared) = prepared else {
+                if !missing {
+                    winner = Some((bytes.to_vec(), headers.get(http::header::ETAG).cloned()));
+                }
+                synchronized = true;
+                break;
+            };
+            let etag = headers.get(http::header::ETAG).cloned();
+            if !missing && prepared.as_slice() == bytes.as_ref() {
+                winner = Some((prepared, etag));
+                synchronized = true;
+                break;
+            }
+            let mut condition = HeaderMap::new();
+            if missing {
+                condition.insert(http::header::IF_NONE_MATCH, HeaderValue::from_static("*"));
+            } else {
+                condition.insert(
+                    http::header::IF_MATCH,
+                    etag.ok_or_else(|| RuntimeError::Storage("remote ETag missing".into()))?,
+                );
+            }
+            let (status, headers, _) = self
+                .send(
+                    Method::PUT,
+                    &key,
+                    condition,
+                    Bytes::copy_from_slice(&prepared),
+                )
+                .await?;
+            if status == StatusCode::PRECONDITION_FAILED || status == StatusCode::CONFLICT {
+                continue;
+            }
+            if !status.is_success() {
+                return Err(RuntimeError::Storage(format!(
+                    "S3 config write returned {status}"
+                )));
+            }
+            if let Some(etag) = headers.get(http::header::ETAG).cloned() {
+                winner = Some((prepared, Some(etag)));
+                synchronized = true;
+                break;
+            }
         }
-        if !status.is_success() {
-            return Err(RuntimeError::Storage(format!(
-                "S3 config GET returned {status}"
-            )));
+        if !synchronized {
+            return Err(RuntimeError::Storage(
+                "remote configuration changed during synchronization".into(),
+            ));
         }
-        self.mirror.install_config(&bytes)?;
-        *self.config_etag.lock().await = headers.get(http::header::ETAG).cloned();
+        if let Some((bytes, etag)) = winner {
+            self.mirror
+                .install_snapshot_if_unchanged(&bytes, local.as_deref(), optional)?;
+            *self.config_etag.lock().await = etag;
+        }
         let prefix = self.key("auths/");
         let mut token = None;
         let mut auths = BTreeMap::new();
@@ -314,12 +374,15 @@ impl S3Store {
         self.mirror.install_auths(auths)
     }
     pub async fn save_config(&self, bytes: &[u8]) -> Result<()> {
+        let bytes = crate::config::Config::prepare_upload(bytes)
+            .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
+        let _gate = self.config_gate.lock().await;
+        let local = self.mirror.config_snapshot()?;
+        let mut baseline = self.config_etag.lock().await;
         let mut headers = HeaderMap::new();
         headers.insert(
             http::header::IF_MATCH,
-            self.config_etag
-                .lock()
-                .await
+            baseline
                 .clone()
                 .ok_or_else(|| RuntimeError::Storage("remote ETag missing".into()))?,
         );
@@ -328,7 +391,7 @@ impl S3Store {
                 Method::PUT,
                 &self.key("config/config.yaml"),
                 headers,
-                Bytes::copy_from_slice(bytes),
+                Bytes::copy_from_slice(&bytes),
             )
             .await?;
         if !status.is_success() {
@@ -336,12 +399,18 @@ impl S3Store {
                 "S3 conditional config write returned {status}"
             )));
         }
-        self.mirror.install_config(bytes)?;
-        *self.config_etag.lock().await = response.get(http::header::ETAG).cloned();
-        Ok(())
+        // A missing PUT ETag must not discard the last proven baseline.
+        if let Some(etag) = response.get(http::header::ETAG) {
+            *baseline = Some(etag.clone());
+        }
+        self.mirror
+            .install_config_if_unchanged(&bytes, local.as_deref())
     }
     pub async fn save_auth(&self, name: &str, value: &Value) -> Result<()> {
         let path = self.mirror.auth_path(name)?;
+        if !value.is_object() {
+            return Err(RuntimeError::Invalid("credential must be an object".into()));
+        }
         let bytes = serde_json::to_vec(value)?;
         let (status, _, _) = self
             .send(
@@ -357,6 +426,27 @@ impl S3Store {
             )));
         }
         atomic_write(&path, &bytes)
+    }
+    pub async fn save_auth_bytes(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let path = self.mirror.auth_path(name)?;
+        let value: Value = serde_json::from_slice(bytes)?;
+        if !value.is_object() {
+            return Err(RuntimeError::Invalid("credential must be an object".into()));
+        }
+        let (status, _, _) = self
+            .send(
+                Method::PUT,
+                &self.key(&format!("auths/{name}")),
+                HeaderMap::new(),
+                Bytes::copy_from_slice(bytes),
+            )
+            .await?;
+        if !status.is_success() {
+            return Err(RuntimeError::Storage(format!(
+                "S3 credential write returned {status}"
+            )));
+        }
+        atomic_write(&path, bytes)
     }
     pub async fn delete_auth(&self, name: &str) -> Result<()> {
         let path = self.mirror.auth_path(name)?;

@@ -184,3 +184,61 @@ pub fn claude_error(
     }
     response
 }
+pub fn execution_error(
+    error: &crate::core::ExecutionError,
+    format: &str,
+) -> axum::response::Response {
+    use crate::http::common::{error_body, filtered_upstream_headers};
+    use axum::response::IntoResponse;
+    use bytes::Bytes;
+    use http::{HeaderMap, StatusCode};
+    use serde_json::Value;
+
+    let text = std::str::from_utf8(&error.body)
+        .ok()
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or(&error.message);
+    let body = match format {
+        "claude" => serde_json::to_vec(&claude_error(
+            error.status,
+            text,
+            None,
+            error.message.contains("thread_not_found"),
+        ))
+        .unwrap_or_default(),
+        "gemini" | "interactions" => {
+            serde_json::to_vec(&gemini_error(error.status, text)).unwrap_or_default()
+        }
+        _ => serde_json::from_slice::<Value>(&error.body)
+            .ok()
+            .filter(|value| !value.is_null())
+            .and_then(|value| serde_json::to_vec(&value).ok())
+            .unwrap_or_else(|| {
+                serde_json::to_vec(&error_body(error.status, &error.message, false))
+                    .unwrap_or_default()
+            }),
+    };
+    let mut response = (error.status, Bytes::from(body)).into_response();
+    let headers: HeaderMap = filtered_upstream_headers(&error.headers);
+    for (name, value) in headers {
+        if let Some(name) = name {
+            response.headers_mut().append(name, value);
+        }
+    }
+    if !response.headers().contains_key(http::header::CONTENT_TYPE) {
+        response.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+    }
+    if error.status == StatusCode::TOO_MANY_REQUESTS
+        && let Some(retry) = error.retry_after
+    {
+        if let Ok(value) = http::HeaderValue::from_str(&retry.as_secs().to_string()) {
+            response
+                .headers_mut()
+                .insert(http::header::RETRY_AFTER, value);
+        }
+    }
+    response
+}

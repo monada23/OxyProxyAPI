@@ -27,6 +27,24 @@ impl CallbackScope {
     pub fn cancellation(&self) -> CancellationToken {
         self.0.invocation.cancellation.clone()
     }
+    pub fn bind_request(
+        &self,
+        context: Arc<crate::core::RequestContext>,
+    ) -> Result<(), PluginError> {
+        let mut bound = self
+            .0
+            .invocation
+            .request_context
+            .lock()
+            .map_err(|_| PluginError::Call("callback context poisoned".into()))?;
+        if bound.is_some() {
+            return Err(PluginError::Call(
+                "callback request context is already bound".into(),
+            ));
+        }
+        *bound = Some(context);
+        Ok(())
+    }
     pub(super) fn belongs_to(&self, registry: &Arc<CallbackRegistry>) -> bool {
         self.0.registry.ptr_eq(&Arc::downgrade(registry))
     }

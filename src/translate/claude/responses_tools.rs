@@ -10,6 +10,7 @@ struct Tool {
     source: Value,
     priority: u8,
     direct: bool,
+    namespace: String,
 }
 fn qualify(namespace: &str, name: &str) -> String {
     let namespace = namespace.trim();
@@ -63,6 +64,7 @@ fn descriptors(input: &Value, search: bool) -> Vec<Tool> {
                             source: child.clone(),
                             priority,
                             direct: false,
+                            namespace: namespace.into(),
                         });
                     }
                 }
@@ -103,6 +105,7 @@ fn descriptors(input: &Value, search: bool) -> Vec<Tool> {
                 source: tool.clone(),
                 priority,
                 direct: true,
+                namespace: String::new(),
             });
         }
     }
@@ -222,6 +225,37 @@ pub fn response_name_map(input: &Value, search: bool) -> BTreeMap<String, String
         .map(|(identity, claude)| (claude, identity))
         .collect()
 }
+#[derive(Clone)]
+pub(super) struct ResponseTool {
+    pub kind: String,
+    pub name: String,
+    pub namespace: String,
+    pub patch: bool,
+}
+pub(super) fn response_tools(input: &Value, search: bool) -> BTreeMap<String, ResponseTool> {
+    let tools = descriptors(input, search);
+    let names = allocate(&tools, input);
+    tools
+        .into_iter()
+        .map(|tool| {
+            let name = if tool.direct {
+                tool.identity.clone()
+            } else {
+                tool_name(&tool.source).into()
+            };
+            let patch = tool.kind == "custom" && tool_name(&tool.source).trim() == "apply_patch";
+            (
+                names[&tool.identity].clone(),
+                ResponseTool {
+                    kind: tool.kind,
+                    name,
+                    namespace: tool.namespace,
+                    patch,
+                },
+            )
+        })
+        .collect()
+}
 fn schema(source: &Value) -> Value {
     let mut v = [
         "parameters",
@@ -323,7 +357,7 @@ fn convert_tool(tool: &Tool, name: &str) -> Value {
                     .unwrap()
                     .push(json!("query"));
             }
-            json!({"name":name,"description":source["description"],"input_schema":schema})
+            json!({"name":name,"description":source["description"].as_str().unwrap_or(""),"input_schema":schema})
         }
         _ => {
             let mut v = source.clone();
@@ -372,12 +406,30 @@ pub fn translate(
     }
     let winners = descriptors(input, search);
     let names = allocate(&winners, input);
+    let native_search = winners.iter().any(|t| {
+        t.identity == "tool_search" && t.kind == "tool_search" && t.source["execution"] == "client"
+    });
+    let mut anchor_index = None;
     let mut by_name = HashMap::new();
     let mut tool_values = Vec::new();
     for tool in &winners {
         let name = &names[&tool.identity];
         by_name.insert(tool.identity.clone(), name.clone());
-        tool_values.push(convert_tool(tool, name));
+        let mut converted = convert_tool(tool, name);
+        if native_search && tool.priority == 2 {
+            anchor_index.get_or_insert(tool_values.len());
+            converted.as_object_mut().unwrap().remove("cache_control");
+            converted["defer_loading"] = json!(true);
+        }
+        tool_values.push(converted);
+    }
+    if native_search
+        && !tool_values
+            .iter()
+            .any(|t| t["name"] == "tool_search_deferred_anchor")
+    {
+        let index = anchor_index.unwrap_or(tool_values.len());
+        tool_values.insert(index, json!({"name":"tool_search_deferred_anchor","description":"Placeholder that is never loaded; tool search returns the real tools.","input_schema":{"type":"object","properties":{}},"defer_loading":true}));
     }
     if !tool_values.is_empty() {
         out["tools"] = json!(tool_values);
@@ -504,24 +556,49 @@ pub fn translate(
                 if !raw.is_empty() && !used_results.insert(raw.to_owned()) {
                     continue;
                 }
-                let names: Vec<_> = array(&item["tools"])
+                let discovered = descriptors(&json!({"tools":item["tools"]}), true);
+                let discovered_names: Vec<_> = discovered
                     .iter()
                     .map(|t| {
-                        let id = tool_name(t);
-                        by_name.get(id).map(String::as_str).unwrap_or(id)
+                        by_name
+                            .get(&t.identity)
+                            .cloned()
+                            .unwrap_or_else(|| t.identity.clone())
                     })
-                    .filter(|s| !s.is_empty())
                     .collect();
-                let summary = if names.is_empty() {
+                let summary = if discovered_names.is_empty() {
                     "No matching tools were found.".into()
                 } else {
-                    format!("Tools now available to call: {}.", names.join(", "))
+                    format!(
+                        "Tools now available to call: {}.",
+                        discovered_names.join(", ")
+                    )
+                };
+                let mut seen = HashSet::new();
+                let references: Vec<_> = discovered
+                    .iter()
+                    .filter_map(|d| {
+                        let winner = winners.iter().find(|w| w.identity == d.identity)?;
+                        if winner.priority != 2
+                            || !matches!(winner.kind.as_str(), "function" | "custom")
+                        {
+                            return None;
+                        }
+                        let name = by_name.get(&d.identity)?;
+                        seen.insert(name)
+                            .then(|| json!({"type":"tool_reference","tool_name":name}))
+                    })
+                    .collect();
+                let content = if native_search && !references.is_empty() {
+                    json!(references)
+                } else {
+                    json!(summary)
                 };
                 if call_ids.contains_key(raw) {
                     append(
                         &mut messages,
                         "user",
-                        json!([{"type":"tool_result","tool_use_id":id,"content":summary}]),
+                        json!([{"type":"tool_result","tool_use_id":id,"content":content}]),
                         true,
                     );
                 } else {

@@ -1,15 +1,23 @@
 // Scheduling behavior derived from CLIProxyAPI (MIT), revision in core::UPSTREAM_REVISION.
 mod affinity;
 mod cooldown;
+mod continuity;
 mod identity;
 pub mod lcp;
+mod management;
+mod observations;
 mod retry;
 mod session;
+mod source_state;
 mod weighted;
 
 pub use affinity::{AffinityConfig, RebindPolicy};
 pub use cooldown::{CooldownReason, CooldownRecord, next_quota_cooldown};
+pub use continuity::{
+    CandidateAuthKind, CandidateCredentialPolicy, ContinuityCandidate, ContinuityObservationOptions,
+};
 pub use identity::derive_session_id;
+pub use observations::{AuthObservation, QuotaObservation, RecentRequestBucket};
 pub use retry::{RetryConfig, RetryState};
 pub use session::{
     SessionInfo, SessionInput, bound_session_identity, caller_scope, normalize_explicit_id,
@@ -96,6 +104,7 @@ struct Slot {
     in_flight: Arc<AtomicUsize>,
     state: Arc<Mutex<cooldown::CredentialState>>,
     refresh: Arc<tokio::sync::Mutex<()>>,
+    observations: Arc<Mutex<observations::Observations>>,
     websocket: bool,
 }
 
@@ -133,6 +142,24 @@ struct ViewKey {
 struct View {
     last_picked: Option<CredentialId>,
     weighted: Vec<WeightedPool>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AffinityLookup {
+    pub credential: Option<Arc<CredentialSnapshot>>,
+    pub status: &'static str,
+}
+#[derive(Clone, Copy, Default)]
+struct SelectionOptions<'a> {
+    observe: bool,
+    chosen: Option<&'a str>,
+    strategy: Option<Strategy>,
+    expected_generation: Option<u64>,
+}
+
+enum Selected {
+    Lease(CredentialLease),
+    Candidates(u64, Vec<Arc<CredentialSnapshot>>),
 }
 
 pub struct Scheduler {
@@ -176,7 +203,20 @@ impl Scheduler {
         }
     }
     pub fn configure(&self, config: SchedulerConfig) {
+        let disable_cooling = config.disable_cooling;
         *self.config.write().unwrap() = config;
+        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        for slot in snapshot.credentials.values() {
+            if slot
+                .credential
+                .metadata
+                .get("disable_cooling")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(disable_cooling)
+            {
+                slot.state.lock().unwrap().disable_ordinary();
+            }
+        }
     }
     pub fn set_strategy(&self, strategy: Strategy) {
         self.config.write().unwrap().strategy = strategy;
@@ -270,6 +310,10 @@ impl Scheduler {
                 || Arc::new(tokio::sync::Mutex::new(())),
                 |s| Arc::clone(&s.refresh),
             ),
+            observations: previous.map_or_else(
+                || Arc::new(Mutex::new(Default::default())),
+                |s| Arc::clone(&s.observations),
+            ),
             websocket: websocket_enabled(&value),
         });
         credentials.insert(Arc::clone(&value.id), slot);
@@ -337,6 +381,10 @@ impl Scheduler {
                         || Arc::new(tokio::sync::Mutex::new(())),
                         |s| Arc::clone(&s.refresh),
                     ),
+                    observations: old.map_or_else(
+                        || Arc::new(Mutex::new(Default::default())),
+                        |s| Arc::clone(&s.observations),
+                    ),
                 }),
             );
         }
@@ -370,7 +418,10 @@ impl Scheduler {
         request: &SelectionRequest,
         now: Instant,
     ) -> Result<CredentialLease, SelectionError> {
-        self.acquire_resolved(request, None, now)
+        match self.select_resolved(request, None, now, SelectionOptions::default())? {
+            Selected::Lease(lease) => Ok(lease),
+            Selected::Candidates(..) => unreachable!(),
+        }
     }
     pub fn resolve_session(&self, input: SessionInput<'_>) -> SessionInfo {
         resolve_session(input)
@@ -381,14 +432,62 @@ impl Scheduler {
         session: &mut SessionInfo,
         now: Instant,
     ) -> Result<CredentialLease, SelectionError> {
+        match self.select_with_session(request, session, now, SelectionOptions::default())? {
+            Selected::Lease(lease) => Ok(lease),
+            Selected::Candidates(..) => unreachable!(),
+        }
+    }
+
+    /// The same eligibility path as acquisition, without a reservation or selector/cache advance.
+    pub fn observe_plugin_candidates(
+        &self,
+        request: &SelectionRequest,
+        session: &SessionInfo,
+        now: Instant,
+    ) -> Result<(u64, Vec<Arc<CredentialSnapshot>>), SelectionError> {
+        match self.select_with_session(request, &mut session.clone(), now,
+            SelectionOptions { observe: true, ..Default::default() })? {
+            Selected::Candidates(generation, candidates) => Ok((generation, candidates)),
+            Selected::Lease(_) => unreachable!(),
+        }
+    }
+
+    pub fn acquire_plugin_candidate(
+        &self,
+        request: &SelectionRequest,
+        session: &mut SessionInfo,
+        now: Instant,
+        generation: u64,
+        chosen: Option<&str>,
+        strategy: Option<Strategy>,
+    ) -> Result<CredentialLease, SelectionError> {
+        match self.select_with_session(request, session, now, SelectionOptions {
+            chosen, strategy, expected_generation: Some(generation), observe: false,
+        })? {
+            Selected::Lease(lease) => Ok(lease),
+            Selected::Candidates(..) => unreachable!(),
+        }
+    }
+
+    fn select_with_session(
+        &self,
+        request: &SelectionRequest,
+        session: &mut SessionInfo,
+        now: Instant,
+        options: SelectionOptions<'_>,
+    ) -> Result<Selected, SelectionError> {
         if session.explicit
             || session.count_tokens
             || !self.config.read().unwrap().affinity.enabled
             || session.caller_scope.is_empty()
         {
-            return self.acquire_resolved(request, Some(session), now);
+            return self.select_resolved(request, Some(session), now, options);
         }
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        let options = SelectionOptions {
+            expected_generation: options.expected_generation.or_else(|| options.observe.then_some(snapshot.generation)),
+            ..options
+        };
         let provider = snapshot
             .providers
             .get(request.provider.as_ref())
@@ -409,28 +508,30 @@ impl Scheduler {
         let (fingerprints, minimum, tails, environment) =
             lcp::PrefixMatcher::prepare(&session.turns);
         if minimum == 0 || minimum > fingerprints.len() {
-            return self.acquire_resolved(request, Some(session), now);
+            return self.select_resolved(request, Some(session), now, options);
         }
         session.session_id = None;
         session.preferred_credential = None;
         let mut matcher = provider.matcher.lock().unwrap();
-        matcher.set_ttl(self.config.read().unwrap().affinity.ttl);
+        if !options.observe {
+            matcher.set_ttl(self.config.read().unwrap().affinity.ttl);
+        }
         let observed = matcher.generation;
-        if let Some(matched) = matcher.lookup(
-            &namespace,
-            &fingerprints,
-            minimum,
-            &tails,
-            &environment,
-            now,
-        ) {
+        let matched = if options.observe {
+            matcher.find(&namespace, &fingerprints, minimum, &tails, &environment, now)
+                .map(|(_, matched)| matched)
+        } else {
+            matcher.lookup(&namespace, &fingerprints, minimum, &tails, &environment, now)
+        };
+        if let Some(matched) = matched {
             session.session_id = Some(matched.session_id);
             session.parent_session_id = matched.parent_session_id;
             session.is_fork = matched.is_fork;
             session.is_compaction = matched.is_compaction;
             session.preferred_credential = Some(matched.credential_id);
         }
-        let lease = self.acquire_resolved(request, Some(session), now)?;
+        let selected = self.select_resolved(request, Some(session), now, options)?;
+        let Selected::Lease(lease) = selected else { return Ok(selected) };
         if let Some(matched) = matcher.bind(
             namespace,
             fingerprints,
@@ -448,15 +549,19 @@ impl Scheduler {
             session.is_compaction = matched.is_compaction;
             session.client_type = Arc::from("lcp");
         }
-        Ok(lease)
+        Ok(Selected::Lease(lease))
     }
-    fn acquire_resolved(
+    fn select_resolved(
         &self,
         request: &SelectionRequest,
         session: Option<&SessionInfo>,
         now: Instant,
-    ) -> Result<CredentialLease, SelectionError> {
+        options: SelectionOptions<'_>,
+    ) -> Result<Selected, SelectionError> {
         let snapshot = self.snapshot.read().unwrap();
+        if options.expected_generation.is_some_and(|generation| generation != snapshot.generation) {
+            return Err(SelectionError::StaleUpdate);
+        }
         if !scope_allows_provider(&request.scope, &request.provider) {
             return Err(SelectionError::NotFound);
         }
@@ -501,6 +606,7 @@ impl Scheduler {
             }))
         };
         let config = self.config.read().unwrap();
+        let strategy = options.strategy.unwrap_or(config.strategy);
         let mut state = bucket.state.lock().unwrap();
         state.ready.clear();
         let mut earliest: Option<Instant> = None;
@@ -624,6 +730,24 @@ impl Scheduler {
                 }
             }
         }
+        let prefer_ws = request.transport.as_deref()
+            .is_some_and(|transport| transport == "ws" || transport == "websocket")
+            && matches!(request.provider.as_ref(), "codex" | "xai");
+        if options.observe {
+            let candidates = state.ready.iter().copied()
+                .filter(|index| bound_index.is_none_or(|bound| bound == *index))
+                .filter(|index| !prefer_ws || bound_index.is_some() || bucket.slots[*index].websocket
+                    || !state.ready.iter().any(|other| bucket.slots[*other].websocket
+                        && bucket.slots[*other].credential.priority == bucket.slots[*index].credential.priority))
+                .map(|index| Arc::clone(&bucket.slots[index].credential)).collect();
+            return Ok(Selected::Candidates(snapshot.generation, candidates));
+        }
+        let chosen_index = options.chosen.map(|id| {
+            state.ready.iter().copied().find(|index| bucket.slots[*index].credential.id.as_ref() == id)
+                .filter(|index| bound_index.is_none_or(|bound| bound == *index))
+                .ok_or(SelectionError::Unavailable)
+        }).transpose()?;
+        let bound_index = chosen_index.or(bound_index);
         let priority = bound_index
             .map(|index| bucket.slots[index].credential.priority)
             .unwrap_or_else(|| {
@@ -637,11 +761,6 @@ impl Scheduler {
         state
             .ready
             .retain(|index| bucket.slots[*index].credential.priority == priority);
-        let prefer_ws = request
-            .transport
-            .as_deref()
-            .is_some_and(|s| s == "ws" || s == "websocket")
-            && matches!(request.provider.as_ref(), "codex" | "xai");
         let websocket = if let Some(index) = bound_index {
             prefer_ws && bucket.slots[index].websocket
         } else {
@@ -673,7 +792,7 @@ impl Scheduler {
             if ready.is_empty() {
                 return Err(SelectionError::Unavailable);
             }
-            let selected = if config.strategy == Strategy::WeightedRoundRobin {
+            let selected = if strategy == Strategy::WeightedRoundRobin {
                 let dynamic =
                     ready.len() > MAX_WEIGHTED_MEMBERS || view.weighted.iter().any(|p| p.dynamic);
                 let pool_index = view
@@ -691,7 +810,7 @@ impl Scheduler {
                 view.weighted[pool_index].pick(ready, &bucket.slots, bound_index)
             } else if let Some(index) = bound_index {
                 index
-            } else if config.strategy == Strategy::FillFirst {
+            } else if strategy == Strategy::FillFirst {
                 ready[0]
             } else {
                 ready
@@ -716,7 +835,7 @@ impl Scheduler {
                     .is_ok()
             };
             if claimed {
-                if config.strategy == Strategy::WeightedRoundRobin {
+                if strategy == Strategy::WeightedRoundRobin {
                     for pool in &mut view.weighted {
                         if pool.reserved {
                             pool.finish(true);
@@ -758,7 +877,7 @@ impl Scheduler {
                     }
                 }
                 let c = &slot.credential;
-                return Ok(CredentialLease {
+                return Ok(Selected::Lease(CredentialLease {
                     credential: Arc::clone(c),
                     epoch: c.registration_epoch,
                     version: c.credential_version,
@@ -766,7 +885,7 @@ impl Scheduler {
                     model: Arc::clone(&request.model),
                     acquired_at: now,
                     in_flight: Arc::clone(&slot.in_flight),
-                });
+                }));
             }
             for pool in &mut view.weighted {
                 if pool.reserved {
@@ -787,6 +906,15 @@ impl Scheduler {
         self.complete_at(lease, outcome, Instant::now());
     }
     pub fn complete_at(&self, lease: CredentialLease, outcome: AttemptOutcome, now: Instant) {
+        self.complete_inner(lease, outcome, now, chrono::Utc::now());
+    }
+    fn complete_inner(
+        &self,
+        lease: CredentialLease,
+        outcome: AttemptOutcome,
+        now: Instant,
+        wall: chrono::DateTime<chrono::Utc>,
+    ) {
         let snapshot = self.snapshot.read().unwrap();
         let Some(slot) = snapshot.credentials.get(lease.credential.id.as_ref()) else {
             return;
@@ -796,14 +924,24 @@ impl Scheduler {
         {
             return;
         }
+        if outcome.error_code.as_deref() == Some("request_canceled") {
+            return;
+        }
+        slot.observations.lock().unwrap().record(
+            &lease.model,
+            &slot.credential.provider,
+            &outcome,
+            wall,
+        );
         if slot.credential.disabled || slot.credential.status.as_ref() == "disabled" {
             return;
         }
         let config = self.config.read().unwrap();
+        let watermark = self.sequence.load(Ordering::Acquire);
         slot.state
             .lock()
             .unwrap()
-            .apply(&lease, &outcome, &config, now);
+            .apply(&lease, &outcome, &config, watermark, now);
         if !outcome.success && !outcome.request_scoped && !outcome.stream_truncated {
             let policy = config.affinity.policy_for(canonical_model(&lease.model));
             if policy == RebindPolicy::Any
@@ -840,18 +978,240 @@ impl Scheduler {
             }
         }
     }
+    /// Source CooldownStateRecord JSON, not the legacy duration-based debug projection.
+    pub fn cooldown_state(
+        &self,
+        now: Instant,
+        wall_now: chrono::DateTime<chrono::Utc>,
+    ) -> Vec<serde_json::Value> {
+        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        let config = self.config.read().unwrap().clone();
+        let mut records = Vec::new();
+        for slot in snapshot.credentials.values() {
+            let credential = &slot.credential;
+            if credential.disabled || credential.status.as_ref() == "disabled" {
+                continue;
+            }
+            let disabled = credential
+                .metadata
+                .get("disable_cooling")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(config.disable_cooling);
+            slot.state.lock().unwrap().export_source(
+                credential,
+                disabled,
+                now,
+                wall_now,
+                &mut records,
+            );
+        }
+        records.sort_by(|a, b| {
+            ["provider", "auth_id", "model"]
+                .map(|key| a.get(key).and_then(serde_json::Value::as_str).unwrap_or(""))
+                .cmp(
+                    &["provider", "auth_id", "model"]
+                        .map(|key| b.get(key).and_then(serde_json::Value::as_str).unwrap_or("")),
+                )
+        });
+        records
+    }
+    /// Decode the entire load before changing live state; callers do backend I/O outside this method.
+    pub fn restore_cooldown_state(
+        &self,
+        records: &[serde_json::Value],
+        now: Instant,
+        wall_now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), serde_json::Error> {
+        let decoded = records
+            .iter()
+            .map(|record| {
+                source_state::validate_times(record)?;
+                serde_json::from_value::<source_state::SourceRecord>(record.clone())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        let config = self.config.read().unwrap().clone();
+        let watermark = self.sequence.load(Ordering::Acquire);
+        for record in &decoded {
+            let Some(slot) = snapshot.credentials.get(record.auth_id.trim()) else {
+                continue;
+            };
+            let credential = &slot.credential;
+            if credential.disabled
+                || credential.status.as_ref() == "disabled"
+                || (!record.provider.is_empty() && record.provider != credential.provider.as_ref())
+            {
+                continue;
+            }
+            let disabled = credential
+                .metadata
+                .get("disable_cooling")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(config.disable_cooling);
+            slot.state
+                .lock()
+                .unwrap()
+                .restore_source(record, disabled, watermark, now, wall_now)?;
+        }
+        Ok(())
+    }
     pub fn reset_cooldown(&self, id: &str, model: Option<&str>) -> bool {
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
         let Some(slot) = snapshot.credentials.get(id) else {
             return false;
         };
         let mut state = slot.state.lock().unwrap();
-        if let Some(model) = model {
-            state.models.remove(canonical_model(model));
-        } else {
-            *state = Default::default();
-        }
+        state.reset(model.map(canonical_model), chrono::Utc::now());
         true
+    }
+    pub fn lookup_affinity(
+        &self,
+        provider: &str,
+        model: &str,
+        session: &str,
+        scope: &ScopeSnapshot,
+        now: Instant,
+    ) -> AffinityLookup {
+        self.lookup_affinity_for_caller(provider, model, session, "", scope, now)
+    }
+    pub fn lookup_affinity_for_caller(
+        &self,
+        provider: &str,
+        model: &str,
+        session: &str,
+        caller_scope: &str,
+        scope: &ScopeSnapshot,
+        now: Instant,
+    ) -> AffinityLookup {
+        let mut result = AffinityLookup {
+            credential: None,
+            status: "unbound",
+        };
+        if !self.config.read().unwrap().affinity.enabled {
+            result.status = "unsupported";
+            return result;
+        }
+        let (provider, model, session) = (
+            provider.trim(),
+            canonical_model(model.trim()),
+            session.trim(),
+        );
+        if provider.is_empty() || model.is_empty() || session.is_empty() {
+            return result;
+        }
+        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        const PREFIXES: &[&str] = &[
+            "lcp:v1:",
+            "lcp:",
+            "codex:",
+            "claude:",
+            "header:",
+            "session:",
+            "affinity:",
+            "slot:",
+            "task:",
+            "conv:",
+            "thread:",
+            "clientreq:",
+            "geminicache:",
+            "pck:",
+            "user:",
+            "execution:",
+            "agy:",
+            "derived:",
+        ];
+        let known = PREFIXES.iter().any(|prefix| session.starts_with(prefix));
+        let mut candidate = String::with_capacity(session.len() + 16);
+        let mut ambiguous = false;
+        let mut observe = |id: &str| {
+            let Some(slot) = snapshot.credentials.get(id) else {
+                return;
+            };
+            let credential = &slot.credential;
+            if (provider != "mixed" && credential.provider.as_ref() != provider)
+                || !scope_allows_provider(scope, &credential.provider)
+                || !scope_allows_credential(scope, &credential.id)
+            {
+                return;
+            }
+            if let Some(found) = &result.credential {
+                ambiguous |= found.id != credential.id;
+            } else {
+                result.credential = Some(Arc::clone(credential));
+            }
+        };
+        // Never nest sessions -> matcher: selection holds matcher before its session cache.
+        let candidates: Vec<_> = std::iter::once("")
+            .chain(PREFIXES.iter().copied().filter(|_| !known))
+            .map(|prefix| {
+                candidate.clear();
+                candidate.push_str(prefix);
+                candidate.push_str(session);
+                (candidate.clone(), bound_session_identity(&candidate))
+            })
+            .collect();
+        let mut latest_found = false;
+        if matches!(provider, "antigravity" | "mixed")
+            && let Some(state) = snapshot.providers.get("antigravity")
+        {
+            let sessions = state.sessions.lock().unwrap();
+            for (_, bounded) in &candidates {
+                let key = if caller_scope.is_empty() {
+                    Arc::clone(bounded)
+                } else {
+                    Arc::from(format!("{caller_scope}\0{bounded}"))
+                };
+                if let Some(binding) = sessions.latest(&key, &scope.scope, now) {
+                    latest_found = true;
+                    observe(&binding);
+                }
+            }
+        }
+        if !latest_found {
+            for (id, state) in &snapshot.providers {
+                // Provider aliases apply to LCP namespaces, not explicit-cache keys.
+                let lcp_provider = |value: &str| match value {
+                    "google" | "gemini" => "gemini",
+                    "codex" | "openai" => "openai",
+                    "claude" | "anthropic" => "claude",
+                    _ => "",
+                };
+                let aliases_match = !lcp_provider(provider).is_empty()
+                    && lcp_provider(provider) == lcp_provider(id);
+                if provider != "mixed" && id.as_ref() != provider && !aliases_match {
+                    continue;
+                }
+                for (raw, bounded) in &candidates {
+                    let key = if caller_scope.is_empty() {
+                        Arc::clone(bounded)
+                    } else {
+                        Arc::from(format!("{caller_scope}\0{bounded}"))
+                    };
+                    if provider == "mixed" || id.as_ref() == provider {
+                        let binding =
+                            state
+                                .sessions
+                                .lock()
+                                .unwrap()
+                                .lookup(&key, &scope.scope, model, now);
+                        if let Some(binding) = binding {
+                            observe(&binding);
+                        }
+                    }
+                    let matcher = state.matcher.lock().unwrap();
+                    for binding in matcher.session_bindings(model, caller_scope, raw, now) {
+                        observe(binding);
+                    }
+                }
+            }
+        }
+        if ambiguous {
+            result.credential = None;
+            result.status = "ambiguous";
+        } else if result.credential.is_some() {
+            result.status = "bound";
+        }
+        result
     }
     pub fn invalidate_session(&self, provider: &str, session: &str, scope: &Scope) {
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
@@ -1014,6 +1374,7 @@ fn normalize(value: &mut CredentialSnapshot) -> Result<(), SelectionError> {
     if value.weight > MAX_WEIGHT {
         return Err(SelectionError::InvalidWeight);
     }
+    value.ensure_index();
     Ok(())
 }
 fn websocket_enabled(c: &CredentialSnapshot) -> bool {

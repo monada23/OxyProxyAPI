@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "input": "{\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"first\",\"text\":\"second\"}]}]},\"request\":{\"contents\":[]}}",
+      "output": {
+        "request": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "first",
+                  "text": "second"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "input": "{\"request\":{\"continuationToken\":\"first\",\"continuationToken\":\"second\"},\"request\":{\"continuationToken\":\"last\"}}",
+      "output": {
+        "request": {
+          "continuationToken": "first"
+        }
+      }
+    },
+    {
+      "input": "{\"request\":{\"\\u0063ontents\":[{\"parts\":[{\"text\":\"escaped\"}]}],\"contents\":[]},\"n\":0.12345678901234567890123456789}",
+      "output": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "escaped"
+                }
+              ]
+            }
+          ]
+        },
+        "n": 0.12345678901234567890123456789
+      }
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

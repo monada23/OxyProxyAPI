@@ -1,0 +1,190 @@
+{
+  "chunks": null,
+  "format": "openai-response",
+  "name": "patch",
+  "outbound_body": {
+    "model": "muse-ember-1.0",
+    "input": [
+      {
+        "type": "message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "edit"
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "type": "function",
+        "name": "apply_patch",
+        "description": "Patch files.\n\nCall this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "string",
+              "description": "The complete apply_patch patch text."
+            }
+          },
+          "required": [
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      },
+      {
+        "type": "namespace",
+        "name": "muse",
+        "description": "Muse Code tool set.",
+        "tools": [
+          {
+            "type": "function",
+            "name": "submit_reminder_decision",
+            "description": "Submit this reminder child's explicit decision.",
+            "parameters": {
+              "additionalProperties": false,
+              "properties": {
+                "advisory_text": {
+                  "description": "Short text to deliver to the main agent when reminding.",
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "confidence": {
+                  "description": "Confidence in the decision.",
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high"
+                  ],
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "decision": {
+                  "enum": [
+                    "remind",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "priority": {
+                  "description": "Requested reminder priority.",
+                  "enum": [
+                    "low",
+                    "normal",
+                    "high"
+                  ],
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "reason": {
+                  "description": "Brief reason for reminding or staying silent.",
+                  "type": "string"
+                },
+                "skill_id": {
+                  "description": "The listed skill id to remind when needs_reminder is true.",
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "visible_for_steps": {
+                  "description": "Requested ephemeral visibility length in main model steps.",
+                  "maximum": 8,
+                  "minimum": 1,
+                  "type": [
+                    "null",
+                    "integer"
+                  ]
+                }
+              },
+              "required": [
+                "advisory_text",
+                "confidence",
+                "decision",
+                "priority",
+                "reason",
+                "skill_id",
+                "visible_for_steps"
+              ],
+              "type": "object"
+            },
+            "strict": true
+          }
+        ]
+      }
+    ],
+    "stream": true,
+    "store": false,
+    "parallel_tool_calls": true,
+    "include": [
+      "reasoning.encrypted_content"
+    ],
+    "instructions": ""
+  },
+  "outbound_headers": {
+    "Accept": [
+      "text/event-stream"
+    ],
+    "Accept-Encoding": [
+      "gzip"
+    ],
+    "Authorization": [
+      "Bearer fixture-key"
+    ],
+    "Cache-Control": [
+      "no-cache"
+    ],
+    "Content-Length": [
+      "2257"
+    ],
+    "Content-Type": [
+      "application/json"
+    ],
+    "User-Agent": [
+      "muse-build/1.4.14 (non-interactive; macos-aarch64; build dec7d7497fecdad135ec5835a8161dbc92e55b58)"
+    ],
+    "X-Client-Id": [
+      "tbh:exec"
+    ],
+    "X-Meta-Ai-Gateway-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Agent-Role": [
+      "main"
+    ],
+    "X-Tbh-Root-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Session-Id": [
+      "\u003csession\u003e"
+    ],
+    "X-Tbh-Thread-Id": [
+      "\u003csession\u003e"
+    ]
+  },
+  "output": "{\"id\":\"resp_patch\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"type\":\"custom_tool_call\",\"id\":\"item_patch\",\"call_id\":\"call_patch\",\"name\":\"apply_patch\",\"input\":\"*** Begin Patch\\n*** End Patch\"}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2,\"output_tokens_details\":{\"reasoning_tokens\":0},\"input_tokens_details\":{\"cached_tokens\":0}}}",
+  "request": {
+    "model": "muse-ember-1.0",
+    "input": "edit",
+    "tools": [
+      {
+        "type": "custom",
+        "name": "apply_patch",
+        "description": "Patch files."
+      }
+    ]
+  },
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "stream": false,
+  "upstream_body": "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_patch\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"muse-ember-1.0\",\"output\":[{\"type\":\"function_call\",\"id\":\"item_patch\",\"call_id\":\"call_patch\",\"name\":\"apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"*** Begin Patch\\\\n*** End Patch\\\"}\"}],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n",
+  "upstream_status": 200
+}

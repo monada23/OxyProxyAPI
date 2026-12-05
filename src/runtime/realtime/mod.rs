@@ -121,3 +121,8 @@ impl ClientSecrets {
             .clear();
     }
 }
+
+pub fn selection_model(model: &str) -> String {
+    let model = model.trim(); let lower = model.to_ascii_lowercase();
+    if lower.is_empty() || lower == "gpt-realtime" || lower.starts_with("gpt-realtime-") || lower.contains("realtime-preview") { "gpt-live-1-codex".into() } else { model.into() }
+}

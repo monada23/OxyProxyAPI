@@ -1,0 +1,1951 @@
+{
+  "cases": [
+    {
+      "error": "",
+      "name": "valid_patch",
+      "output": [
+        {
+          "type": "response.output_item.added",
+          "output_index": 0,
+          "sequence_number": 1,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "namespace": "n",
+            "input": ""
+          }
+        },
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "i",
+          "call_id": "c",
+          "output_index": 0,
+          "sequence_number": 2,
+          "input": "p"
+        },
+        {
+          "type": "response.output_item.done",
+          "output_index": 0,
+          "sequence_number": 3,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "namespace": "n",
+            "input": "p"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 21,
+          "response": {
+            "id": "r",
+            "object": "response",
+            "status": "completed",
+            "output": [
+              {
+                "type": "custom_tool_call",
+                "id": "i",
+                "call_id": "c",
+                "name": "apply_patch",
+                "namespace": "n",
+                "input": "p"
+              }
+            ]
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "patch_then_ordinary",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"arguments\":\"{\\\"name\\\":\\\"lookup\\\",\\\"arguments\\\":{\\\"q\\\":\\\"x\\\"}}\"}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"lookup\\\",\\\"arguments\\\":{\\\"q\\\":\\\"x\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "ordinary_then_patch",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"arguments\":\"{\\\"name\\\":\\\"lookup\\\",\\\"arguments\\\":{\\\"q\\\":\\\"x\\\"}}\"}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "conflicting_inputs",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"q\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "malformed_delta",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"i\",\"delta\":\"{\"}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "missing_arguments",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\"}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "bad_patch_wrapper",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\",\\\"extra\\\":true}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "unfinished_dispatcher",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "completed_patch_without_response",
+      "output": [
+        {
+          "type": "response.output_item.added",
+          "output_index": 0,
+          "sequence_number": 1,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "namespace": "n",
+            "input": ""
+          }
+        },
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "i",
+          "call_id": "c",
+          "output_index": 0,
+          "sequence_number": 2,
+          "input": "p"
+        },
+        {
+          "type": "response.output_item.done",
+          "output_index": 0,
+          "sequence_number": 3,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "namespace": "n",
+            "input": "p"
+          }
+        },
+        {
+          "type": "response.failed",
+          "sequence_number": 4,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "premature_sentinel",
+      "output": [
+        {
+          "type": "response.output_item.added",
+          "output_index": 0,
+          "sequence_number": 1,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "namespace": "n",
+            "input": ""
+          }
+        },
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "i",
+          "call_id": "c",
+          "output_index": 0,
+          "sequence_number": 2,
+          "input": "p"
+        },
+        {
+          "type": "response.output_item.done",
+          "output_index": 0,
+          "sequence_number": 3,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "namespace": "n",
+            "input": "p"
+          }
+        },
+        {
+          "type": "response.failed",
+          "sequence_number": 4,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}}",
+        "[DONE]"
+      ]
+    },
+    {
+      "error": "",
+      "name": "ordinary_child",
+      "output": [
+        {
+          "type": "response.output_item.added",
+          "output_index": 0,
+          "item": {
+            "type": "function_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "lookup",
+            "arguments": "",
+            "namespace": "n"
+          }
+        },
+        {
+          "type": "response.output_item.done",
+          "output_index": 0,
+          "item": {
+            "type": "function_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "lookup",
+            "arguments": "{\"q\":\"x\"}",
+            "namespace": "n"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 20,
+          "response": {
+            "id": "r",
+            "object": "response",
+            "status": "completed",
+            "output": [
+              {
+                "type": "function_call",
+                "id": "i",
+                "call_id": "c",
+                "name": "lookup",
+                "arguments": "{\"q\":\"x\"}",
+                "namespace": "n"
+              }
+            ]
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"lookup\\\",\\\"arguments\\\":{\\\"q\\\":\\\"x\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "",
+      "name": "late_identity",
+      "output": [
+        {
+          "type": "response.output_item.added",
+          "output_index": 0,
+          "sequence_number": 1,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "name": "apply_patch",
+            "namespace": "n",
+            "call_id": "c",
+            "input": ""
+          }
+        },
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "i",
+          "call_id": "c",
+          "output_index": 0,
+          "sequence_number": 2,
+          "input": "p"
+        },
+        {
+          "type": "response.output_item.done",
+          "output_index": 0,
+          "sequence_number": 3,
+          "item": {
+            "type": "custom_tool_call",
+            "id": "i",
+            "call_id": "c",
+            "name": "apply_patch",
+            "namespace": "n",
+            "input": "p"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 21,
+          "response": {
+            "id": "r",
+            "object": "response",
+            "status": "completed",
+            "output": [
+              {
+                "type": "custom_tool_call",
+                "id": "i",
+                "call_id": "c",
+                "name": "apply_patch",
+                "namespace": "n",
+                "input": "p"
+              }
+            ]
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\"}}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"i\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    },
+    {
+      "error": "Invalid apply_patch tool arguments received from upstream.",
+      "name": "identity_conflict",
+      "output": [
+        {
+          "type": "response.failed",
+          "sequence_number": 1,
+          "response": {
+            "id": "",
+            "object": "response",
+            "status": "failed",
+            "error": {
+              "type": "server_error",
+              "code": "invalid_tool_arguments",
+              "message": "Invalid apply_patch tool arguments received from upstream.",
+              "param": null
+            }
+          }
+        }
+      ],
+      "upstream": [
+        "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"\"}}",
+        "{\"type\":\"response.function_call_arguments.done\",\"item_id\":\"different\",\"call_id\":\"c\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}",
+        "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"i\",\"call_id\":\"c\",\"name\":\"n\",\"arguments\":\"{\\\"name\\\":\\\"apply_patch\\\",\\\"arguments\\\":{\\\"input\\\":\\\"p\\\"}}\"}}",
+        "{\"type\":\"response.completed\",\"sequence_number\":20,\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}}"
+      ]
+    }
+  ],
+  "request": {
+    "input": [],
+    "model": "grok-4.6",
+    "tools": [
+      {
+        "name": "n",
+        "tools": [
+          {
+            "name": "apply_patch",
+            "type": "custom"
+          },
+          {
+            "name": "lookup",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          }
+        ],
+        "type": "namespace"
+      },
+      {
+        "name": "pad_0",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_1",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_2",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_3",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_4",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_5",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_6",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_7",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_8",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_9",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_10",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_11",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_12",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_13",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_14",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_15",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_16",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_17",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_18",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_19",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_20",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_21",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_22",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_23",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_24",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_25",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_26",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_27",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_28",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_29",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_30",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_31",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_32",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_33",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_34",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_35",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_36",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_37",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_38",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_39",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_40",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_41",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_42",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_43",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_44",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_45",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_46",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_47",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_48",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_49",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_50",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_51",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_52",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_53",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_54",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_55",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_56",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_57",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_58",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_59",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_60",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_61",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_62",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_63",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_64",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_65",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_66",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_67",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_68",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_69",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_70",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_71",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_72",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_73",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_74",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_75",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_76",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_77",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_78",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_79",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_80",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_81",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_82",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_83",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_84",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_85",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_86",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_87",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_88",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_89",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_90",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_91",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_92",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_93",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_94",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_95",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_96",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_97",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_98",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_99",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_100",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_101",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_102",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_103",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_104",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_105",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_106",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_107",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_108",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_109",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_110",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_111",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_112",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_113",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_114",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_115",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_116",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_117",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_118",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_119",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_120",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_121",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_122",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_123",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_124",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_125",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_126",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_127",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_128",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_129",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_130",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_131",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_132",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_133",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_134",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_135",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_136",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_137",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_138",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_139",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_140",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_141",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_142",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_143",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_144",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_145",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_146",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_147",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_148",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_149",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_150",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_151",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_152",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_153",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_154",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_155",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_156",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_157",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_158",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_159",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_160",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_161",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_162",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_163",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_164",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_165",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_166",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_167",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_168",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_169",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_170",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_171",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_172",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_173",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_174",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_175",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_176",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_177",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_178",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_179",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_180",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_181",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_182",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_183",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_184",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_185",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_186",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_187",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_188",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_189",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_190",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_191",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_192",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_193",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_194",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_195",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_196",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_197",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_198",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_199",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      },
+      {
+        "name": "pad_200",
+        "parameters": {
+          "type": "object"
+        },
+        "type": "function"
+      }
+    ]
+  },
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

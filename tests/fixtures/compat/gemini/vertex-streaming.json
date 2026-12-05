@@ -1,0 +1,4534 @@
+{
+  "assemblers": [
+    {
+      "accepts": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "chunks": [
+        {
+          "name": "complex_tool",
+          "partialArgs": [
+            {
+              "jsonPath": "$.query",
+              "stringValue": "line1\n\"quoted\"\\slash\t",
+              "willContinue": true
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.query",
+              "stringValue": "end",
+              "willContinue": true
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.query"
+            },
+            {
+              "jsonPath": "$.count",
+              "numberValue": 0
+            },
+            {
+              "jsonPath": "$.enabled",
+              "boolValue": false
+            },
+            {
+              "jsonPath": "$.optional",
+              "nullValue": "NULL_VALUE"
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.nested.items[0].label",
+              "stringValue": "first",
+              "willContinue": true
+            },
+            {
+              "jsonPath": "$.nested.items[0].score",
+              "numberValue": 1.5
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.nested.items[0].label"
+            },
+            {
+              "jsonPath": "$.nested.items[1].label",
+              "stringValue": "second"
+            },
+            {
+              "jsonPath": "$.nested.items[1].active",
+              "boolValue": true
+            }
+          ],
+          "willContinue": true
+        },
+        {}
+      ],
+      "deltas": [
+        "{\"query\":\"line1\\n\\\"quoted\\\"\\\\slash\\t",
+        "end",
+        "\",\"count\":0,\"enabled\":false,\"optional\":null",
+        ",\"nested\":{\"items\":[{\"label\":\"first",
+        "\",\"score\":1.5",
+        "},{\"label\":\"second\",\"active\":true}]}}"
+      ],
+      "done": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "full": "{\"query\":\"line1\\n\\\"quoted\\\"\\\\slash\\tend\",\"count\":0,\"enabled\":false,\"optional\":null,\"nested\":{\"items\":[{\"label\":\"first\",\"score\":1.5},{\"label\":\"second\",\"active\":true}]}}",
+      "name": "complex",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"complex_tool\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.query\",\n            \"stringValue\": \"line1\\n\\\"quoted\\\"\\\\slash\\t\",\n            \"willContinue\": true\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.query\",\n            \"stringValue\": \"end\",\n            \"willContinue\": true\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.query\"\n          },\n          {\n            \"jsonPath\": \"$.count\",\n            \"numberValue\": 0\n          },\n          {\n            \"jsonPath\": \"$.enabled\",\n            \"boolValue\": false\n          },\n          {\n            \"jsonPath\": \"$.optional\",\n            \"nullValue\": \"NULL_VALUE\"\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.nested.items[0].label\",\n            \"stringValue\": \"first\",\n            \"willContinue\": true\n          },\n          {\n            \"jsonPath\": \"$.nested.items[0].score\",\n            \"numberValue\": 1.5\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.nested.items[0].label\"\n          },\n          {\n            \"jsonPath\": \"$.nested.items[1].label\",\n            \"stringValue\": \"second\"\n          },\n          {\n            \"jsonPath\": \"$.nested.items[1].active\",\n            \"boolValue\": true\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{}"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.a",
+              "stringValue": "A",
+              "willContinue": true
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.b",
+              "stringValue": "B",
+              "willContinue": true
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.b",
+              "stringValue": "C",
+              "willContinue": false
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.a",
+              "stringValue": "D",
+              "willContinue": false
+            }
+          ],
+          "willContinue": true
+        },
+        {}
+      ],
+      "deltas": [
+        "{\"a\":\"A",
+        "",
+        "",
+        "D\",\"b\":\"BC\"",
+        "}"
+      ],
+      "done": [
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "full": "{\"a\":\"AD\",\"b\":\"BC\"}",
+      "name": "interleaved",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.a\",\n            \"stringValue\": \"A\",\n            \"willContinue\": true\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.b\",\n            \"stringValue\": \"B\",\n            \"willContinue\": true\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.b\",\n            \"stringValue\": \"C\",\n            \"willContinue\": false\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.a\",\n            \"stringValue\": \"D\",\n            \"willContinue\": false\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{}"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.a.x",
+              "numberValue": 1
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.b",
+              "numberValue": 2
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.a.y",
+              "numberValue": 3
+            }
+          ],
+          "willContinue": true
+        },
+        {}
+      ],
+      "deltas": [
+        "{\"a\":{\"x\":1",
+        "",
+        ",\"y\":3",
+        "},\"b\":2}"
+      ],
+      "done": [
+        false,
+        false,
+        false,
+        true
+      ],
+      "full": "{\"a\":{\"x\":1,\"y\":3},\"b\":2}",
+      "name": "ancestor",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.a.x\",\n            \"numberValue\": 1\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.b\",\n            \"numberValue\": 2\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.a.y\",\n            \"numberValue\": 3\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{}"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true,
+        true,
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.items[1]",
+              "numberValue": 2
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.items[0]",
+              "numberValue": 1
+            }
+          ],
+          "willContinue": true
+        },
+        {}
+      ],
+      "deltas": [
+        "{\"items\":[",
+        "1,2",
+        "]}"
+      ],
+      "done": [
+        false,
+        false,
+        true
+      ],
+      "full": "{\"items\":[1,2]}",
+      "name": "reverse-array",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.items[1]\",\n            \"numberValue\": 2\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.items[0]\",\n            \"numberValue\": 1\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{}"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true,
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.items[2]",
+              "numberValue": 3
+            }
+          ],
+          "willContinue": true
+        },
+        {}
+      ],
+      "deltas": [
+        "{\"items\":[",
+        "null,null,3]}"
+      ],
+      "done": [
+        false,
+        true
+      ],
+      "full": "{\"items\":[null,null,3]}",
+      "name": "sparse",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.items[2]\",\n            \"numberValue\": 3\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{}"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$['\\u0061']",
+              "numberValue": 1
+            },
+            {
+              "jsonPath": "$[\"\\uD83D\\uDE00\"]",
+              "stringValue": "smile"
+            },
+            {
+              "jsonPath": "$['k\\'ey\\\\name']",
+              "boolValue": true
+            }
+          ],
+          "willContinue": false
+        }
+      ],
+      "deltas": [
+        "{\"a\":1,\"😀\":\"smile\",\"k'ey\\\\name\":true}"
+      ],
+      "done": [
+        true
+      ],
+      "full": "{\"a\":1,\"😀\":\"smile\",\"k'ey\\\\name\":true}",
+      "name": "quoted",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$['\\\\u0061']\",\n            \"numberValue\": 1\n          },\n          {\n            \"jsonPath\": \"$[\\\"\\\\uD83D\\\\uDE00\\\"]\",\n            \"stringValue\": \"smile\"\n          },\n          {\n            \"jsonPath\": \"$['k\\\\'ey\\\\\\\\name']\",\n            \"boolValue\": true\n          }\n        ],\n        \"willContinue\": false\n      }"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "willContinue": false
+        }
+      ],
+      "deltas": [
+        "{}"
+      ],
+      "done": [
+        true
+      ],
+      "full": "{}",
+      "name": "parameterless",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"willContinue\": false\n      }"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "args": {
+            "city": "Paris"
+          },
+          "partialArgs": []
+        }
+      ],
+      "deltas": [
+        "{\n          \"city\": \"Paris\"\n        }"
+      ],
+      "done": [
+        true
+      ],
+      "full": "{\n          \"city\": \"Paris\"\n        }",
+      "name": "empty-partials-fallback",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"args\": {\n          \"city\": \"Paris\"\n        },\n        \"partialArgs\": []\n      }"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.value",
+              "numberValue": "1.2300e+02"
+            },
+            {
+              "jsonPath": "$[\"😀\"]",
+              "stringValue": "你好\n\u0001"
+            }
+          ]
+        }
+      ],
+      "deltas": [
+        "{\"value\":1.2300e+02,\"😀\":\"你好\\n\\u0001\"}"
+      ],
+      "done": [
+        true
+      ],
+      "full": "{\"value\":1.2300e+02,\"😀\":\"你好\\n\\u0001\"}",
+      "name": "lexical-numbers",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.value\",\n            \"numberValue\": \"1.2300e+02\"\n          },\n          {\n            \"jsonPath\": \"$[\\\"😀\\\"]\",\n            \"stringValue\": \"你好\\n\\u0001\"\n          }\n        ]\n      }"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true,
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.reason",
+              "stringValue": "placeholder"
+            },
+            {
+              "jsonPath": "$._",
+              "boolValue": true
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.city",
+              "stringValue": "London"
+            }
+          ],
+          "willContinue": false
+        }
+      ],
+      "deltas": [
+        "",
+        "{}"
+      ],
+      "done": [
+        false,
+        true
+      ],
+      "full": "{}",
+      "name": "closed-empty",
+      "original": {
+        "tools": [
+          {
+            "name": "fn",
+            "input_schema": {
+              "type": "object",
+              "additionalProperties": false
+            }
+          }
+        ]
+      },
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.reason\",\n            \"stringValue\": \"placeholder\"\n          },\n          {\n            \"jsonPath\": \"$._\",\n            \"boolValue\": true\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.city\",\n            \"stringValue\": \"London\"\n          }\n        ],\n        \"willContinue\": false\n      }"
+      ],
+      "translated": {
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "parametersJsonSchema": {
+                  "type": "object",
+                  "properties": {
+                    "_": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "_"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "accepts": [
+        true,
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.reason",
+              "stringValue": "placeholder"
+            },
+            {
+              "jsonPath": "$._",
+              "boolValue": true
+            }
+          ],
+          "willContinue": true
+        },
+        {
+          "partialArgs": [
+            {
+              "jsonPath": "$.city",
+              "stringValue": "London"
+            }
+          ],
+          "willContinue": false
+        }
+      ],
+      "deltas": [
+        "{\"_\":true",
+        ",\"city\":\"London\"}"
+      ],
+      "done": [
+        false,
+        true
+      ],
+      "full": "{\"_\":true,\"city\":\"London\"}",
+      "name": "injected-reason",
+      "original": {
+        "tools": [
+          {
+            "name": "fn",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.reason\",\n            \"stringValue\": \"placeholder\"\n          },\n          {\n            \"jsonPath\": \"$._\",\n            \"boolValue\": true\n          }\n        ],\n        \"willContinue\": true\n      }",
+        "{\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.city\",\n            \"stringValue\": \"London\"\n          }\n        ],\n        \"willContinue\": false\n      }"
+      ],
+      "translated": {
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "parametersJsonSchema": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reason"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "accepts": [
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.items[1024]",
+              "numberValue": 3
+            }
+          ]
+        }
+      ],
+      "deltas": [
+        "{\"items\":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3]}"
+      ],
+      "done": [
+        true
+      ],
+      "full": "{\"items\":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3]}",
+      "name": "max-array-index",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.items[1024]\",\n            \"numberValue\": 3\n          }\n        ]\n      }"
+      ],
+      "translated": null
+    },
+    {
+      "accepts": [
+        true
+      ],
+      "chunks": [
+        {
+          "name": "fn",
+          "partialArgs": [
+            {
+              "jsonPath": "$.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a",
+              "boolValue": true
+            }
+          ]
+        }
+      ],
+      "deltas": [
+        "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":true}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+      ],
+      "done": [
+        true
+      ],
+      "full": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":true}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+      "name": "max-depth",
+      "original": null,
+      "raw_chunks": [
+        "{\n        \"name\": \"fn\",\n        \"partialArgs\": [\n          {\n            \"jsonPath\": \"$.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a\",\n            \"boolValue\": true\n          }\n        ]\n      }"
+      ],
+      "translated": null
+    }
+  ],
+  "interaction_replays": [
+    {
+      "name": "pending-next",
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": [
+          {
+            "type": "thought",
+            "signature": "sig-one"
+          },
+          {
+            "type": "function_call",
+            "id": "one",
+            "name": "fn",
+            "arguments": {}
+          }
+        ]
+      },
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {},
+                    "id": "one"
+                  },
+                  "thoughtSignature": "sig-one"
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    },
+    {
+      "name": "pending-replacement",
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": [
+          {
+            "type": "thought",
+            "signature": "sig-one"
+          },
+          {
+            "type": "thought",
+            "signature": "sig-two"
+          },
+          {
+            "type": "function_call",
+            "id": "one",
+            "name": "fn",
+            "arguments": {}
+          }
+        ]
+      },
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "text": "",
+                  "thoughtSignature": "sig-one"
+                },
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {},
+                    "id": "one"
+                  },
+                  "thoughtSignature": "sig-two"
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    },
+    {
+      "name": "pending-model-output",
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": [
+          {
+            "type": "thought",
+            "signature": "sig-one"
+          },
+          {
+            "type": "model_output",
+            "content": [
+              {
+                "type": "text",
+                "text": "answer"
+              }
+            ]
+          }
+        ]
+      },
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "text": "",
+                  "thoughtSignature": "sig-one"
+                },
+                {
+                  "text": "answer"
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    },
+    {
+      "name": "pending-end",
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": [
+          {
+            "type": "thought",
+            "signature": "sig-one"
+          }
+        ]
+      },
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "text": "",
+                  "thoughtSignature": "sig-one"
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    },
+    {
+      "name": "pending-result",
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": [
+          {
+            "type": "thought",
+            "signature": "sig-one"
+          },
+          {
+            "type": "function_result",
+            "call_id": "one",
+            "name": "fn",
+            "result": {}
+          },
+          {
+            "type": "function_call",
+            "id": "two",
+            "name": "fn",
+            "arguments": {}
+          }
+        ]
+      },
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "text": "",
+                  "thoughtSignature": "sig-one"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "fn",
+                    "response": {},
+                    "id": "one"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {},
+                    "id": "two"
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    },
+    {
+      "name": "pending-explicit-call",
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": [
+          {
+            "type": "thought",
+            "signature": "sig-one"
+          },
+          {
+            "type": "function_call",
+            "id": "one",
+            "name": "fn",
+            "arguments": {},
+            "signature": "sig-two"
+          }
+        ]
+      },
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "text": "",
+                  "thoughtSignature": "sig-one"
+                },
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {},
+                    "id": "one"
+                  },
+                  "thoughtSignature": "sig-two"
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "events": [
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"vertex-fixture\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"gemini-2.5-flash\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"fn\",\"input\":{}}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\\\"New \"}}\n\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"York\\\"}\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_2\",\"name\":\"fn\",\"input\":{}}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":11,\"output_tokens\":4}}\n\n\n",
+        ""
+      ],
+      "frames": [
+        {
+          "responseId": "vertex-fixture",
+          "modelVersion": "gemini-2.5-flash",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "New ",
+                          "willContinue": true
+                        }
+                      ],
+                      "willContinue": true
+                    },
+                    "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "York"
+                        }
+                      ],
+                      "willContinue": false
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "Paris"
+                        }
+                      ],
+                      "willContinue": false
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "finishReason": "STOP",
+              "content": {
+                "parts": []
+              }
+            }
+          ],
+          "usageMetadata": {
+            "promptTokenCount": 11,
+            "candidatesTokenCount": 4,
+            "totalTokenCount": 15
+          }
+        }
+      ],
+      "name": "claude-\u003egemini",
+      "native_calls": [
+        {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ],
+          "model": "gemini-2.5-flash",
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "maxOutputTokens": 64
+          },
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": ""
+                }
+              ]
+            },
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "New York"
+                    },
+                    "id": "call_1"
+                  }
+                },
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "Paris"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "continue"
+                }
+              ]
+            }
+          ],
+          "model": "gemini-2.5-flash",
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "maxOutputTokens": 64
+          },
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        }
+      ],
+      "native_events": [
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"vertex-fixture\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"gemini-2.5-flash\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":25,\"output_tokens\":0}}}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"fn\",\"input\":{}}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\\\"New \"}}\n\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"York\\\"}\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_2\",\"name\":\"fn\",\"input\":{}}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":11,\"output_tokens\":4}}\n\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n\n"
+      ],
+      "original": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "fn",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        ]
+      },
+      "replay": {
+        "max_tokens": 64,
+        "messages": [
+          {
+            "content": [
+              {
+                "signature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                "thinking": "",
+                "type": "thinking"
+              },
+              {
+                "id": "call_1",
+                "input": {
+                  "city": "New York"
+                },
+                "name": "fn",
+                "type": "tool_use"
+              },
+              {
+                "id": "call_2",
+                "input": {
+                  "city": "Paris"
+                },
+                "name": "fn",
+                "type": "tool_use"
+              }
+            ],
+            "role": "assistant"
+          },
+          {
+            "content": "continue",
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "fn"
+          }
+        ]
+      },
+      "source": "claude",
+      "target": "gemini",
+      "translated": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "parametersJsonSchema": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 64
+        },
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ]
+      },
+      "translated_replay": {
+        "contents": [
+          {
+            "role": "model",
+            "parts": [
+              {
+                "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                "functionCall": {
+                  "name": "fn",
+                  "args": {
+                    "city": "New York"
+                  },
+                  "id": "call_1"
+                }
+              },
+              {
+                "thoughtSignature": "skip_thought_signature_validator",
+                "functionCall": {
+                  "name": "fn",
+                  "args": {
+                    "city": "Paris"
+                  },
+                  "id": "call_2"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "continue"
+              }
+            ]
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "parametersJsonSchema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 64
+        },
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ]
+      }
+    },
+    {
+      "events": [
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"New \"},\"extra_content\":{\"google\":{\"thought_signature\":\"EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"York\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_2\",\"index\":1,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\",\"native_finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":4,\"total_tokens\":15,\"prompt_tokens\":11}}"
+      ],
+      "frames": [
+        {
+          "responseId": "vertex-fixture",
+          "modelVersion": "gemini-2.5-flash",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "New ",
+                          "willContinue": true
+                        }
+                      ],
+                      "willContinue": true
+                    },
+                    "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "York"
+                        }
+                      ],
+                      "willContinue": false
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "Paris"
+                        }
+                      ],
+                      "willContinue": false
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "finishReason": "STOP",
+              "content": {
+                "parts": []
+              }
+            }
+          ],
+          "usageMetadata": {
+            "promptTokenCount": 11,
+            "candidatesTokenCount": 4,
+            "totalTokenCount": 15
+          }
+        }
+      ],
+      "name": "openai-\u003egemini",
+      "native_calls": [
+        {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ],
+          "model": "gemini-2.5-flash",
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": ""
+                }
+              ]
+            },
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "New York"
+                    },
+                    "id": "call_1"
+                  },
+                  "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                },
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "Paris"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "continue"
+                },
+                {
+                  "functionResponse": {
+                    "name": "fn",
+                    "response": {
+                      "result": "{}"
+                    },
+                    "id": "call_1"
+                  }
+                },
+                {
+                  "functionResponse": {
+                    "name": "fn",
+                    "response": {
+                      "result": "{}"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ]
+            }
+          ],
+          "model": "gemini-2.5-flash",
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        }
+      ],
+      "native_events": [
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"New \"},\"extra_content\":{\"google\":{\"thought_signature\":\"EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"York\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_2\",\"index\":1,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\",\"native_finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":4,\"total_tokens\":15,\"prompt_tokens\":11}}"
+      ],
+      "original": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "fn",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "replay": {
+        "messages": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "extra_content": {
+                  "google": {
+                    "thought_signature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                  }
+                },
+                "function": {
+                  "arguments": "{\"city\":\"New York\"}",
+                  "name": "fn"
+                },
+                "id": "call_1",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Paris\"}",
+                  "name": "fn"
+                },
+                "id": "call_2",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "continue",
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "function": {
+              "name": "fn",
+              "parameters": {
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "source": "openai",
+      "target": "gemini",
+      "translated": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "parametersJsonSchema": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ]
+      },
+      "translated_replay": {
+        "contents": [
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "fn",
+                  "args": {
+                    "city": "New York"
+                  },
+                  "id": "call_1"
+                },
+                "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+              },
+              {
+                "functionCall": {
+                  "name": "fn",
+                  "args": {
+                    "city": "Paris"
+                  },
+                  "id": "call_2"
+                },
+                "thoughtSignature": "skip_thought_signature_validator"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "continue"
+              },
+              {
+                "functionResponse": {
+                  "name": "fn",
+                  "response": {
+                    "result": "{}"
+                  },
+                  "id": "call_1"
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "fn",
+                  "response": {
+                    "result": "{}"
+                  },
+                  "id": "call_2"
+                }
+              }
+            ]
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "parametersJsonSchema": {
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        ],
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ]
+      }
+    },
+    {
+      "events": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":2,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"status\":\"in_progress\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":4,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":5,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":6,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"{\\\"city\\\":\\\"New \"}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":7,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"York\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":8,\"item_id\":\"fc_call_1\",\"output_index\":1,\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":9,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":10,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":11,\"item_id\":\"fc_call_2\",\"output_index\":2,\"delta\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":12,\"item_id\":\"fc_call_2\",\"output_index\":2,\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":13,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":14,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"completed\",\"background\":false,\"error\":null,\"model\":\"gemini-2.5-flash\",\"tools\":[{\"name\":\"fn\",\"parameters\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"type\":\"object\"},\"type\":\"function\"}],\"output\":[{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]},{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"},{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}],\"usage\":{\"input_tokens\":11,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":15}}}\n\n"
+      ],
+      "frames": [
+        {
+          "responseId": "vertex-fixture",
+          "modelVersion": "gemini-2.5-flash",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "New ",
+                          "willContinue": true
+                        }
+                      ],
+                      "willContinue": true
+                    },
+                    "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "York"
+                        }
+                      ],
+                      "willContinue": false
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "content": {
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "partialArgs": [
+                        {
+                          "jsonPath": "$.city",
+                          "stringValue": "Paris"
+                        }
+                      ],
+                      "willContinue": false
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "responseId": "vertex-fixture",
+          "candidates": [
+            {
+              "index": 0,
+              "finishReason": "STOP",
+              "content": {
+                "parts": []
+              }
+            }
+          ],
+          "usageMetadata": {
+            "promptTokenCount": 11,
+            "candidatesTokenCount": 4,
+            "totalTokenCount": 15
+          }
+        }
+      ],
+      "name": "openai-response-\u003egemini",
+      "native_calls": [
+        {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "description": "",
+                  "parametersJsonSchema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ],
+          "model": "gemini-2.5-flash"
+        },
+        {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": ""
+                }
+              ]
+            },
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "New York"
+                    },
+                    "id": "call_1"
+                  },
+                  "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                },
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "Paris"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "fn",
+                    "response": {
+                      "result": "call interrupted, no output"
+                    },
+                    "id": "call_1"
+                  }
+                },
+                {
+                  "functionResponse": {
+                    "name": "fn",
+                    "response": {
+                      "result": "call interrupted, no output"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "continue"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "description": "",
+                  "parametersJsonSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ],
+          "model": "gemini-2.5-flash"
+        }
+      ],
+      "native_events": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":2,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"status\":\"in_progress\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":4,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":5,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":6,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"{\\\"city\\\":\\\"New \"}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":7,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"York\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":8,\"item_id\":\"fc_call_1\",\"output_index\":1,\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":9,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":10,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":11,\"item_id\":\"fc_call_2\",\"output_index\":2,\"delta\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":12,\"item_id\":\"fc_call_2\",\"output_index\":2,\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":13,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":14,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"completed\",\"background\":false,\"error\":null,\"model\":\"gemini-2.5-flash\",\"tools\":[{\"name\":\"fn\",\"parameters\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"type\":\"object\"},\"type\":\"function\"}],\"output\":[{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]},{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"},{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}],\"usage\":{\"input_tokens\":11,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":15}}}\n\n"
+      ],
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": "hello",
+        "tools": [
+          {
+            "type": "function",
+            "name": "fn",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "replay": {
+        "input": [
+          {
+            "encrypted_content": "cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9",
+            "id": "rs_resp_vertex-fixture_detached_before_0",
+            "summary": [],
+            "type": "reasoning"
+          },
+          {
+            "arguments": "{\"city\":\"New York\"}",
+            "call_id": "call_1",
+            "id": "fc_call_1",
+            "name": "fn",
+            "status": "completed",
+            "type": "function_call"
+          },
+          {
+            "arguments": "{\"city\":\"Paris\"}",
+            "call_id": "call_2",
+            "id": "fc_call_2",
+            "name": "fn",
+            "status": "completed",
+            "type": "function_call"
+          },
+          {
+            "content": "continue",
+            "role": "user",
+            "type": "message"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "name": "fn",
+            "parameters": {
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "source": "openai-response",
+      "target": "gemini",
+      "translated": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "description": "",
+                "parametersJsonSchema": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ]
+      },
+      "translated_replay": {
+        "contents": [
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "fn",
+                  "args": {
+                    "city": "New York"
+                  },
+                  "id": "call_1"
+                },
+                "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+              },
+              {
+                "functionCall": {
+                  "name": "fn",
+                  "args": {
+                    "city": "Paris"
+                  },
+                  "id": "call_2"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "fn",
+                  "response": {
+                    "result": "call interrupted, no output"
+                  },
+                  "id": "call_1"
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "fn",
+                  "response": {
+                    "result": "call interrupted, no output"
+                  },
+                  "id": "call_2"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "continue"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "fn",
+                "description": "",
+                "parametersJsonSchema": {
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        ],
+        "safetySettings": [
+          {
+            "category": "HARM_CATEGORY_HARASSMENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_HATE_SPEECH",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+            "threshold": "OFF"
+          },
+          {
+            "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+            "threshold": "BLOCK_NONE"
+          }
+        ]
+      }
+    },
+    {
+      "events": [
+        "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"vertex-fixture\", \"type\": \"message\", \"role\": \"assistant\", \"content\": [], \"model\": \"gemini-2.5-flash\", \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 0, \"output_tokens\": 0}}}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"cpa-gemini-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"cpa_gemini_05931a5f3f29073347d12b20e607bf05\",\"name\":\"fn\",\"input\":{}}}\n\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"fn-1796343113493277000-2\",\"name\":\"fn\",\"input\":{}}}\n\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"cpa_gemini_d8ffd69ff341c957e49a1f354fa7e4fe\",\"name\":\"fn\",\"input\":{}}}\n\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3}\n\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":11,\"output_tokens\":4}}\n\n\n",
+        ""
+      ],
+      "frames": [
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "modelVersion": "gemini-2.5-flash",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_1",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "New ",
+                            "willContinue": true
+                          }
+                        ],
+                        "willContinue": true
+                      },
+                      "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "York"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_2",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "Paris"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "finishReason": "STOP",
+                "content": {
+                  "parts": []
+                }
+              }
+            ],
+            "usageMetadata": {
+              "promptTokenCount": 11,
+              "candidatesTokenCount": 4,
+              "totalTokenCount": 15
+            }
+          }
+        }
+      ],
+      "name": "claude-\u003eantigravity",
+      "native_calls": [
+        {
+          "project": "fixture-project",
+          "requestId": "agent/1ef03ddf-4eac-45d3-945f-f6028f0c8836/1796343113494/2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3/1",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "parameters": {
+                      "type": "object",
+                      "description": "No extra properties allowed",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "last_step_index": "0",
+              "request_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3-0",
+              "root_cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "trajectory_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3",
+              "used_claude": "false",
+              "used_claude_conservative": "false",
+              "used_non_gemini_model": "false"
+            },
+            "generationConfig": {},
+            "sessionId": "5636109907690835481"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        },
+        {
+          "project": "fixture-project",
+          "requestId": "agent/b0054111-bf69-404a-bec2-fb9b08a3da61/1796343113495/f3e59ff5-c580-4e5f-9e22-2547edb5ec02/2",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": ""
+                  }
+                ]
+              },
+              {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_6fefe32943b1",
+                      "name": "fn",
+                      "args": {}
+                    },
+                    "thoughtSignature": "skip_thought_signature_validator"
+                  },
+                  {
+                    "functionCall": {
+                      "id": "fn-1796343113493277000-2",
+                      "name": "fn",
+                      "args": {}
+                    }
+                  },
+                  {
+                    "functionCall": {
+                      "id": "call_983596f36ee8",
+                      "name": "fn",
+                      "args": {}
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "continue"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "parameters": {
+                      "type": "object",
+                      "description": "No extra properties allowed",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "last_step_index": "1",
+              "request_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02-1",
+              "root_cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "trajectory_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02",
+              "used_claude": "false",
+              "used_claude_conservative": "true",
+              "used_non_gemini_model": "false"
+            },
+            "generationConfig": {},
+            "sessionId": "-3329638443239841268"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        }
+      ],
+      "native_events": [
+        "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"vertex-fixture\", \"type\": \"message\", \"role\": \"assistant\", \"content\": [], \"model\": \"gemini-2.5-flash\", \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 25, \"output_tokens\": 0}}}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"cpa-gemini-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\"}}\n\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"cpa_gemini_05931a5f3f29073347d12b20e607bf05\",\"name\":\"fn\",\"input\":{}}}\n\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"fn-1796343113494756000-5\",\"name\":\"fn\",\"input\":{}}}\n\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"tool_use\",\"id\":\"cpa_gemini_d8ffd69ff341c957e49a1f354fa7e4fe\",\"name\":\"fn\",\"input\":{}}}\n\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":3}\n\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":11,\"output_tokens\":4}}\n\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n\n"
+      ],
+      "original": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "max_tokens": 64,
+        "tools": [
+          {
+            "name": "fn",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        ]
+      },
+      "replay": {
+        "max_tokens": 64,
+        "messages": [
+          {
+            "content": [
+              {
+                "signature": "cpa-gemini-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9",
+                "thinking": "",
+                "type": "thinking"
+              },
+              {
+                "id": "cpa_gemini_05931a5f3f29073347d12b20e607bf05",
+                "input": {},
+                "name": "fn",
+                "type": "tool_use"
+              },
+              {
+                "id": "fn-1796343113493277000-2",
+                "input": {},
+                "name": "fn",
+                "type": "tool_use"
+              },
+              {
+                "id": "cpa_gemini_d8ffd69ff341c957e49a1f354fa7e4fe",
+                "input": {},
+                "name": "fn",
+                "type": "tool_use"
+              }
+            ],
+            "role": "assistant"
+          },
+          {
+            "content": "continue",
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "name": "fn"
+          }
+        ]
+      },
+      "source": "claude",
+      "target": "antigravity",
+      "translated": {
+        "model": "gemini-2.5-flash",
+        "request": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "description": "No extra properties allowed"
+                  }
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "maxOutputTokens": 64
+          },
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        }
+      },
+      "translated_replay": {
+        "model": "gemini-2.5-flash",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+                  "functionCall": {
+                    "id": "cpa_gemini_05931a5f3f29073347d12b20e607bf05",
+                    "name": "fn",
+                    "args": {}
+                  }
+                },
+                {
+                  "functionCall": {
+                    "id": "fn-1796343113493277000-2",
+                    "name": "fn",
+                    "args": {}
+                  }
+                },
+                {
+                  "functionCall": {
+                    "id": "cpa_gemini_d8ffd69ff341c957e49a1f354fa7e4fe",
+                    "name": "fn",
+                    "args": {}
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "continue"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object",
+                    "description": "No extra properties allowed"
+                  }
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "maxOutputTokens": 64
+          },
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "events": [
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"New \"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"York\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_2\",\"index\":1,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\",\"native_finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":4,\"total_tokens\":15,\"prompt_tokens\":11}}"
+      ],
+      "frames": [
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "modelVersion": "gemini-2.5-flash",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_1",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "New ",
+                            "willContinue": true
+                          }
+                        ],
+                        "willContinue": true
+                      },
+                      "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "York"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_2",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "Paris"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "finishReason": "STOP",
+                "content": {
+                  "parts": []
+                }
+              }
+            ],
+            "usageMetadata": {
+              "promptTokenCount": 11,
+              "candidatesTokenCount": 4,
+              "totalTokenCount": 15
+            }
+          }
+        }
+      ],
+      "name": "openai-\u003eantigravity",
+      "native_calls": [
+        {
+          "project": "fixture-project",
+          "requestId": "agent/1ef03ddf-4eac-45d3-945f-f6028f0c8836/1796343113496/2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3/1",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "last_step_index": "0",
+              "request_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3-0",
+              "root_cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "trajectory_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3",
+              "used_claude": "false",
+              "used_claude_conservative": "false",
+              "used_non_gemini_model": "false"
+            },
+            "sessionId": "5636109907690835481"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        },
+        {
+          "project": "fixture-project",
+          "requestId": "agent/b0054111-bf69-404a-bec2-fb9b08a3da61/1796343113496/f3e59ff5-c580-4e5f-9e22-2547edb5ec02/4",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": ""
+                  }
+                ]
+              },
+              {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "args": {
+                        "city": "New York"
+                      }
+                    },
+                    "thoughtSignature": "skip_thought_signature_validator"
+                  },
+                  {
+                    "functionCall": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "args": {
+                        "city": "Paris"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "functionResponse": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "response": {
+                        "output": "{}"
+                      }
+                    }
+                  },
+                  {
+                    "functionResponse": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "response": {
+                        "output": "{}"
+                      }
+                    }
+                  },
+                  {
+                    "text": "continue"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "last_step_index": "3",
+              "request_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02-1",
+              "root_cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "trajectory_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02",
+              "used_claude": "false",
+              "used_claude_conservative": "true",
+              "used_non_gemini_model": "false"
+            },
+            "sessionId": "-3329638443239841268"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        }
+      ],
+      "native_events": [
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"New \"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"York\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":null,\"tool_calls\":[{\"id\":\"call_2\",\"index\":1,\"type\":\"function\",\"function\":{\"name\":\"fn\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}]},\"finish_reason\":null,\"native_finish_reason\":null}]}",
+        "{\"id\":\"vertex-fixture\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gemini-2.5-flash\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\",\"native_finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":4,\"total_tokens\":15,\"prompt_tokens\":11}}"
+      ],
+      "original": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "fn",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "replay": {
+        "messages": [
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"city\":\"New York\"}",
+                  "name": "fn"
+                },
+                "id": "call_1",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Paris\"}",
+                  "name": "fn"
+                },
+                "id": "call_2",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "continue",
+            "role": "user"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "function": {
+              "name": "fn",
+              "parameters": {
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "source": "openai",
+      "target": "antigravity",
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      },
+      "translated_replay": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "id": "call_1",
+                    "name": "fn",
+                    "args": {
+                      "city": "New York"
+                    }
+                  },
+                  "thoughtSignature": "skip_thought_signature_validator"
+                },
+                {
+                  "functionCall": {
+                    "id": "call_2",
+                    "name": "fn",
+                    "args": {
+                      "city": "Paris"
+                    }
+                  },
+                  "thoughtSignature": "skip_thought_signature_validator"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "functionResponse": {
+                    "id": "call_1",
+                    "name": "fn",
+                    "response": {
+                      "output": "{}"
+                    }
+                  }
+                },
+                {
+                  "functionResponse": {
+                    "id": "call_2",
+                    "name": "fn",
+                    "response": {
+                      "output": "{}"
+                    }
+                  }
+                },
+                {
+                  "text": "continue"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    },
+    {
+      "events": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":2,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"status\":\"in_progress\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":4,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":5,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":6,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"{\\\"city\\\":\\\"New \"}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":7,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"York\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":8,\"item_id\":\"fc_call_1\",\"output_index\":1,\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":9,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":10,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":11,\"item_id\":\"fc_call_2\",\"output_index\":2,\"delta\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":12,\"item_id\":\"fc_call_2\",\"output_index\":2,\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":13,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":14,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"completed\",\"background\":false,\"error\":null,\"model\":\"gemini-2.5-flash\",\"tools\":[{\"name\":\"fn\",\"parameters\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"type\":\"object\"},\"type\":\"function\"}],\"output\":[{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]},{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"},{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}],\"usage\":{\"input_tokens\":11,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":15}}}\n\n"
+      ],
+      "frames": [
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "modelVersion": "gemini-2.5-flash",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_1",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "New ",
+                            "willContinue": true
+                          }
+                        ],
+                        "willContinue": true
+                      },
+                      "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "York"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_2",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "Paris"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "finishReason": "STOP",
+                "content": {
+                  "parts": []
+                }
+              }
+            ],
+            "usageMetadata": {
+              "promptTokenCount": 11,
+              "candidatesTokenCount": 4,
+              "totalTokenCount": 15
+            }
+          }
+        }
+      ],
+      "name": "openai-response-\u003eantigravity",
+      "native_calls": [
+        {
+          "project": "fixture-project",
+          "requestId": "agent/1ef03ddf-4eac-45d3-945f-f6028f0c8836/1796343113497/2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3/1",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "description": "",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "last_step_index": "0",
+              "request_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3-0",
+              "root_cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "trajectory_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3",
+              "used_claude": "false",
+              "used_claude_conservative": "false",
+              "used_non_gemini_model": "false"
+            },
+            "sessionId": "5636109907690835481"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        },
+        {
+          "project": "fixture-project",
+          "requestId": "agent/b0054111-bf69-404a-bec2-fb9b08a3da61/1796343113498/f3e59ff5-c580-4e5f-9e22-2547edb5ec02/4",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": ""
+                  }
+                ]
+              },
+              {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "args": {
+                        "city": "New York"
+                      }
+                    },
+                    "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                  },
+                  {
+                    "functionCall": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "args": {
+                        "city": "Paris"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionResponse": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "response": {
+                        "output": "call interrupted, no output"
+                      }
+                    }
+                  },
+                  {
+                    "functionResponse": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "response": {
+                        "output": "call interrupted, no output"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "continue"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "description": "",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "last_step_index": "3",
+              "request_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02-1",
+              "root_cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "trajectory_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02",
+              "used_claude": "false",
+              "used_claude_conservative": "true",
+              "used_non_gemini_model": "false"
+            },
+            "sessionId": "-3329638443239841268"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        }
+      ],
+      "native_events": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":2,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"in_progress\",\"output\":[],\"model\":\"gemini-2.5-flash\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"status\":\"in_progress\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":4,\"output_index\":0,\"item\":{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":5,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":6,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"{\\\"city\\\":\\\"New \"}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":7,\"item_id\":\"fc_call_1\",\"output_index\":1,\"delta\":\"York\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":8,\"item_id\":\"fc_call_1\",\"output_index\":1,\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":9,\"output_index\":1,\"item\":{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":10,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"in_progress\",\"arguments\":\"\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":11,\"item_id\":\"fc_call_2\",\"output_index\":2,\"delta\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":12,\"item_id\":\"fc_call_2\",\"output_index\":2,\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":13,\"output_index\":2,\"item\":{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":14,\"response\":{\"id\":\"resp_vertex-fixture\",\"object\":\"response\",\"created_at\":1796343113,\"status\":\"completed\",\"background\":false,\"error\":null,\"model\":\"gemini-2.5-flash\",\"tools\":[{\"name\":\"fn\",\"parameters\":{\"properties\":{\"city\":{\"type\":\"string\"}},\"type\":\"object\"},\"type\":\"function\"}],\"output\":[{\"id\":\"rs_resp_vertex-fixture_detached_before_0\",\"type\":\"reasoning\",\"encrypted_content\":\"cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9\",\"summary\":[]},{\"id\":\"fc_call_1\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"New York\\\"}\",\"call_id\":\"call_1\",\"name\":\"fn\"},{\"id\":\"fc_call_2\",\"type\":\"function_call\",\"status\":\"completed\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"call_id\":\"call_2\",\"name\":\"fn\"}],\"usage\":{\"input_tokens\":11,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":15}}}\n\n"
+      ],
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": "hello",
+        "tools": [
+          {
+            "type": "function",
+            "name": "fn",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "replay": {
+        "input": [
+          {
+            "encrypted_content": "cpa-gemini-responses-carrier-v1:next:function:RWhnS0ZnRUJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRRUJBUUU9",
+            "id": "rs_resp_vertex-fixture_detached_before_0",
+            "summary": [],
+            "type": "reasoning"
+          },
+          {
+            "arguments": "{\"city\":\"New York\"}",
+            "call_id": "call_1",
+            "id": "fc_call_1",
+            "name": "fn",
+            "status": "completed",
+            "type": "function_call"
+          },
+          {
+            "arguments": "{\"city\":\"Paris\"}",
+            "call_id": "call_2",
+            "id": "fc_call_2",
+            "name": "fn",
+            "status": "completed",
+            "type": "function_call"
+          },
+          {
+            "content": "continue",
+            "role": "user",
+            "type": "message"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "name": "fn",
+            "parameters": {
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "source": "openai-response",
+      "target": "antigravity",
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "description": "",
+                  "parametersJsonSchema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      },
+      "translated_replay": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "New York"
+                    },
+                    "id": "call_1"
+                  },
+                  "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                },
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "Paris"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ]
+            },
+            {
+              "parts": [
+                {
+                  "functionResponse": {
+                    "name": "fn",
+                    "response": {
+                      "output": "call interrupted, no output"
+                    },
+                    "id": "call_1"
+                  }
+                },
+                {
+                  "functionResponse": {
+                    "name": "fn",
+                    "response": {
+                      "output": "call interrupted, no output"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ],
+              "role": "user"
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "continue"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "description": "",
+                  "parametersJsonSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    },
+    {
+      "events": [
+        "event: interaction.created\ndata: {\"interaction\":{\"id\":\"vertex-fixture\",\"status\":\"in_progress\",\"object\":\"interaction\",\"model\":\"gemini-2.5-flash\"},\"event_type\":\"interaction.created\"}\n\n",
+        "event: interaction.status_update\ndata: {\"interaction_id\":\"vertex-fixture\",\"status\":\"in_progress\",\"event_type\":\"interaction.status_update\"}\n\n",
+        "event: step.start\ndata: {\"index\":0,\"step\":{\"type\":\"thought\"},\"event_type\":\"step.start\"}\n\n",
+        "event: step.delta\ndata: {\"index\":0,\"delta\":{\"signature\":\"EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"type\":\"thought_signature\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.stop\ndata: {\"index\":0,\"event_type\":\"step.stop\"}\n\n",
+        "event: step.start\ndata: {\"index\":1,\"step\":{\"type\":\"function_call\",\"id\":\"call_1\",\"call_id\":\"call_1\",\"name\":\"fn\",\"arguments\":{}},\"event_type\":\"step.start\"}\n\n",
+        "event: step.delta\ndata: {\"index\":1,\"delta\":{\"arguments\":\"{\\\"city\\\":\\\"New \",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.delta\ndata: {\"index\":1,\"delta\":{\"arguments\":\"York\\\"}\",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.stop\ndata: {\"index\":1,\"event_type\":\"step.stop\"}\n\n",
+        "event: step.start\ndata: {\"index\":2,\"step\":{\"type\":\"function_call\",\"id\":\"call_2\",\"call_id\":\"call_2\",\"name\":\"fn\",\"arguments\":{}},\"event_type\":\"step.start\"}\n\n",
+        "event: step.delta\ndata: {\"index\":2,\"delta\":{\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.stop\ndata: {\"index\":2,\"event_type\":\"step.stop\"}\n\n",
+        "event: interaction.completed\ndata: {\"interaction\":{\"id\":\"vertex-fixture\",\"status\":\"requires_action\",\"usage\":{\"total_tokens\":15,\"total_input_tokens\":11,\"input_tokens_by_modality\":[{\"modality\":\"text\",\"tokens\":11}],\"total_cached_tokens\":0,\"total_output_tokens\":4,\"total_tool_use_tokens\":0,\"total_thought_tokens\":0},\"created\":\"2026-12-04T00:11:53Z\",\"updated\":\"2026-12-04T00:11:53Z\",\"service_tier\":\"standard\",\"object\":\"interaction\",\"model\":\"gemini-2.5-flash\"},\"event_type\":\"interaction.completed\"}\n\n",
+        "event: done\ndata: [DONE]\n\n"
+      ],
+      "frames": [
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "modelVersion": "gemini-2.5-flash",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_1",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "New ",
+                            "willContinue": true
+                          }
+                        ],
+                        "willContinue": true
+                      },
+                      "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "York"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "content": {
+                  "parts": [
+                    {
+                      "functionCall": {
+                        "id": "call_2",
+                        "name": "fn",
+                        "partialArgs": [
+                          {
+                            "jsonPath": "$.city",
+                            "stringValue": "Paris"
+                          }
+                        ],
+                        "willContinue": false
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "response": {
+            "responseId": "vertex-fixture",
+            "candidates": [
+              {
+                "index": 0,
+                "finishReason": "STOP",
+                "content": {
+                  "parts": []
+                }
+              }
+            ],
+            "usageMetadata": {
+              "promptTokenCount": 11,
+              "candidatesTokenCount": 4,
+              "totalTokenCount": 15
+            }
+          }
+        }
+      ],
+      "name": "interactions-\u003eantigravity",
+      "native_calls": [
+        {
+          "project": "fixture-project",
+          "requestId": "agent/1ef03ddf-4eac-45d3-945f-f6028f0c8836/1796343113499/2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3/1",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "last_step_index": "0",
+              "request_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3-0",
+              "root_cascade_id": "1ef03ddf-4eac-45d3-945f-f6028f0c8836",
+              "trajectory_id": "2c9fd63b-380a-47c5-bc5d-61ef48f4f2f3",
+              "used_claude": "false",
+              "used_claude_conservative": "false",
+              "used_non_gemini_model": "false"
+            },
+            "sessionId": "5636109907690835481"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        },
+        {
+          "project": "fixture-project",
+          "requestId": "agent/b0054111-bf69-404a-bec2-fb9b08a3da61/1796343113499/f3e59ff5-c580-4e5f-9e22-2547edb5ec02/2",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": ""
+                  }
+                ]
+              },
+              {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call_1",
+                      "name": "fn",
+                      "args": {
+                        "city": "New York"
+                      }
+                    },
+                    "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                  },
+                  {
+                    "functionCall": {
+                      "id": "call_2",
+                      "name": "fn",
+                      "args": {
+                        "city": "Paris"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "continue"
+                  }
+                ]
+              }
+            ],
+            "tools": [
+              {
+                "functionDeclarations": [
+                  {
+                    "name": "fn",
+                    "parameters": {
+                      "type": "object",
+                      "properties": {
+                        "city": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "labels": {
+              "cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "last_step_index": "1",
+              "request_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02-1",
+              "root_cascade_id": "b0054111-bf69-404a-bec2-fb9b08a3da61",
+              "trajectory_id": "f3e59ff5-c580-4e5f-9e22-2547edb5ec02",
+              "used_claude": "false",
+              "used_claude_conservative": "true",
+              "used_non_gemini_model": "false"
+            },
+            "sessionId": "-3329638443239841268"
+          },
+          "model": "gemini-2.5-flash",
+          "userAgent": "antigravity",
+          "requestType": "agent"
+        }
+      ],
+      "native_events": [
+        "event: interaction.created\ndata: {\"interaction\":{\"id\":\"vertex-fixture\",\"status\":\"in_progress\",\"object\":\"interaction\",\"model\":\"gemini-2.5-flash\"},\"event_type\":\"interaction.created\"}\n\n",
+        "event: interaction.status_update\ndata: {\"interaction_id\":\"vertex-fixture\",\"status\":\"in_progress\",\"event_type\":\"interaction.status_update\"}\n\n",
+        "event: step.start\ndata: {\"index\":0,\"step\":{\"type\":\"thought\"},\"event_type\":\"step.start\"}\n\n",
+        "event: step.delta\ndata: {\"index\":0,\"delta\":{\"signature\":\"EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"type\":\"thought_signature\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.stop\ndata: {\"index\":0,\"event_type\":\"step.stop\"}\n\n",
+        "event: step.start\ndata: {\"index\":1,\"step\":{\"type\":\"function_call\",\"id\":\"call_1\",\"call_id\":\"call_1\",\"name\":\"fn\",\"arguments\":{}},\"event_type\":\"step.start\"}\n\n",
+        "event: step.delta\ndata: {\"index\":1,\"delta\":{\"arguments\":\"{\\\"city\\\":\\\"New \",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.delta\ndata: {\"index\":1,\"delta\":{\"arguments\":\"York\\\"}\",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.stop\ndata: {\"index\":1,\"event_type\":\"step.stop\"}\n\n",
+        "event: step.start\ndata: {\"index\":2,\"step\":{\"type\":\"function_call\",\"id\":\"call_2\",\"call_id\":\"call_2\",\"name\":\"fn\",\"arguments\":{}},\"event_type\":\"step.start\"}\n\n",
+        "event: step.delta\ndata: {\"index\":2,\"delta\":{\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+        "event: step.stop\ndata: {\"index\":2,\"event_type\":\"step.stop\"}\n\n",
+        "event: interaction.completed\ndata: {\"interaction\":{\"id\":\"vertex-fixture\",\"status\":\"requires_action\",\"usage\":{\"total_tokens\":15,\"total_input_tokens\":11,\"input_tokens_by_modality\":[{\"modality\":\"text\",\"tokens\":11}],\"total_cached_tokens\":0,\"total_output_tokens\":4,\"total_tool_use_tokens\":0,\"total_thought_tokens\":0},\"created\":\"2026-12-04T00:11:53Z\",\"updated\":\"2026-12-04T00:11:53Z\",\"service_tier\":\"standard\",\"object\":\"interaction\",\"model\":\"gemini-2.5-flash\"},\"event_type\":\"interaction.completed\"}\n\n",
+        "event: done\ndata: [DONE]\n\n"
+      ],
+      "original": {
+        "model": "gemini-2.5-flash",
+        "input": [
+          {
+            "type": "user_input",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "fn",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "replay": {
+        "input": [
+          {
+            "signature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "type": "thought"
+          },
+          {
+            "arguments": {
+              "city": "New York"
+            },
+            "call_id": "call_1",
+            "id": "call_1",
+            "name": "fn",
+            "type": "function_call"
+          },
+          {
+            "arguments": {
+              "city": "Paris"
+            },
+            "call_id": "call_2",
+            "id": "call_2",
+            "name": "fn",
+            "type": "function_call"
+          },
+          {
+            "content": [
+              {
+                "text": "continue",
+                "type": "text"
+              }
+            ],
+            "type": "user_input"
+          }
+        ],
+        "model": "gemini-2.5-flash",
+        "tools": [
+          {
+            "name": "fn",
+            "parameters": {
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "function"
+          }
+        ]
+      },
+      "source": "interactions",
+      "target": "antigravity",
+      "translated": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      },
+      "translated_replay": {
+        "project": "",
+        "request": {
+          "contents": [
+            {
+              "role": "model",
+              "parts": [
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "New York"
+                    },
+                    "id": "call_1"
+                  },
+                  "thoughtSignature": "EhgKFgEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+                },
+                {
+                  "functionCall": {
+                    "name": "fn",
+                    "args": {
+                      "city": "Paris"
+                    },
+                    "id": "call_2"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "continue"
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "functionDeclarations": [
+                {
+                  "name": "fn",
+                  "parametersJsonSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                }
+              ]
+            }
+          ],
+          "safetySettings": [
+            {
+              "category": "HARM_CATEGORY_HARASSMENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_HATE_SPEECH",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_DANGEROUS_CONTENT",
+              "threshold": "OFF"
+            },
+            {
+              "category": "HARM_CATEGORY_CIVIC_INTEGRITY",
+              "threshold": "BLOCK_NONE"
+            }
+          ]
+        },
+        "model": "gemini-2.5-flash"
+      }
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "sources": [
+    "internal/translator/common/vertex_partial_args.go",
+    "internal/translator/gemini/claude/gemini_claude_response.go",
+    "internal/translator/gemini/openai/chat-completions/gemini_openai_response.go",
+    "internal/translator/gemini/openai/responses/gemini_openai-responses_response.go",
+    "internal/translator/antigravity/claude/antigravity_claude_response.go",
+    "internal/translator/antigravity/interactions/interactions_antigravity_request.go",
+    "internal/runtime/executor/gemini_executor.go",
+    "internal/runtime/executor/antigravity_reasoning_replay.go"
+  ]
+}

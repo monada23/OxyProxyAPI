@@ -1,0 +1,448 @@
+{
+  "events": [
+    {
+      "a:m": true,
+      "a:n": true,
+      "b:m": true,
+      "b:n": false,
+      "seconds": 0
+    },
+    {
+      "a:m": true,
+      "a:n": true,
+      "b:m": true,
+      "b:n": false,
+      "seconds": 59
+    },
+    {
+      "a:m": true,
+      "a:n": true,
+      "b:m": true,
+      "b:n": false,
+      "seconds": 60
+    },
+    {
+      "a:m": true,
+      "a:n": true,
+      "b:m": true,
+      "b:n": false,
+      "seconds": 89
+    },
+    {
+      "a:m": true,
+      "a:n": true,
+      "b:m": false,
+      "b:n": false,
+      "seconds": 90
+    },
+    {
+      "a:m": true,
+      "a:n": true,
+      "b:m": false,
+      "b:n": false,
+      "seconds": 119
+    },
+    {
+      "a:m": true,
+      "a:n": false,
+      "b:m": false,
+      "b:n": false,
+      "seconds": 120
+    },
+    {
+      "a:m": true,
+      "a:n": false,
+      "b:m": false,
+      "b:n": false,
+      "seconds": 299
+    },
+    {
+      "a:m": false,
+      "a:n": false,
+      "b:m": false,
+      "b:n": false,
+      "seconds": 300
+    }
+  ],
+  "input": [
+    {
+      "provider": "p",
+      "auth_id": "a",
+      "model": "m",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:09:05Z",
+      "reason": "credential_quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "credential_quota",
+        "next_recover_at": "2030-01-02T03:06:05Z",
+        "backoff_level": 3,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "code": "force_cooldown",
+        "message": "outer quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:04Z",
+      "independent_state": {
+        "status": "error",
+        "status_message": "own model",
+        "unavailable": true,
+        "next_retry_after": "2030-01-02T03:09:05Z",
+        "last_error": {
+          "message": "own model",
+          "retryable": false,
+          "http_status": 503
+        },
+        "quota": {
+          "exceeded": false,
+          "next_recover_at": "0001-01-01T00:00:00Z",
+          "observed_at": "0001-01-01T00:00:00Z"
+        },
+        "updated_at": "2030-01-02T03:04:03Z"
+      },
+      "credential_quota_propagated": true,
+      "force_cooldown_until": "2030-01-02T03:05:05Z",
+      "cred_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "2030-01-02T03:09:05Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "2030-01-02T03:09:05Z"
+    },
+    {
+      "provider": "p",
+      "auth_id": "a",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:06:05Z",
+      "reason": "credential_quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "credential_quota",
+        "next_recover_at": "2030-01-02T03:06:05Z",
+        "backoff_level": 3,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "code": "force_cooldown",
+        "message": "outer quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:04Z",
+      "force_cooldown_until": "0001-01-01T00:00:00Z",
+      "cred_quota_force_cooldown_until": "2030-01-02T03:05:05Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "0001-01-01T00:00:00Z"
+    },
+    {
+      "provider": "p",
+      "auth_id": "a",
+      "model": "n",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:06:05Z",
+      "reason": "credential_quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "credential_quota",
+        "next_recover_at": "2030-01-02T03:06:05Z",
+        "backoff_level": 3,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "code": "force_cooldown",
+        "message": "outer quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:04Z",
+      "credential_quota_propagated": true,
+      "force_cooldown_until": "2030-01-02T03:05:05Z",
+      "cred_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "0001-01-01T00:00:00Z"
+    },
+    {
+      "provider": "p",
+      "auth_id": "b",
+      "model": "m",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:05:35Z",
+      "reason": "quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "quota",
+        "next_recover_at": "2030-01-02T03:05:35Z",
+        "backoff_level": 2,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "message": "model quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:05Z",
+      "force_cooldown_until": "0001-01-01T00:00:00Z",
+      "cred_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "0001-01-01T00:00:00Z"
+    }
+  ],
+  "now": "2030-01-02T03:04:05Z",
+  "observations": [
+    {
+      "auth_id": "",
+      "session": "observe",
+      "status": "ambiguous"
+    },
+    {
+      "auth_id": "a",
+      "session": "session:observe",
+      "status": "bound"
+    },
+    {
+      "auth_id": "b",
+      "session": "claude:observe",
+      "status": "bound"
+    },
+    {
+      "auth_id": "",
+      "session": "missing",
+      "status": "unbound"
+    }
+  ],
+  "restart_events": [
+    {
+      "m": true,
+      "n": false,
+      "seconds": 121
+    },
+    {
+      "m": true,
+      "n": false,
+      "seconds": 299
+    },
+    {
+      "m": false,
+      "n": false,
+      "seconds": 300
+    }
+  ],
+  "restored": [
+    {
+      "provider": "p",
+      "auth_id": "a",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:09:05Z",
+      "reason": "credential_quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "credential_quota",
+        "next_recover_at": "2030-01-02T03:06:05Z",
+        "backoff_level": 3,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "code": "force_cooldown",
+        "message": "outer quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:04Z",
+      "force_cooldown_until": "0001-01-01T00:00:00Z",
+      "cred_quota_force_cooldown_until": "2030-01-02T03:05:05Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_evaluated": true,
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "0001-01-01T00:00:00Z"
+    },
+    {
+      "provider": "p",
+      "auth_id": "a",
+      "model": "m",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:09:05Z",
+      "reason": "credential_quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "credential_quota",
+        "next_recover_at": "2030-01-02T03:06:05Z",
+        "backoff_level": 3,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "code": "force_cooldown",
+        "message": "outer quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:04Z",
+      "independent_state": {
+        "status": "error",
+        "status_message": "own model",
+        "unavailable": true,
+        "next_retry_after": "2030-01-02T03:09:05Z",
+        "last_error": {
+          "message": "own model",
+          "retryable": false,
+          "http_status": 503
+        },
+        "quota": {
+          "exceeded": false,
+          "next_recover_at": "0001-01-01T00:00:00Z",
+          "observed_at": "0001-01-01T00:00:00Z"
+        },
+        "updated_at": "2030-01-02T03:04:03Z"
+      },
+      "credential_quota_propagated": true,
+      "force_cooldown_until": "2030-01-02T03:05:05Z",
+      "cred_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "2030-01-02T03:09:05Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "2030-01-02T03:09:05Z"
+    },
+    {
+      "provider": "p",
+      "auth_id": "a",
+      "model": "n",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:06:05Z",
+      "reason": "credential_quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "credential_quota",
+        "next_recover_at": "2030-01-02T03:06:05Z",
+        "backoff_level": 3,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "code": "force_cooldown",
+        "message": "outer quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:04Z",
+      "credential_quota_propagated": true,
+      "force_cooldown_until": "2030-01-02T03:05:05Z",
+      "cred_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "0001-01-01T00:00:00Z"
+    },
+    {
+      "provider": "p",
+      "auth_id": "b",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:05:35Z",
+      "reason": "quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "quota",
+        "next_recover_at": "2030-01-02T03:05:35Z",
+        "backoff_level": 2,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "updated_at": "2030-01-02T03:04:05Z",
+      "force_cooldown_until": "0001-01-01T00:00:00Z",
+      "cred_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_evaluated": true,
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "0001-01-01T00:00:00Z"
+    },
+    {
+      "provider": "p",
+      "auth_id": "b",
+      "model": "m",
+      "status": "cooling",
+      "next_retry_after": "2030-01-02T03:05:35Z",
+      "reason": "quota",
+      "quota": {
+        "exceeded": true,
+        "reason": "quota",
+        "next_recover_at": "2030-01-02T03:05:35Z",
+        "backoff_level": 2,
+        "observed_at": "0001-01-01T00:00:00Z"
+      },
+      "last_error": {
+        "message": "model quota",
+        "retryable": false,
+        "http_status": 429
+      },
+      "updated_at": "2030-01-02T03:04:05Z",
+      "force_cooldown_until": "0001-01-01T00:00:00Z",
+      "cred_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "force_cooldown_evaluated": true,
+      "credential_retry_after": "0001-01-01T00:00:00Z",
+      "non_auth_credential_retry_after": "0001-01-01T00:00:00Z",
+      "quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_quota_force_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_quota_cooldown_until": "0001-01-01T00:00:00Z",
+      "non_capacity_cooldown_until": "0001-01-01T00:00:00Z",
+      "independent_non_capacity_cooldown_until": "0001-01-01T00:00:00Z"
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "tombstone_count": 0
+}

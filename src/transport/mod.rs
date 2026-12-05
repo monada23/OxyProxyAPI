@@ -1,3 +1,6 @@
+mod raw_sessions;
+mod session_cache;
+use session_cache::SessionCache;
 mod ws;
 pub use ws::WebSocketUpgrade;
 
@@ -15,7 +18,7 @@ use bytes::Bytes;
 use http::{HeaderMap, Method, StatusCode, Uri};
 use thiserror::Error;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
 };
 use tokio_btls::SslStream;
@@ -25,7 +28,6 @@ use wreq::{
     header::OrigHeaderMap,
     tls::{
         AlpnProtocol, ExtensionType, KeyShare, TlsOptions,
-        session::LruTlsSessionCache,
         trust::{CertStore, Identity},
     },
 };
@@ -182,6 +184,19 @@ pub struct TransportRequest {
     pub pool: ConnectionPool,
     pub timeout: Option<Duration>,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DispatchStatus {
+    NotDispatched,
+    MayHaveDispatched,
+}
+#[derive(Debug, Error)]
+#[error("{source}")]
+pub struct DispatchError {
+    pub dispatch: DispatchStatus,
+    #[source]
+    pub source: TransportError,
+}
+
 pub struct TransportResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -203,6 +218,10 @@ pub struct Transport {
     config: TransportConfig,
     clients: Mutex<HashMap<ClientKey, ClientEntry>>,
     clock: Mutex<u64>,
+    sessions: Mutex<
+        HashMap<(TransportProfile, ProxyConfig, Option<TlsConfig>), (Arc<SessionCache>, u64)>,
+    >,
+    raw_sessions: Arc<raw_sessions::RawSessions>,
 }
 
 impl Transport {
@@ -216,6 +235,8 @@ impl Transport {
             config,
             clients: Mutex::new(HashMap::new()),
             clock: Mutex::new(0),
+            sessions: Mutex::new(HashMap::new()),
+            raw_sessions: Arc::default(),
         })
     }
 
@@ -223,6 +244,32 @@ impl Transport {
         &self,
         request: TransportRequest,
     ) -> Result<TransportResponse, TransportError> {
+        self.send_with_dispatch(request)
+            .await
+            .map_err(|error| error.source)
+    }
+
+    pub async fn send_without_decompression(
+        &self,
+        request: TransportRequest,
+    ) -> Result<TransportResponse, TransportError> {
+        self.send_options(request, false)
+            .await
+            .map_err(|error| error.source)
+    }
+
+    pub async fn send_with_dispatch(
+        &self,
+        request: TransportRequest,
+    ) -> Result<TransportResponse, DispatchError> {
+        self.send_options(request, true).await
+    }
+
+    async fn send_options(
+        &self,
+        request: TransportRequest,
+        decompress: bool,
+    ) -> Result<TransportResponse, DispatchError> {
         let profile = request
             .tls
             .as_ref()
@@ -233,7 +280,10 @@ impl Transport {
             tls: request.tls,
             pool: request.pool,
         };
-        let client = self.client(key)?;
+        let client = self.client(key).map_err(|source| DispatchError {
+            dispatch: DispatchStatus::NotDispatched,
+            source,
+        })?;
         let mut ordered = OrigHeaderMap::new();
         for name in request.ordered_headers {
             ordered.insert(name);
@@ -242,6 +292,9 @@ impl Transport {
             .request(request.method, request.uri)
             .headers(request.headers)
             .body(request.body);
+        if !decompress {
+            builder = builder.gzip(false).brotli(false).deflate(false).zstd(false);
+        }
         if !ordered.is_empty() {
             builder = builder.orig_headers(ordered);
         }
@@ -250,7 +303,15 @@ impl Transport {
         } else {
             builder
         };
-        let response = builder.send().await?;
+        // is_connect is raised only by connector failures, before a request exists on wire.
+        let response = builder.send().await.map_err(|error| DispatchError {
+            dispatch: if error.is_connect() || error.is_builder() {
+                DispatchStatus::NotDispatched
+            } else {
+                DispatchStatus::MayHaveDispatched
+            },
+            source: TransportError::Request(error),
+        })?;
         Ok(TransportResponse {
             status: response.status(),
             headers: response.headers().clone(),
@@ -272,8 +333,16 @@ impl Transport {
         tls: TlsConfig,
         proxy: ProxyConfig,
     ) -> Result<TransportStream, TransportError> {
+        let proxy = if tls.profile != TransportProfile::Standard && proxy == ProxyConfig::Inherit {
+            ProxyConfig::Direct
+        } else {
+            proxy
+        };
         let stream = self.connect_stream(authority, &proxy).await?;
-        self.upgrade_tls(stream, tls).await
+        Ok(TransportStream::Tls(Box::new(
+            self.upgrade_tls_io_scoped(stream, tls, proxy, authority)
+                .await?,
+        )))
     }
 
     pub async fn upgrade_tls(
@@ -294,16 +363,39 @@ impl Transport {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        let authority = tls.server_name.clone().unwrap_or_default();
+        self.upgrade_tls_io_scoped(stream, tls, ProxyConfig::Direct, &authority)
+            .await
+    }
+
+    async fn upgrade_tls_io_scoped<S>(
+        &self,
+        stream: S,
+        tls: TlsConfig,
+        proxy: ProxyConfig,
+        authority: &str,
+    ) -> Result<SslStream<S>, TransportError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let server_name = tls
             .server_name
             .as_deref()
             .ok_or_else(|| TransportError::Invalid("TLS server_name is required".into()))?;
         let mut builder = btls::ssl::SslConnector::bare_builder(btls::ssl::SslMethod::tls())?;
         configure_raw_tls(&mut builder, &tls)?;
+        self.raw_sessions
+            .configure(&mut builder, &tls, &proxy, authority);
         let connector = builder.build();
         let mut configuration = connector.configure()?.verify_hostname(tls.verify_hostname);
         configuration.set_use_server_name_indication(true);
         configure_raw_ssl(&mut configuration, &tls)?;
+        if let Some(session) = self.raw_sessions.take(&tls, &proxy, authority)? {
+            // Session keys include endpoint, trust/identity/profile, and effective proxy.
+            unsafe {
+                configuration.set_session(&session)?;
+            }
+        }
         let ssl = configuration.into_ssl(server_name)?;
         let mut ssl_stream = SslStream::new(ssl, stream)?;
         Pin::new(&mut ssl_stream).connect().await?;
@@ -542,7 +634,40 @@ impl Transport {
             entry.touched = touched;
             return Ok(entry.client.clone());
         }
-        let client = make_client(&self.config, &key)?;
+        let session_cache = if matches!(
+            key.profile,
+            TransportProfile::ClaudeInference | TransportProfile::ClaudeOAuth
+        ) {
+            let mut sessions = self.sessions.lock().map_err(|_| TransportError::Poisoned)?;
+            let cache_key = (key.profile, key.proxy.clone(), key.tls.clone());
+            if !sessions.contains_key(&cache_key) && sessions.len() >= self.config.max_proxy_clients
+            {
+                if let Some(oldest) = sessions
+                    .iter()
+                    .min_by_key(|(_, (_, touched))| touched)
+                    .map(|(key, _)| key.clone())
+                {
+                    sessions.remove(&oldest);
+                }
+            }
+            let (cache, last_used) = sessions.entry(cache_key).or_insert_with(|| {
+                (
+                    Arc::new(SessionCache::new(
+                        if key.profile == TransportProfile::ClaudeInference {
+                            32
+                        } else {
+                            8
+                        },
+                    )),
+                    touched,
+                )
+            });
+            *last_used = touched;
+            Some(cache.clone())
+        } else {
+            None
+        };
+        let client = make_client(&self.config, &key, session_cache)?;
         if clients.len() >= self.config.max_proxy_clients
             && let Some(oldest) = clients
                 .iter()
@@ -562,7 +687,11 @@ impl Transport {
     }
 }
 
-fn make_client(config: &TransportConfig, key: &ClientKey) -> Result<Client, TransportError> {
+fn make_client(
+    config: &TransportConfig,
+    key: &ClientKey,
+    session_cache: Option<Arc<SessionCache>>,
+) -> Result<Client, TransportError> {
     let mut builder = Client::builder()
         .redirect(wreq::redirect::Policy::none())
         .retry(wreq::retry::Policy::never())
@@ -578,6 +707,9 @@ fn make_client(config: &TransportConfig, key: &ClientKey) -> Result<Client, Tran
         builder = builder.read_timeout(timeout);
     }
     match &key.proxy {
+        ProxyConfig::Inherit if key.profile != TransportProfile::Standard => {
+            builder = builder.no_proxy()
+        }
         ProxyConfig::Inherit => (),
         ProxyConfig::Direct => builder = builder.no_proxy(),
         ProxyConfig::Explicit(proxy) => {
@@ -600,6 +732,48 @@ fn make_client(config: &TransportConfig, key: &ClientKey) -> Result<Client, Tran
             .tls_verify_hostname(tls.verify_hostname);
     }
     let mut options = profile_options(key.profile);
+    if let Some(alpn) = key.tls.as_ref().and_then(|tls| tls.alpn.as_ref()) {
+        let mut encoded_len = 0usize;
+        for protocol in alpn.iter() {
+            if protocol.is_empty() || protocol.len() > 255 {
+                return Err(TransportError::Invalid(
+                    "ALPN identifier must contain 1–255 bytes".into(),
+                ));
+            }
+            encoded_len += 1 + protocol.len();
+            if encoded_len > 65_533 {
+                return Err(TransportError::Invalid(
+                    "ALPN list exceeds 65533 bytes".into(),
+                ));
+            }
+        }
+        if !alpn.is_empty()
+            && alpn
+                .iter()
+                .all(|protocol| matches!(protocol.as_ref(), b"http/1.1" | b"h2" | b"h3"))
+        {
+            options = options.alpn_protocols(alpn.iter().map(|protocol| match protocol.as_ref() {
+                b"http/1.1" => AlpnProtocol::HTTP1,
+                b"h2" => AlpnProtocol::HTTP2,
+                b"h3" => AlpnProtocol::HTTP3,
+                _ => unreachable!(),
+            }));
+        } else {
+            let mut encoded = Vec::with_capacity(encoded_len);
+            for protocol in alpn.iter() {
+                encoded.push(protocol.len() as u8);
+                encoded.extend_from_slice(protocol);
+            }
+            options = options.alpn_protocols_raw(Bytes::from(encoded));
+        }
+        if alpn.is_empty() {
+            // HTTP-version preferences normally reintroduce ALPN; the raw override wins.
+            builder = builder.http1_only();
+        }
+        if !alpn.iter().any(|protocol| protocol.as_ref() == b"h2") {
+            options = options.alps_protocols(std::iter::empty::<wreq::tls::AlpsProtocol>());
+        }
+    }
     if matches!(key.pool, ConnectionPool::Disabled)
         || matches!(
             key.profile,
@@ -615,16 +789,52 @@ fn make_client(config: &TransportConfig, key: &ClientKey) -> Result<Client, Tran
         TransportProfile::ClaudeInference | TransportProfile::ClaudeOAuth
     ) {
         options = options.pre_shared_key(true);
-        builder = builder.tls_session_cache(Arc::new(LruTlsSessionCache::new(
-            if key.profile == TransportProfile::ClaudeInference {
-                32
-            } else {
-                8
-            },
-        )));
+        if let Some(session_cache) = session_cache {
+            builder = builder.tls_session_cache(session_cache);
+        }
     }
-    if matches!(key.pool, ConnectionPool::Credential(_)) {
+    if matches!(key.pool, ConnectionPool::Credential(_))
+        && key.profile != TransportProfile::Chrome133
+    {
         builder = builder.pool_max_idle_per_host(8);
+    }
+    if key.profile == TransportProfile::Chrome133 {
+        use wreq::http2::{Http2Options, PseudoId, PseudoOrder, SettingId, SettingsOrder};
+        builder = builder
+            .gzip(true)
+            .brotli(false)
+            .zstd(false)
+            .deflate(false)
+            .user_agent("Go-http-client/2.0")
+            .http2_options(
+                Http2Options::builder()
+                    .enable_push(false)
+                    .initial_window_size(4_194_304)
+                    .initial_connection_window_size(1_073_741_824)
+                    .max_frame_size(16_384)
+                    .max_header_list_size(10_485_760)
+                    .headers_pseudo_order(
+                        PseudoOrder::builder()
+                            .extend([
+                                PseudoId::Authority,
+                                PseudoId::Method,
+                                PseudoId::Path,
+                                PseudoId::Scheme,
+                            ])
+                            .build(),
+                    )
+                    .settings_order(
+                        SettingsOrder::builder()
+                            .extend([
+                                SettingId::EnablePush,
+                                SettingId::InitialWindowSize,
+                                SettingId::MaxFrameSize,
+                                SettingId::MaxHeaderListSize,
+                            ])
+                            .build(),
+                    )
+                    .build(),
+            );
     }
     builder
         .tls_options(options.build())
@@ -636,7 +846,25 @@ fn profile_options(profile: TransportProfile) -> wreq::tls::TlsOptionsBuilder {
     use wreq::tls::{AlpsProtocol, TlsOptions, TlsVersion};
     let options = TlsOptions::builder();
     match profile {
-        TransportProfile::Standard => options,
+        TransportProfile::Standard => options
+            .alpn_protocols([AlpnProtocol::HTTP2, AlpnProtocol::HTTP1])
+            .min_tls_version(TlsVersion::TLS_1_2)
+            .max_tls_version(TlsVersion::TLS_1_3)
+            .cipher_list(STANDARD_CIPHERS)
+            .cipher_order(&STANDARD_CIPHER_ORDER[..])
+            .preserve_tls13_cipher_list(true)
+            .curves_list(
+                "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:X25519:P-256:P-384:P-521",
+            )
+            .sigalgs_list(STANDARD_SIGALGS)
+            .cert_sigalgs_list(STANDARD_CERT_SIGALGS)
+            .session_ticket(false)
+            .psk_dhe_ke(false)
+            .enable_ocsp_stapling(true)
+            .enable_signed_cert_timestamps(true)
+            .extension_permutation(Vec::from(
+                [0, 11, 65281, 23, 18, 5, 10, 13, 50, 16, 43, 51].map(ExtensionType::from),
+            )),
         TransportProfile::ClaudeInference => options
             .alpn_protocols([AlpnProtocol::HTTP1])
             .min_tls_version(TlsVersion::TLS_1_2)
@@ -673,6 +901,9 @@ fn profile_options(profile: TransportProfile) -> wreq::tls::TlsOptionsBuilder {
             .key_shares(&CHROME_KEY_SHARES[..])
             .curves_list("X25519MLKEM768:X25519:P-256:P-384")
             .cipher_list(CHROME_CIPHERS)
+            .sigalgs_list(CHROME_SIGALGS)
+            .session_ticket(true)
+            .psk_dhe_ke(true)
             .preserve_tls13_cipher_list(true)
             .certificate_compressors(&CHROME_COMPRESSORS[..])
             .enable_ocsp_stapling(true)
@@ -680,6 +911,14 @@ fn profile_options(profile: TransportProfile) -> wreq::tls::TlsOptionsBuilder {
     }
 }
 
+static STANDARD_CIPHER_ORDER: [u16; 13] = [
+    0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc009, 0xc013, 0xc00a, 0xc014, 0x1301, 0x1302,
+    0x1303,
+];
+const STANDARD_CIPHERS: &str = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256";
+const STANDARD_SIGALGS: &str = "rsa_pss_rsae_sha256:ecdsa_secp256r1_sha256:ed25519:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512";
+const STANDARD_CERT_SIGALGS: &str = "rsa_pss_rsae_sha256:ecdsa_secp256r1_sha256:ed25519:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pkcs1_sha1:ecdsa_sha1";
+const CHROME_SIGALGS: &str = "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512";
 const CLAUDE_CIPHERS: &str = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-ECDSA-AES256-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA";
 static CHROME_KEY_SHARES: [KeyShare; 2] = [KeyShare::X25519_MLKEM768, KeyShare::X25519];
 const CHROME_CIPHERS: &str = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA";
@@ -694,11 +933,7 @@ fn claude_oauth_extension_order() -> Vec<ExtensionType> {
 }
 
 fn cert_store(roots: &RootStore) -> Result<CertStore, TransportError> {
-    let roots = match roots {
-        RootStore::System => system_roots()?,
-        RootStore::Explicit(roots) => roots.to_vec(),
-    };
-    CertStore::from_der_certs(roots.iter().map(Bytes::as_ref)).map_err(TransportError::Request)
+    Ok(CertStore::from(root_store(roots)?))
 }
 static NATIVE_ROOTS: LazyLock<Result<Vec<Bytes>, String>> = LazyLock::new(|| {
     let loaded = rustls_native_certs::load_native_certs();
@@ -719,11 +954,26 @@ static NATIVE_ROOTS: LazyLock<Result<Vec<Bytes>, String>> = LazyLock::new(|| {
         .map(|cert| Bytes::copy_from_slice(cert.as_ref()))
         .collect())
 });
-fn system_roots() -> Result<Vec<Bytes>, TransportError> {
+fn system_roots() -> Result<&'static [Bytes], TransportError> {
     NATIVE_ROOTS
         .as_ref()
-        .map(Clone::clone)
+        .map(Vec::as_slice)
         .map_err(|err| TransportError::Certificates(err.clone()))
+}
+
+fn root_store(roots: &RootStore) -> Result<btls::x509::store::X509Store, TransportError> {
+    use btls::x509::{X509, store::X509StoreBuilder, verify::X509VerifyFlags};
+    let roots = match roots {
+        RootStore::System => system_roots()?,
+        RootStore::Explicit(roots) => roots.as_ref(),
+    };
+    let mut store = X509StoreBuilder::new()?;
+    // Go trusts explicitly installed anchors even when they are not self-signed CAs.
+    store.set_flags(X509VerifyFlags::PARTIAL_CHAIN);
+    for root in roots {
+        store.add_cert(X509::from_der(root)?)?;
+    }
+    Ok(store.build())
 }
 
 fn configure_raw_tls(
@@ -731,18 +981,16 @@ fn configure_raw_tls(
     tls: &TlsConfig,
 ) -> Result<(), TransportError> {
     use btls::{pkey::PKey, ssl::SslVerifyMode, x509::X509};
-    let roots = match &tls.roots {
-        RootStore::System => system_roots()?,
-        RootStore::Explicit(roots) => roots.to_vec(),
-    };
-    for root in roots {
-        builder.cert_store_mut().add_cert(X509::from_der(&root)?)?;
-    }
+    builder.set_cert_store(root_store(&tls.roots)?);
     builder.set_verify(SslVerifyMode::PEER);
     let options = profile_options(tls.profile).build();
-    if tls.profile != TransportProfile::Standard {
-        builder.set_min_proto_version(Some(btls::ssl::SslVersion::TLS1_2))?;
-        builder.set_max_proto_version(Some(btls::ssl::SslVersion::TLS1_3))?;
+    builder.set_min_proto_version(Some(btls::ssl::SslVersion::TLS1_2))?;
+    builder.set_max_proto_version(Some(btls::ssl::SslVersion::TLS1_3))?;
+    if !options.session_ticket {
+        builder.set_options(btls::ssl::SslOptions::NO_TICKET);
+    }
+    if !options.psk_dhe_ke {
+        builder.set_options(btls::ssl::SslOptions::NO_PSK_DHE_KE);
     }
     if tls.profile == TransportProfile::Chrome133 {
         builder.add_certificate_compression_algorithm(BrotliCertificates)?;
@@ -751,11 +999,17 @@ fn configure_raw_tls(
         builder.set_preserve_tls13_cipher_list(options.preserve_tls13_cipher_list.unwrap_or(false));
         builder.set_cipher_list(ciphers)?;
     }
+    if let Some(ids) = options.cipher_order.as_deref() {
+        builder.set_client_cipher_order(ids)?;
+    }
     if let Some(curves) = options.curves_list.as_deref() {
         builder.set_curves_list(curves)?;
     }
     if let Some(sigalgs) = options.sigalgs_list.as_deref() {
         builder.set_sigalgs_list(sigalgs)?;
+    }
+    if let Some(sigalgs) = options.cert_sigalgs_list.as_deref() {
+        builder.set_cert_sigalgs_list(sigalgs)?;
     }
     if let Some(order) = options.extension_permutation.as_deref() {
         builder.set_extension_permutation(order)?;
@@ -802,9 +1056,9 @@ fn configure_raw_ssl(
         .as_ref()
         .map(|alpn| alpn.to_vec())
         .unwrap_or_else(|| match tls.profile {
-            TransportProfile::ClaudeOAuth | TransportProfile::Standard => vec![],
+            TransportProfile::ClaudeOAuth => vec![],
             TransportProfile::ClaudeInference => vec![Bytes::from_static(b"http/1.1")],
-            TransportProfile::Chrome133 => {
+            TransportProfile::Standard | TransportProfile::Chrome133 => {
                 vec![Bytes::from_static(b"h2"), Bytes::from_static(b"http/1.1")]
             }
         });

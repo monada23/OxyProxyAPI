@@ -1,0 +1,313 @@
+{
+  "calls": [
+    {
+      "authorization": "Bearer native-token",
+      "body": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "labels": {
+            "cascade_id": "6375b72f-9b52-4357-a597-cd444eafbe56",
+            "last_step_index": "0",
+            "request_id": "e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48-0",
+            "root_cascade_id": "6375b72f-9b52-4357-a597-cd444eafbe56",
+            "trajectory_id": "e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48",
+            "used_claude": "false",
+            "used_claude_conservative": "false",
+            "used_non_gemini_model": "false"
+          },
+          "sessionId": "-2534991423005752345"
+        },
+        "requestId": "agent/6375b72f-9b52-4357-a597-cd444eafbe56/1796307510607/e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48/1",
+        "requestType": "agent",
+        "userAgent": "antigravity"
+      },
+      "path": "/v1internal:generateContent"
+    },
+    {
+      "authorization": "Bearer native-token",
+      "body": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "models/gemini-2.5-flash"
+        }
+      },
+      "path": "/v1internal:countTokens"
+    },
+    {
+      "authorization": "Bearer native-token",
+      "body": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "labels": {
+            "cascade_id": "6375b72f-9b52-4357-a597-cd444eafbe56",
+            "last_step_index": "0",
+            "request_id": "e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48-0",
+            "root_cascade_id": "6375b72f-9b52-4357-a597-cd444eafbe56",
+            "trajectory_id": "e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48",
+            "used_claude": "false",
+            "used_claude_conservative": "false",
+            "used_non_gemini_model": "false"
+          },
+          "sessionId": "-2534991423005752345"
+        },
+        "requestId": "agent/6375b72f-9b52-4357-a597-cd444eafbe56/1796307510609/e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48/1",
+        "requestType": "agent",
+        "userAgent": "antigravity"
+      },
+      "path": "/v1internal:generateContent"
+    },
+    {
+      "authorization": "Bearer native-token",
+      "body": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "models/gemini-2.5-flash"
+        }
+      },
+      "path": "/v1internal:countTokens"
+    },
+    {
+      "authorization": "Bearer native-token",
+      "body": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "generationConfig": {},
+          "labels": {
+            "cascade_id": "6375b72f-9b52-4357-a597-cd444eafbe56",
+            "last_step_index": "0",
+            "request_id": "e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48-0",
+            "root_cascade_id": "6375b72f-9b52-4357-a597-cd444eafbe56",
+            "trajectory_id": "e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48",
+            "used_claude": "false",
+            "used_claude_conservative": "false",
+            "used_non_gemini_model": "false"
+          },
+          "sessionId": "-2534991423005752345"
+        },
+        "requestId": "agent/6375b72f-9b52-4357-a597-cd444eafbe56/1796307510610/e1ca10ff-fb1b-49c9-9d52-b4174cbd9d48/1",
+        "requestType": "agent",
+        "userAgent": "antigravity"
+      },
+      "path": "/v1internal:generateContent"
+    },
+    {
+      "authorization": "Bearer native-token",
+      "body": {
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "generationConfig": {
+            "maxOutputTokens": 64
+          },
+          "model": "models/gemini-2.5-flash"
+        }
+      },
+      "path": "/v1internal:countTokens"
+    }
+  ],
+  "results": [
+    {
+      "count": {
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 15
+          }
+        ],
+        "totalTokens": 15
+      },
+      "input": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "response": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "Hello."
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP",
+            "index": 0
+          }
+        ],
+        "modelVersion": "gemini-2.5-flash",
+        "responseId": "native-fixture",
+        "usageMetadata": {
+          "candidatesTokenCount": 4,
+          "promptTokenCount": 11,
+          "totalTokenCount": 15
+        }
+      },
+      "source": "gemini"
+    },
+    {
+      "count": {
+        "totalTokens": 15
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "content": "Hello.",
+              "reasoning_content": null,
+              "role": "assistant",
+              "tool_calls": null
+            },
+            "native_finish_reason": "stop"
+          }
+        ],
+        "created": 0,
+        "id": "native-fixture",
+        "model": "gemini-2.5-flash",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 11,
+          "total_tokens": 15
+        }
+      },
+      "source": "openai"
+    },
+    {
+      "count": {
+        "input_tokens": 15
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "max_tokens": 64
+      },
+      "response": {
+        "content": [
+          {
+            "text": "Hello.",
+            "type": "text"
+          }
+        ],
+        "id": "native-fixture",
+        "model": "gemini-2.5-flash",
+        "role": "assistant",
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "type": "message",
+        "usage": {
+          "input_tokens": 11,
+          "output_tokens": 4
+        }
+      },
+      "source": "claude"
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "upstream": {
+    "response": {
+      "responseId": "native-fixture",
+      "modelVersion": "gemini-2.5-flash",
+      "candidates": [
+        {
+          "index": 0,
+          "content": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Hello."
+              }
+            ]
+          },
+          "finishReason": "STOP"
+        }
+      ],
+      "usageMetadata": {
+        "promptTokenCount": 11,
+        "candidatesTokenCount": 4,
+        "totalTokenCount": 15
+      }
+    }
+  }
+}

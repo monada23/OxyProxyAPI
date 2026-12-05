@@ -22,6 +22,19 @@ pub fn convert(
     } else {
         32000
     };
+    let max = match info
+        .and_then(|info| info.metadata.get("max_completion_tokens"))
+        .and_then(Value::as_i64)
+    {
+        Some(limit) if limit > 0 => {
+            if model.to_ascii_lowercase().contains("fable") {
+                limit.min(max)
+            } else {
+                limit
+            }
+        }
+        _ => max,
+    };
     let mut out = json!({"model":model,"max_tokens":max,"messages":[]});
     if pair != Pair::Interactions {
         out["metadata"] = json!({"user_id":user_id(input)});

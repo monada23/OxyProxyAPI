@@ -1,5 +1,14 @@
 mod auth;
+pub mod auth_operations;
+mod config_operations;
+pub mod plugin_operations;
+pub mod plugin_http;
 mod routes;
+pub(crate) mod read_operations;
+pub use read_operations::ReadOperations;
+pub(crate) use auth::{AuthenticatedManagement, ConfigServerIdentity};
+pub use config_operations::ConfigOperations;
+pub use plugin_operations::PluginOperations;
 
 pub use auth::{ManagementAuth, ManagementAuthConfig};
 pub use routes::{LegacyState, routes};
@@ -152,13 +161,22 @@ pub enum LegacyOperation {
 }
 
 pub trait LegacyOperations: Send + Sync {
+    fn decorate_config(&self, config: serde_json::Value) -> serde_json::Value;
     fn execute(
         &self,
         operation: LegacyOperation,
         request: Request<Body>,
     ) -> Pin<Box<dyn Future<Output = Response<Body>> + Send + '_>>;
-    fn config_changed(
+    fn commit_config(
         &self,
-        snapshot: crate::config::ConfigSnapshot,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+        expected_etag: Option<String>,
+        bytes: Vec<u8>,
+    ) -> Pin<
+        Box<
+            dyn Future<
+                    Output = Result<crate::config::ConfigSnapshot, crate::config::ConfigWriteError>,
+                > + Send
+                + '_,
+        >,
+    >;
 }

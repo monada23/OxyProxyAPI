@@ -1,3 +1,11 @@
+use super::sse::{SseDecoder, event_data};
+use crate::core::ExecutionResponse;
+use crate::core::execution::ResponseTransformFuture;
+use crate::core::stream_preparation::{AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure, StreamPreparationFuture};
+use axum::body::{Body, to_bytes};
+use bytes::Bytes;
+use futures_util::{StreamExt, stream};
+
 use serde_json::{Value, json};
 
 pub fn completions_request(input: &Value) -> Value {
@@ -93,4 +101,107 @@ pub fn completions_stream_chunk(input: &Value) -> Option<Value> {
         result["usage"] = usage.clone();
     }
     Some(result)
+}
+
+pub fn transform_completions_response(mut response: ExecutionResponse) -> ResponseTransformFuture {
+    Box::pin(async move {
+        response.headers.remove(http::header::CONTENT_LENGTH);
+        response.body = Body::from_stream(stream::once(async move {
+            let body = to_bytes(response.body, usize::MAX)
+                .await
+                .map_err(std::io::Error::other)?;
+            let body = serde_json::from_slice::<Value>(&body)
+                .map(|value| Bytes::from(completions_response(&value).to_string()))
+                .unwrap_or(body);
+            Ok::<_, std::io::Error>(body)
+        }));
+        Ok(super::inference::finalize_response(response, false))
+    })
+}
+
+pub fn transform_completions_stream_response(
+    preparation: AttemptStreamPreparation,
+) -> StreamPreparationFuture {
+    Box::pin(async move {
+        let preparation = preparation.map_response(|mut response| {
+        response.headers.remove(http::header::CONTENT_LENGTH);
+        response.headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("text/event-stream"),
+        );
+        let input = response.body.into_data_stream();
+        response.body = Body::from_stream(stream::unfold(
+            (input, SseDecoder::default(), false, false, response.headers.clone()),
+            |(mut input, mut decoder, mut ended, ready, headers)| async move {
+                loop {
+                    let frame = decoder
+                        .next_frame()
+                        .or_else(|| if ended { decoder.finish() } else { None });
+                    if let Some(frame) = frame {
+                        let data = event_data(&frame);
+                        if data == b"[DONE]" {
+                            return Some((
+                                Ok::<_, std::io::Error>(Bytes::from_static(b"data: [DONE]\n\n")),
+                                (input, decoder, ended, true, headers),
+                            ));
+                        }
+                        if let Ok(value) = serde_json::from_slice::<Value>(&data) {
+                            let mapped = if value.get("error").is_some() {
+                                Some(value)
+                            } else {
+                                completions_stream_chunk(&value)
+                            };
+                            if let Some(mapped) = mapped {
+                                return Some((
+                                    Ok(Bytes::from(format!("data: {mapped}\n\n"))),
+                                    (input, decoder, ended, true, headers),
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+                    if ended {
+                        return None;
+                    }
+                    match input.next().await {
+                        Some(Ok(bytes)) => {
+                            if !decoder.push_bounded(&bytes) {
+                                return Some((
+                                    Err(std::io::Error::other(StreamPreparationFailure::message(
+                                        http::StatusCode::INTERNAL_SERVER_ERROR,
+                                        "upstream SSE frame exceeds 8 MiB",
+                                        headers.clone(),
+                                        StreamFailureOrigin::ProtocolValidation,
+                                    ))),
+                                    (input, decoder, true, ready, headers),
+                                ));
+                            }
+                        }
+                        Some(Err(error)) => {
+                            if !ready {
+                                return Some((
+                                    Err(std::io::Error::other(error)),
+                                    (input, decoder, true, ready, headers),
+                                ));
+                            }
+                            let value = crate::http::common::error_body(
+                                http::StatusCode::INTERNAL_SERVER_ERROR,
+                                &error.to_string(),
+                                false,
+                            );
+                            return Some((
+                                Ok(Bytes::from(format!("data: {value}\n\n"))),
+                                (input, decoder, true, ready, headers),
+                            ));
+                        }
+                        None => ended = true,
+                    }
+                }
+            },
+        ));
+        Ok(response)
+        })?;
+        let response = preparation.bootstrap().await?;
+        Ok(super::inference::finalize_response(response, true))
+    })
 }

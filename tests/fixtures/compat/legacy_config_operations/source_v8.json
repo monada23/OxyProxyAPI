@@ -1,0 +1,2331 @@
+{
+  "cases": [
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"be06781bb6b03463699b6d4f4bff170e9e13cdf2a7ac616056edd644f747c57e\"",
+      "method": "GET",
+      "path": "/v8/management/config/api-keys",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "claude"
+                }
+              ],
+              "name": "claude"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://one.invalid/v1",
+              "connection-pool": {
+                "enabled": true,
+                "idle-conn-timeout": "30s"
+              },
+              "headers": {
+                "X-Team": "one"
+              },
+              "keys": [
+                {
+                  "api-key": "one",
+                  "connection-pool": {
+                    "max-idle-conns-per-host": 3
+                  },
+                  "prefix": null
+                },
+                {
+                  "api-key": "one",
+                  "connection-pool": {
+                    "max-idle-conns-per-host": 3
+                  },
+                  "prefix": null
+                }
+              ],
+              "name": "team",
+              "prefix": "/team/"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "claude": [
+          {
+            "base-url": "https://claude.invalid",
+            "keys": [
+              {
+                "api-key": "claude",
+                "auth_index": "42d5fdadf8776102"
+              }
+            ],
+            "name": "claude"
+          }
+        ],
+        "codex": [
+          {
+            "base-url": "https://codex.invalid",
+            "keys": [
+              {
+                "api-key": "codex",
+                "auth_index": "8154adbba7924b29"
+              }
+            ],
+            "name": "codex"
+          }
+        ],
+        "gemini": [
+          {
+            "base-url": "https://one.invalid/v1",
+            "connection-pool": {
+              "enabled": true,
+              "idle-conn-timeout": "30s"
+            },
+            "headers": {
+              "X-Team": "one"
+            },
+            "keys": [
+              {
+                "api-key": "one",
+                "auth_index": "0723b32f81b37a9b",
+                "connection-pool": {
+                  "max-idle-conns-per-host": 3
+                },
+                "prefix": null
+              },
+              {
+                "api-key": "one",
+                "auth_index": "0723b32f81b37a9b",
+                "connection-pool": {
+                  "max-idle-conns-per-host": 3
+                },
+                "prefix": null
+              }
+            ],
+            "name": "team",
+            "prefix": "/team/"
+          }
+        ],
+        "interactions": [
+          {
+            "base-url": "https://interactions.invalid",
+            "keys": [
+              {
+                "api-key": "interaction",
+                "auth_index": "cc45fb6b156ecb56"
+              }
+            ],
+            "name": "native"
+          }
+        ],
+        "meta": [
+          {
+            "keys": [
+              {
+                "api-key": "meta",
+                "auth_index": "3a68810503738c7a"
+              }
+            ],
+            "name": "meta"
+          }
+        ],
+        "openai-compatibility": [
+          {
+            "base-url": "https://compat.invalid",
+            "keys": [
+              {
+                "api-key": "compat",
+                "auth_index": "ccef48647b43adeb"
+              }
+            ],
+            "name": "Compat"
+          },
+          {
+            "auth_index": "1ed978b674fb71ef",
+            "base-url": "https://empty.invalid",
+            "keys": [],
+            "name": "Empty"
+          }
+        ],
+        "vertex": [
+          {
+            "base-url": "https://vertex.invalid",
+            "keys": [
+              {
+                "api-key": "vertex",
+                "auth_index": "05452f966c048a37"
+              }
+            ],
+            "name": "vertex"
+          }
+        ],
+        "xai": [
+          {
+            "base-url": "https://xai.invalid",
+            "keys": [
+              {
+                "api-key": "xai",
+                "auth_index": "5b32474b5977a55c"
+              }
+            ],
+            "name": "xai"
+          }
+        ]
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"be06781bb6b03463699b6d4f4bff170e9e13cdf2a7ac616056edd644f747c57e\"",
+      "method": "GET",
+      "path": "/v8/management/config/api-keys/gemini",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "claude"
+                }
+              ],
+              "name": "claude"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://one.invalid/v1",
+              "connection-pool": {
+                "enabled": true,
+                "idle-conn-timeout": "30s"
+              },
+              "headers": {
+                "X-Team": "one"
+              },
+              "keys": [
+                {
+                  "api-key": "one",
+                  "connection-pool": {
+                    "max-idle-conns-per-host": 3
+                  },
+                  "prefix": null
+                },
+                {
+                  "api-key": "one",
+                  "connection-pool": {
+                    "max-idle-conns-per-host": 3
+                  },
+                  "prefix": null
+                }
+              ],
+              "name": "team",
+              "prefix": "/team/"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": [
+        {
+          "base-url": "https://one.invalid/v1",
+          "connection-pool": {
+            "enabled": true,
+            "idle-conn-timeout": "30s"
+          },
+          "headers": {
+            "X-Team": "one"
+          },
+          "keys": [
+            {
+              "api-key": "one",
+              "auth_index": "0723b32f81b37a9b",
+              "connection-pool": {
+                "max-idle-conns-per-host": 3
+              },
+              "prefix": null
+            },
+            {
+              "api-key": "one",
+              "auth_index": "0723b32f81b37a9b",
+              "connection-pool": {
+                "max-idle-conns-per-host": 3
+              },
+              "prefix": null
+            }
+          ],
+          "name": "team",
+          "prefix": "/team/"
+        }
+      ],
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"f92840e0474a754a5d98ad877cd111af4c00136a6a1e5a6772a0fc8256b9b43c\"",
+      "method": "PATCH",
+      "path": "/v8/management/config/api-keys/gemini",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "claude"
+                }
+              ],
+              "name": "claude"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "[{\"name\":\"updated\",\"base-url\":\"https://changed.invalid\",\"auth_index\":\"fake-group\",\"keys\":[{\"api-key\":\"changed\",\"auth-index\":\"fake-key\",\"headers\":{\"X-Team\":\"two\"}}]}]",
+      "response": {
+        "config-version": 8,
+        "server-id": "11111111-1111-4111-8111-111111111111",
+        "status": "ok"
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"f92840e0474a754a5d98ad877cd111af4c00136a6a1e5a6772a0fc8256b9b43c\"",
+      "method": "GET",
+      "path": "/v8/management/config/api-keys",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "claude"
+                }
+              ],
+              "name": "claude"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "claude": [
+          {
+            "base-url": "https://claude.invalid",
+            "keys": [
+              {
+                "api-key": "claude",
+                "auth_index": "42d5fdadf8776102"
+              }
+            ],
+            "name": "claude"
+          }
+        ],
+        "codex": [
+          {
+            "base-url": "https://codex.invalid",
+            "keys": [
+              {
+                "api-key": "codex",
+                "auth_index": "8154adbba7924b29"
+              }
+            ],
+            "name": "codex"
+          }
+        ],
+        "gemini": [
+          {
+            "base-url": "https://changed.invalid",
+            "keys": [
+              {
+                "api-key": "changed",
+                "auth_index": "a62bf20d441b4d07",
+                "headers": {
+                  "X-Team": "two"
+                }
+              }
+            ],
+            "name": "updated"
+          }
+        ],
+        "interactions": [
+          {
+            "base-url": "https://interactions.invalid",
+            "keys": [
+              {
+                "api-key": "interaction",
+                "auth_index": "cc45fb6b156ecb56"
+              }
+            ],
+            "name": "native"
+          }
+        ],
+        "meta": [
+          {
+            "keys": [
+              {
+                "api-key": "meta",
+                "auth_index": "3a68810503738c7a"
+              }
+            ],
+            "name": "meta"
+          }
+        ],
+        "openai-compatibility": [
+          {
+            "base-url": "https://compat.invalid",
+            "keys": [
+              {
+                "api-key": "compat",
+                "auth_index": "ccef48647b43adeb"
+              }
+            ],
+            "name": "Compat"
+          },
+          {
+            "auth_index": "1ed978b674fb71ef",
+            "base-url": "https://empty.invalid",
+            "keys": [],
+            "name": "Empty"
+          }
+        ],
+        "vertex": [
+          {
+            "base-url": "https://vertex.invalid",
+            "keys": [
+              {
+                "api-key": "vertex",
+                "auth_index": "05452f966c048a37"
+              }
+            ],
+            "name": "vertex"
+          }
+        ],
+        "xai": [
+          {
+            "base-url": "https://xai.invalid",
+            "keys": [
+              {
+                "api-key": "xai",
+                "auth_index": "5b32474b5977a55c"
+              }
+            ],
+            "name": "xai"
+          }
+        ]
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"3efe91e412183b2934cf8d1e3b946a12bfd716861fc21b07777abbb67aaa637a\"",
+      "method": "PUT",
+      "path": "/v8/management/config/api-keys/claude",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "[{\"name\":\"updated\",\"base-url\":\"https://claude.invalid\",\"keys\":[{\"api-key\":\"new\",\"auth_index\":\"fake-key\"}]}]",
+      "response": {
+        "config-version": 8,
+        "server-id": "11111111-1111-4111-8111-111111111111",
+        "status": "ok"
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"3efe91e412183b2934cf8d1e3b946a12bfd716861fc21b07777abbb67aaa637a\"",
+      "method": "GET",
+      "path": "/v8/management/config/api-keys/claude",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": [
+        {
+          "base-url": "https://claude.invalid",
+          "keys": [
+            {
+              "api-key": "new",
+              "auth_index": "766983fe7af0c207"
+            }
+          ],
+          "name": "updated"
+        }
+      ],
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"02f67e907777a94694259b78fc90243e7c7f32f4e88f54261dbde26b11404773\"",
+      "method": "PATCH",
+      "path": "/v8/management/config/plugins/configs/custom/config",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {},
+                "keep": {
+                  "name": "kept"
+                },
+                "obsolete": {
+                  "only": "remove"
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "{\"obsolete\":{\"only\":\"remove\"},\"keep\":{\"name\":\"kept\"},\"empty\":{}}",
+      "response": {
+        "config-version": 8,
+        "server-id": "11111111-1111-4111-8111-111111111111",
+        "status": "ok"
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"bd886af9726d4610053892fce6762d9102208d67d62e6522b5d27149d6cca065\"",
+      "if_match_current": true,
+      "method": "DELETE",
+      "path": "/v8/management/config/plugins/configs/custom/config/obsolete/only",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {},
+                "keep": {
+                  "name": "kept"
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "ignored, not JSON",
+      "response": {
+        "config-version": 8,
+        "server-id": "11111111-1111-4111-8111-111111111111",
+        "status": "ok"
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"bd886af9726d4610053892fce6762d9102208d67d62e6522b5d27149d6cca065\"",
+      "if_match_current": false,
+      "method": "DELETE",
+      "path": "/v8/management/config/plugins/configs/custom/config/obsolete/only",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {},
+                "keep": {
+                  "name": "kept"
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "error": "precondition_failed"
+      },
+      "status": 412,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "",
+      "if_match_current": true,
+      "method": "DELETE",
+      "path": "/v8/management/config/plugins/configs/custom/config/obsolete/only",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {},
+                "keep": {
+                  "name": "kept"
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "error": "not_found"
+      },
+      "status": 404,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "",
+      "method": "DELETE",
+      "path": "/v8/management/config/plugins/configs/custom/config/empty/missing",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {},
+                "keep": {
+                  "name": "kept"
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "error": "not_found"
+      },
+      "status": 404,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "",
+      "method": "DELETE",
+      "path": "/v8/management/config/access/api-keys/0",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {},
+                "keep": {
+                  "name": "kept"
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "error": "not_found"
+      },
+      "status": 404,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "",
+      "method": "DELETE",
+      "path": "/v8/management/config",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {},
+                "keep": {
+                  "name": "kept"
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "error": "cannot_delete_config"
+      },
+      "status": 400,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"04a0d7a41b318740539b444482d41244df67e37d26d73780e993eba211ad4791\"",
+      "method": "DELETE",
+      "path": "/v8/management/config/plugins/configs/custom/config/keep",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "claude": [
+            {
+              "base-url": "https://claude.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "codex": [
+            {
+              "base-url": "https://codex.invalid",
+              "keys": [
+                {
+                  "api-key": "codex"
+                }
+              ],
+              "name": "codex"
+            }
+          ],
+          "gemini": [
+            {
+              "base-url": "https://changed.invalid",
+              "keys": [
+                {
+                  "api-key": "changed",
+                  "headers": {
+                    "X-Team": "two"
+                  }
+                }
+              ],
+              "name": "updated"
+            }
+          ],
+          "interactions": [
+            {
+              "base-url": "https://interactions.invalid",
+              "keys": [
+                {
+                  "api-key": "interaction"
+                }
+              ],
+              "name": "native"
+            }
+          ],
+          "meta": [
+            {
+              "keys": [
+                {
+                  "api-key": "meta"
+                }
+              ],
+              "name": "meta"
+            }
+          ],
+          "openai-compatibility": [
+            {
+              "base-url": "https://compat.invalid",
+              "keys": [
+                {
+                  "api-key": "compat"
+                }
+              ],
+              "name": "Compat"
+            },
+            {
+              "base-url": "https://empty.invalid",
+              "keys": [],
+              "name": "Empty"
+            }
+          ],
+          "vertex": [
+            {
+              "base-url": "https://vertex.invalid",
+              "keys": [
+                {
+                  "api-key": "vertex"
+                }
+              ],
+              "name": "vertex"
+            }
+          ],
+          "xai": [
+            {
+              "base-url": "https://xai.invalid",
+              "keys": [
+                {
+                  "api-key": "xai"
+                }
+              ],
+              "name": "xai"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth-index": "also-plugin-owned",
+                "auth_index": "plugin-owned",
+                "empty": {}
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "config-version": 8,
+        "server-id": "11111111-1111-4111-8111-111111111111",
+        "status": "ok"
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"0fce3981930fd2a7c68ee1121803447700e84c57534054efda1170fd693b1697\"",
+      "method": "PUT",
+      "path": "/v8/management/config.yaml",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "gemini": [
+            {
+              "base-url": "https://new.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "new"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "# retained Ω\nconfig-version: 8\nserver: {port: 8317, server-id: 11111111-1111-4111-8111-111111111111}\naccess: {api-keys: [old-key]}\napi-keys:\n  gemini:\n    - name: new\n      auth_index: group-runtime\n      base-url: https://new.invalid\n      keys:\n        - api-key: new\n          auth_index: runtime-one\n          auth-index: runtime-two\nplugins: {configs: {custom: {config: {auth_index: plugin-owned}}}}\n---\n# suffix stays byte-for-byte\nopaque: \"second Ω\"\n",
+      "response": {
+        "config-version": 8,
+        "server-id": "11111111-1111-4111-8111-111111111111",
+        "status": "ok"
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "\"0fce3981930fd2a7c68ee1121803447700e84c57534054efda1170fd693b1697\"",
+      "method": "GET",
+      "path": "/v8/management/config/api-keys",
+      "persisted": {
+        "access": {
+          "api-keys": [
+            "old-key"
+          ]
+        },
+        "api-keys": {
+          "gemini": [
+            {
+              "base-url": "https://new.invalid",
+              "keys": [
+                {
+                  "api-key": "new"
+                }
+              ],
+              "name": "new"
+            }
+          ]
+        },
+        "config-version": 8,
+        "plugins": {
+          "configs": {
+            "custom": {
+              "config": {
+                "auth_index": "plugin-owned"
+              }
+            }
+          }
+        },
+        "server": {
+          "port": 8317,
+          "server-id": "11111111-1111-4111-8111-111111111111"
+        }
+      },
+      "request_text": "",
+      "response": {
+        "gemini": [
+          {
+            "base-url": "https://new.invalid",
+            "keys": [
+              {
+                "api-key": "new",
+                "auth_index": "b76f58114c007901"
+              }
+            ],
+            "name": "new"
+          }
+        ]
+      },
+      "status": 200,
+      "suffix_retained": true
+    },
+    {
+      "comment_retained": true,
+      "content_type": "application/json; charset=utf-8",
+      "etag": "",
+      "if_match_current": false,
+      "method": "PUT",
+      "path": "/v0/management/config.yaml",
+      "persisted": {
+        "api-keys": [
+          "client"
+        ],
+        "claude-api-key": [
+          {
+            "api-key": "new",
+            "base-url": "https://claude.invalid"
+          }
+        ],
+        "port": 8317,
+        "server": {
+          "server-id": "0e7a6bdb-8187-4a62-b693-768a0d0c7aa1"
+        }
+      },
+      "request_text": "# retained Ω\nport: 8317\napi-keys: [client]\nclaude-api-key: [{api-key: new, base-url: 'https://claude.invalid'}]\n---\n# suffix stays byte-for-byte\nopaque: \"second Ω\"\n",
+      "response": {
+        "changed": [
+          "config"
+        ],
+        "ok": true
+      },
+      "status": 200,
+      "suffix_retained": true
+    }
+  ],
+  "initial_yaml": "# retained Ω\nconfig-version: 8\nserver:\n  port: 8317\n  server-id: 11111111-1111-4111-8111-111111111111\naccess: {api-keys: [old-key]}\napi-keys:\n  gemini:\n    - name: team\n      base-url: https://one.invalid/v1\n      prefix: /team/\n      headers: {X-Team: one}\n      connection-pool: {enabled: true, idle-conn-timeout: 30s}\n      keys:\n        - api-key: one\n          prefix: null\n          connection-pool: {max-idle-conns-per-host: 3}\n        - api-key: one\n          prefix: null\n          connection-pool: {max-idle-conns-per-host: 3}\n  interactions:\n    - name: native\n      base-url: https://interactions.invalid\n      keys: [{api-key: interaction}]\n  claude:\n    - name: claude\n      base-url: https://claude.invalid\n      keys: [{api-key: claude}]\n  codex:\n    - name: codex\n      base-url: https://codex.invalid\n      keys: [{api-key: codex}]\n  xai:\n    - name: xai\n      base-url: https://xai.invalid\n      keys: [{api-key: xai}]\n  meta:\n    - name: meta\n      keys: [{api-key: meta}]\n  vertex:\n    - name: vertex\n      base-url: https://vertex.invalid\n      keys: [{api-key: vertex}]\n  openai-compatibility:\n    - name: Compat\n      base-url: https://compat.invalid\n      keys: [{api-key: compat}]\n    - name: Empty\n      base-url: https://empty.invalid\n      keys: []\nplugins:\n  configs:\n    custom:\n      config: {auth_index: plugin-owned, auth-index: also-plugin-owned}\n---\n# suffix stays byte-for-byte\nopaque: \"second Ω\"\n",
+  "source_commit": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

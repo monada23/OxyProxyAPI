@@ -1,0 +1,473 @@
+{
+  "image_refs": {
+    "content": [
+      {
+        "image_url": {
+          "url": "https://example.test/c"
+        },
+        "type": "image_url"
+      }
+    ],
+    "image": {
+      "url": "https://example.test/a"
+    },
+    "nested": {
+      "reference_images": [
+        {
+          "url": "https://example.test/b"
+        }
+      ]
+    }
+  },
+  "reasoning": [
+    {
+      "input": {
+        "content_index": 2,
+        "delta": "think",
+        "type": "response.reasoning_text.delta"
+      },
+      "output": {
+        "delta": "think",
+        "summary_index": 2,
+        "type": "response.reasoning_summary_text.delta"
+      }
+    },
+    {
+      "input": {
+        "content_index": 1,
+        "text": "done",
+        "type": "response.reasoning_text.done"
+      },
+      "output": {
+        "part": {
+          "text": "done",
+          "type": "summary_text"
+        },
+        "summary_index": 1,
+        "type": "response.reasoning_summary_part.done"
+      }
+    },
+    {
+      "input": {
+        "response": {
+          "output": [
+            {
+              "content": [
+                {
+                  "text": "summary",
+                  "type": "reasoning_text"
+                }
+              ],
+              "type": "reasoning"
+            }
+          ]
+        },
+        "type": "response.completed"
+      },
+      "output": {
+        "response": {
+          "output": [
+            {
+              "summary": [
+                {
+                  "text": "summary",
+                  "type": "summary_text"
+                }
+              ],
+              "type": "reasoning"
+            }
+          ]
+        },
+        "type": "response.completed"
+      }
+    }
+  ],
+  "requests": [
+    {
+      "input": {
+        "model": "grok-4.6",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "max_tokens": 23,
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "stop": [
+          "END"
+        ]
+      },
+      "name": "chat_controls",
+      "output": {
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "input": [
+          {
+            "content": [
+              {
+                "text": "hello",
+                "type": "input_text"
+              }
+            ],
+            "role": "user",
+            "type": "message"
+          }
+        ],
+        "instructions": "",
+        "max_output_tokens": 23,
+        "model": "grok-4.6",
+        "reasoning": {
+          "effort": "medium"
+        },
+        "store": false,
+        "stream": true,
+        "temperature": 0.2,
+        "top_p": 0.9
+      },
+      "source_format": "openai"
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "previous_response_id": "old",
+        "include": [
+          "output.encrypted_content",
+          "web_search_call.results"
+        ],
+        "tools": [
+          {
+            "type": "namespace",
+            "name": "repo",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read",
+                "parameters": {
+                  "type": "object"
+                }
+              }
+            ]
+          },
+          {
+            "type": "custom",
+            "name": "shell"
+          },
+          {
+            "type": "web_search",
+            "search_context_size": "low"
+          }
+        ],
+        "tool_choice": {
+          "type": "function",
+          "name": "read",
+          "namespace": "repo"
+        },
+        "max_output_tokens": 45
+      },
+      "name": "responses_tools",
+      "output": {
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "input": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "instructions": "",
+        "max_output_tokens": 45,
+        "model": "grok-4.6",
+        "parallel_tool_calls": true,
+        "store": false,
+        "stream": true,
+        "tool_choice": {
+          "name": "repo__read",
+          "type": "function"
+        },
+        "tools": [
+          {
+            "name": "repo__read",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "shell",
+            "parameters": {
+              "properties": {},
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "type": "web_search"
+          }
+        ]
+      },
+      "source_format": "openai-response"
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "reasoning": {
+          "effort": "low"
+        },
+        "input": [
+          {
+            "type": "configuration_update",
+            "reasoning": {
+              "effort": "high"
+            }
+          },
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ]
+      },
+      "name": "configuration_update",
+      "output": {
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "input": [
+          {
+            "content": "hi",
+            "role": "user"
+          }
+        ],
+        "instructions": "",
+        "model": "grok-4.6",
+        "reasoning": {
+          "effort": "high"
+        },
+        "store": false,
+        "stream": true
+      },
+      "source_format": "openai-response"
+    }
+  ],
+  "response": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "message": {
+          "content": "ok",
+          "reasoning_content": null,
+          "role": "assistant",
+          "tool_calls": null
+        },
+        "native_finish_reason": "stop"
+      }
+    ],
+    "created": 0,
+    "id": "resp_fixed",
+    "model": "grok-4.6",
+    "object": "chat.completion",
+    "usage": {
+      "completion_tokens": 40,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 120,
+      "prompt_tokens_details": {
+        "cached_tokens": 20
+      },
+      "total_tokens": 160
+    }
+  },
+  "routes": [
+    {
+      "chat_base": "https://api.x.ai/v1",
+      "compact_base": "https://api.x.ai/v1",
+      "headers": {
+        "Accept": [
+          "text/event-stream"
+        ],
+        "Authorization": [
+          "Bearer key"
+        ],
+        "Connection": [
+          "Keep-Alive"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "User-Agent": [
+          "xai-grok-workspace/1.0.46"
+        ],
+        "X-Grok-Conv-Id": [
+          "session"
+        ]
+      },
+      "name": "api",
+      "speech_url": "https://api.x.ai/v1/tts"
+    },
+    {
+      "chat_base": "https://cli-chat-proxy.grok.com/v1",
+      "compact_base": "https://api.x.ai/v1",
+      "headers": {
+        "Accept": [
+          "text/event-stream"
+        ],
+        "Authorization": [
+          "Bearer token"
+        ],
+        "Connection": [
+          "Keep-Alive"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "User-Agent": [
+          "xai-grok-workspace/1.0.46"
+        ],
+        "X-Authenticateresponse": [
+          "authenticate-response"
+        ],
+        "X-Grok-Client-Identifier": [
+          "grok-shell"
+        ],
+        "X-Grok-Client-Version": [
+          "1.0.46"
+        ],
+        "X-Grok-Conv-Id": [
+          "session"
+        ],
+        "X-Xai-Token-Auth": [
+          "xai-grok-cli"
+        ]
+      },
+      "name": "oauth",
+      "speech_url": "https://api.x.ai/v1/tts"
+    },
+    {
+      "chat_base": "https://api.x.ai/v1",
+      "compact_base": "https://api.x.ai/v1",
+      "headers": {
+        "Accept": [
+          "text/event-stream"
+        ],
+        "Connection": [
+          "Keep-Alive"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "User-Agent": [
+          "xai-grok-workspace/1.0.46"
+        ],
+        "X-Grok-Conv-Id": [
+          "session"
+        ]
+      },
+      "name": "oauth_using_api",
+      "speech_url": "https://api.x.ai/v1/tts"
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "usage": {
+    "InputTokens": 120,
+    "OutputTokens": 40,
+    "ReasoningTokens": 0,
+    "CachedTokens": 20,
+    "CacheReadTokens": 20,
+    "CacheCreationTokens": 0,
+    "TotalTokens": 160,
+    "TokenBreakdown": {
+      "schema_version": 2,
+      "quality": "complete",
+      "total_tokens": 160,
+      "input": {
+        "total_tokens": 120,
+        "uncached_tokens": 100,
+        "cache_read_tokens": 20,
+        "cache_write_tokens": 0
+      },
+      "output": {
+        "total_tokens": 40,
+        "non_reasoning_tokens": 40,
+        "reasoning_tokens": 0
+      },
+      "unclassified_tokens": 0
+    },
+    "ResponseServiceTier": "",
+    "CacheCreation5mTokens": null,
+    "CacheCreation30mTokens": null,
+    "CacheCreation1hTokens": null,
+    "CacheCreation12hTokens": null,
+    "TextInputTokens": null,
+    "ImageInputTokens": null,
+    "AudioInputTokens": null,
+    "VideoInputTokens": null,
+    "FileInputTokens": null,
+    "CachedTextTokens": null,
+    "CachedImageTokens": null,
+    "CachedAudioTokens": null,
+    "TextOutputTokens": null,
+    "ImageOutputTokens": null,
+    "AudioOutputTokens": null,
+    "AcceptedPredictionTokens": null,
+    "RejectedPredictionTokens": null,
+    "CacheDetails": null,
+    "WebSearchRequests": null,
+    "ImageCount": null,
+    "RequestedImageDetails": null,
+    "ImageDetails": null,
+    "MediaCounts": null,
+    "ToolUsageDetails": null,
+    "Iterations": null,
+    "CostDetails": {
+      "cost_in_usd_ticks": 101
+    },
+    "Speed": "",
+    "InferenceGeo": "",
+    "UpstreamServiceTier": ""
+  },
+  "usage_ok": true,
+  "wire": {
+    "accept": "text/event-stream",
+    "authorization": "Bearer key",
+    "body": {
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "input": [
+        {
+          "content": [
+            {
+              "text": "hello",
+              "type": "input_text"
+            }
+          ],
+          "role": "user",
+          "type": "message"
+        }
+      ],
+      "instructions": "",
+      "max_output_tokens": 23,
+      "model": "grok-4.6",
+      "reasoning": {
+        "effort": "medium"
+      },
+      "store": false,
+      "stream": true,
+      "temperature": 0.2,
+      "top_p": 0.9
+    },
+    "method": "POST",
+    "path": "/v1/responses"
+  }
+}

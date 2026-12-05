@@ -1,0 +1,1668 @@
+{
+  "input": {
+    "input": [],
+    "model": "grok-4.6",
+    "tools": [
+      {
+        "name": "repo",
+        "tools": [
+          {
+            "format": {
+              "definition": "start: /[\\s\\S]*/",
+              "syntax": "lark",
+              "type": "grammar"
+            },
+            "name": "apply_patch",
+            "type": "custom"
+          },
+          {
+            "name": "a",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "b",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "c",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "d",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "e",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "f",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "g",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "h",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "i",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "j",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "k",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "l",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "m",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "n",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "o",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "p",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "q",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "r",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "s",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "t",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "u",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "v",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "w",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "x",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "y",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "z",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "{",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "|",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "}",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "~",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": " ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¡",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¢",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "£",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¤",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¥",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¦",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "§",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¨",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "©",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ª",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "«",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¬",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "­",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "®",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¯",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "°",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "±",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "²",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "³",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "´",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "µ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¶",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "·",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¸",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¹",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "º",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "»",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¼",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "½",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¾",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "¿",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "À",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Á",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Â",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ã",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ä",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Å",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Æ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ç",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "È",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "É",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ê",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ë",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ì",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Í",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Î",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ï",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ð",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ñ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ò",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ó",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ô",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Õ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ö",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "×",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ø",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ù",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ú",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Û",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ü",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ý",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Þ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ß",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "à",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "á",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "â",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ã",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ä",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "å",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "æ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ç",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "è",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "é",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ê",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ë",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ì",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "í",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "î",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ï",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ð",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ñ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ò",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ó",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ô",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "õ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ö",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "÷",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ø",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ù",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ú",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "û",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ü",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ý",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "þ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ÿ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ā",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ā",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ă",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ă",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ą",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ą",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ć",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ć",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ĉ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ĉ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ċ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ċ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Č",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "č",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ď",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ď",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Đ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "đ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ē",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ē",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ĕ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ĕ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ė",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ė",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ę",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ę",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ě",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ě",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ĝ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ĝ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ğ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ğ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ġ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ġ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ģ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ģ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ĥ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ĥ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ħ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ħ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "Ĩ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          },
+          {
+            "name": "ĩ",
+            "parameters": {
+              "type": "object"
+            },
+            "type": "function"
+          }
+        ],
+        "type": "namespace"
+      }
+    ]
+  },
+  "output": {
+    "input": [],
+    "model": "grok-4.6",
+    "tools": [
+      {
+        "description": "Tools in namespace repo.\n\nAvailable tools in this namespace:\n- apply_patch: Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch\n\nOriginal patch grammar:\nstart: /[\\s\\S]*/\n  Parameters: {\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\",\"description\":\"The complete apply_patch patch text.\"}},\"required\":[\"input\"],\"additionalProperties\":false}\n- a\n  Parameters: {\"type\":\"object\"}\n- b\n  Parameters: {\"type\":\"object\"}\n- c\n  Parameters: {\"type\":\"object\"}\n- d\n  Parameters: {\"type\":\"object\"}\n- e\n  Parameters: {\"type\":\"object\"}\n- f\n  Parameters: {\"type\":\"object\"}\n- g\n  Parameters: {\"type\":\"object\"}\n- h\n  Parameters: {\"type\":\"object\"}\n- i\n  Parameters: {\"type\":\"object\"}\n- j\n  Parameters: {\"type\":\"object\"}\n- k\n  Parameters: {\"type\":\"object\"}\n- l\n  Parameters: {\"type\":\"object\"}\n- m\n  Parameters: {\"type\":\"object\"}\n- n\n  Parameters: {\"type\":\"object\"}\n- o\n  Parameters: {\"type\":\"object\"}\n- p\n  Parameters: {\"type\":\"object\"}\n- q\n  Parameters: {\"type\":\"object\"}\n- r\n  Parameters: {\"type\":\"object\"}\n- s\n  Parameters: {\"type\":\"object\"}\n- t\n  Parameters: {\"type\":\"object\"}\n- u\n  Parameters: {\"type\":\"object\"}\n- v\n  Parameters: {\"type\":\"object\"}\n- w\n  Parameters: {\"type\":\"object\"}\n- x\n  Parameters: {\"type\":\"object\"}\n- y\n  Parameters: {\"type\":\"object\"}\n- z\n  Parameters: {\"type\":\"object\"}\n- {\n  Parameters: {\"type\":\"object\"}\n- |\n  Parameters: {\"type\":\"object\"}\n- }\n  Parameters: {\"type\":\"object\"}\n- ~\n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- \n  Parameters: {\"type\":\"object\"}\n- ¡\n  Parameters: {\"type\":\"object\"}\n- ¢\n  Parameters: {\"type\":\"object\"}\n- £\n  Parameters: {\"type\":\"object\"}\n- ¤\n  Parameters: {\"type\":\"object\"}\n- ¥\n  Parameters: {\"type\":\"object\"}\n- ¦\n  Parameters: {\"type\":\"object\"}\n- §\n  Parameters: {\"type\":\"object\"}\n- ¨\n  Parameters: {\"type\":\"object\"}\n- ©\n  Parameters: {\"type\":\"object\"}\n- ª\n  Parameters: {\"type\":\"object\"}\n- «\n  Parameters: {\"type\":\"object\"}\n- ¬\n  Parameters: {\"type\":\"object\"}\n- ­\n  Parameters: {\"type\":\"object\"}\n- ®\n  Parameters: {\"type\":\"object\"}\n- ¯\n  Parameters: {\"type\":\"object\"}\n- °\n  Parameters: {\"type\":\"object\"}\n- ±\n  Parameters: {\"type\":\"object\"}\n- ²\n  Parameters: {\"type\":\"object\"}\n- ³\n  Parameters: {\"type\":\"object\"}\n- ´\n  Parameters: {\"type\":\"object\"}\n- µ\n  Parameters: {\"type\":\"object\"}\n- ¶\n  Parameters: {\"type\":\"object\"}\n- ·\n  Parameters: {\"type\":\"object\"}\n- ¸\n  Parameters: {\"type\":\"object\"}\n- ¹\n  Parameters: {\"type\":\"object\"}\n- º\n  Parameters: {\"type\":\"object\"}\n- »\n  Parameters: {\"type\":\"object\"}\n- ¼\n  Parameters: {\"type\":\"object\"}\n- ½\n  Parameters: {\"type\":\"object\"}\n- ¾\n  Parameters: {\"type\":\"object\"}\n- ¿\n  Parameters: {\"type\":\"object\"}\n- À\n  Parameters: {\"type\":\"object\"}\n- Á\n  Parameters: {\"type\":\"object\"}\n- Â\n  Parameters: {\"type\":\"object\"}\n- Ã\n  Parameters: {\"type\":\"object\"}\n- Ä\n  Parameters: {\"type\":\"object\"}\n- Å\n  Parameters: {\"type\":\"object\"}\n- Æ\n  Parameters: {\"type\":\"object\"}\n- Ç\n  Parameters: {\"type\":\"object\"}\n- È\n  Parameters: {\"type\":\"object\"}\n- É\n  Parameters: {\"type\":\"object\"}\n- Ê\n  Parameters: {\"type\":\"object\"}\n- Ë\n  Parameters: {\"type\":\"object\"}\n- Ì\n  Parameters: {\"type\":\"object\"}\n- Í\n  Parameters: {\"type\":\"object\"}\n- Î\n  Parameters: {\"type\":\"object\"}\n- Ï\n  Parameters: {\"type\":\"object\"}\n- Ð\n  Parameters: {\"type\":\"object\"}\n- Ñ\n  Parameters: {\"type\":\"object\"}\n- Ò\n  Parameters: {\"type\":\"object\"}\n- Ó\n  Parameters: {\"type\":\"object\"}\n- Ô\n  Parameters: {\"type\":\"object\"}\n- Õ\n  Parameters: {\"type\":\"object\"}\n- Ö\n  Parameters: {\"type\":\"object\"}\n- ×\n  Parameters: {\"type\":\"object\"}\n- Ø\n  Parameters: {\"type\":\"object\"}\n- Ù\n  Parameters: {\"type\":\"object\"}\n- Ú\n  Parameters: {\"type\":\"object\"}\n- Û\n  Parameters: {\"type\":\"object\"}\n- Ü\n  Parameters: {\"type\":\"object\"}\n- Ý\n  Parameters: {\"type\":\"object\"}\n- Þ\n  Parameters: {\"type\":\"object\"}\n- ß\n  Parameters: {\"type\":\"object\"}\n- à\n  Parameters: {\"type\":\"object\"}\n- á\n  Parameters: {\"type\":\"object\"}\n- â\n  Parameters: {\"type\":\"object\"}\n- ã\n  Parameters: {\"type\":\"object\"}\n- ä\n  Parameters: {\"type\":\"object\"}\n- å\n  Parameters: {\"type\":\"object\"}\n- æ\n  Parameters: {\"type\":\"object\"}\n- ç\n  Parameters: {\"type\":\"object\"}\n- è\n  Parameters: {\"type\":\"object\"}\n- é\n  Parameters: {\"type\":\"object\"}\n- ê\n  Parameters: {\"type\":\"object\"}\n- ë\n  Parameters: {\"type\":\"object\"}\n- ì\n  Parameters: {\"type\":\"object\"}\n- í\n  Parameters: {\"type\":\"object\"}\n- î\n  Parameters: {\"type\":\"object\"}\n- ï\n  Parameters: {\"type\":\"object\"}\n- ð\n  Parameters: {\"type\":\"object\"}\n- ñ\n  Parameters: {\"type\":\"object\"}\n- ò\n  Parameters: {\"type\":\"object\"}\n- ó\n  Parameters: {\"type\":\"object\"}\n- ô\n  Parameters: {\"type\":\"object\"}\n- õ\n  Parameters: {\"type\":\"object\"}\n- ö\n  Parameters: {\"type\":\"object\"}\n- ÷\n  Parameters: {\"type\":\"object\"}\n- ø\n  Parameters: {\"type\":\"object\"}\n- ù\n  Parameters: {\"type\":\"object\"}\n- ú\n  Parameters: {\"type\":\"object\"}\n- û\n  Parameters: {\"type\":\"object\"}\n- ü\n  Parameters: {\"type\":\"object\"}\n- ý\n  Parameters: {\"type\":\"object\"}\n- þ\n  Parameters: {\"type\":\"object\"}\n- ÿ\n  Parameters: {\"type\":\"object\"}\n- Ā\n  Parameters: {\"type\":\"object\"}\n- ā\n  Parameters: {\"type\":\"object\"}\n- Ă\n  Parameters: {\"type\":\"object\"}\n- ă\n  Parameters: {\"type\":\"object\"}\n- Ą\n  Parameters: {\"type\":\"object\"}\n- ą\n  Parameters: {\"type\":\"object\"}\n- Ć\n  Parameters: {\"type\":\"object\"}\n- ć\n  Parameters: {\"type\":\"object\"}\n- Ĉ\n  Parameters: {\"type\":\"object\"}\n- ĉ\n  Parameters: {\"type\":\"object\"}\n- Ċ\n  Parameters: {\"type\":\"object\"}\n- ċ\n  Parameters: {\"type\":\"object\"}\n- Č\n  Parameters: {\"type\":\"object\"}\n- č\n  Parameters: {\"type\":\"object\"}\n- Ď\n  Parameters: {\"type\":\"object\"}\n- ď\n  Parameters: {\"type\":\"object\"}\n- Đ\n  Parameters: {\"type\":\"object\"}\n- đ\n  Parameters: {\"type\":\"object\"}\n- Ē\n  Parameters: {\"type\":\"object\"}\n- ē\n  Parameters: {\"type\":\"object\"}\n- Ĕ\n  Parameters: {\"type\":\"object\"}\n- ĕ\n  Parameters: {\"type\":\"object\"}\n- Ė\n  Parameters: {\"type\":\"object\"}\n- ė\n  Parameters: {\"type\":\"object\"}\n- Ę\n  Parameters: {\"type\":\"object\"}\n- ę\n  Parameters: {\"type\":\"object\"}\n- Ě\n  Parameters: {\"type\":\"object\"}\n- ě\n  Parameters: {\"type\":\"object\"}\n- Ĝ\n  Parameters: {\"type\":\"object\"}\n- ĝ\n  Parameters: {\"type\":\"object\"}\n- Ğ\n  Parameters: {\"type\":\"object\"}\n- ğ\n  Parameters: {\"type\":\"object\"}\n- Ġ\n  Parameters: {\"type\":\"object\"}\n- ġ\n  Parameters: {\"type\":\"object\"}\n- Ģ\n  Parameters: {\"type\":\"object\"}\n- ģ\n  Parameters: {\"type\":\"object\"}\n- Ĥ\n  Parameters: {\"type\":\"object\"}\n- ĥ\n  Parameters: {\"type\":\"object\"}\n- Ħ\n  Parameters: {\"type\":\"object\"}\n- ħ\n  Parameters: {\"type\":\"object\"}\n- Ĩ\n  Parameters: {\"type\":\"object\"}\n- ĩ\n  Parameters: {\"type\":\"object\"}",
+        "name": "repo",
+        "parameters": {
+          "properties": {
+            "arguments": {
+              "additionalProperties": true,
+              "description": "Arguments object matching the parameter schema of the selected child tool",
+              "type": "object"
+            },
+            "name": {
+              "description": "Child tool name to execute in namespace repo",
+              "enum": [
+                "apply_patch",
+                "a",
+                "b",
+                "c",
+                "d",
+                "e",
+                "f",
+                "g",
+                "h",
+                "i",
+                "j",
+                "k",
+                "l",
+                "m",
+                "n",
+                "o",
+                "p",
+                "q",
+                "r",
+                "s",
+                "t",
+                "u",
+                "v",
+                "w",
+                "x",
+                "y",
+                "z",
+                "{",
+                "|",
+                "}",
+                "~",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "¡",
+                "¢",
+                "£",
+                "¤",
+                "¥",
+                "¦",
+                "§",
+                "¨",
+                "©",
+                "ª",
+                "«",
+                "¬",
+                "­",
+                "®",
+                "¯",
+                "°",
+                "±",
+                "²",
+                "³",
+                "´",
+                "µ",
+                "¶",
+                "·",
+                "¸",
+                "¹",
+                "º",
+                "»",
+                "¼",
+                "½",
+                "¾",
+                "¿",
+                "À",
+                "Á",
+                "Â",
+                "Ã",
+                "Ä",
+                "Å",
+                "Æ",
+                "Ç",
+                "È",
+                "É",
+                "Ê",
+                "Ë",
+                "Ì",
+                "Í",
+                "Î",
+                "Ï",
+                "Ð",
+                "Ñ",
+                "Ò",
+                "Ó",
+                "Ô",
+                "Õ",
+                "Ö",
+                "×",
+                "Ø",
+                "Ù",
+                "Ú",
+                "Û",
+                "Ü",
+                "Ý",
+                "Þ",
+                "ß",
+                "à",
+                "á",
+                "â",
+                "ã",
+                "ä",
+                "å",
+                "æ",
+                "ç",
+                "è",
+                "é",
+                "ê",
+                "ë",
+                "ì",
+                "í",
+                "î",
+                "ï",
+                "ð",
+                "ñ",
+                "ò",
+                "ó",
+                "ô",
+                "õ",
+                "ö",
+                "÷",
+                "ø",
+                "ù",
+                "ú",
+                "û",
+                "ü",
+                "ý",
+                "þ",
+                "ÿ",
+                "Ā",
+                "ā",
+                "Ă",
+                "ă",
+                "Ą",
+                "ą",
+                "Ć",
+                "ć",
+                "Ĉ",
+                "ĉ",
+                "Ċ",
+                "ċ",
+                "Č",
+                "č",
+                "Ď",
+                "ď",
+                "Đ",
+                "đ",
+                "Ē",
+                "ē",
+                "Ĕ",
+                "ĕ",
+                "Ė",
+                "ė",
+                "Ę",
+                "ę",
+                "Ě",
+                "ě",
+                "Ĝ",
+                "ĝ",
+                "Ğ",
+                "ğ",
+                "Ġ",
+                "ġ",
+                "Ģ",
+                "ģ",
+                "Ĥ",
+                "ĥ",
+                "Ħ",
+                "ħ",
+                "Ĩ",
+                "ĩ"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "type": "function"
+      }
+    ],
+    "stream": true,
+    "store": false,
+    "parallel_tool_calls": true,
+    "include": [
+      "reasoning.encrypted_content"
+    ],
+    "instructions": ""
+  },
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

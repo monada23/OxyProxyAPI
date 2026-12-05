@@ -1,0 +1,3484 @@
+{
+  "cases": [
+    {
+      "name": "empty",
+      "input": "",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "whitespace",
+      "input": "IAo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "encoding",
+      "input": "/w==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "syntax",
+      "input": "cG9ydDogWw==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "root null",
+      "input": "bnVsbAo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "root sequence",
+      "input": "W10K",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "late syntax",
+      "input": "cG9ydDogMQotLS0KWw==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "late cycle",
+      "input": "cG9ydDogMQotLS0KeDogJnggWyp4XQo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "late duplicate",
+      "input": "cG9ydDogMQotLS0KeDogMQp4OiAyCg==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "invalid UUID",
+      "input": "c2VydmVyOiB7c2VydmVyLWlkOiBub30K",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "invalid version",
+      "input": "Y29uZmlnLXZlcnNpb246IDcK",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "null version",
+      "input": "Y29uZmlnLXZlcnNpb246IG51bGwK",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "weight string",
+      "input": "Z2VtaW5pLWFwaS1rZXk6IFt7YXBpLWtleTogeCwgd2VpZ2h0OiAnMSd9XQo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "weight fraction",
+      "input": "Z2VtaW5pLWFwaS1rZXk6IFt7YXBpLWtleTogeCwgd2VpZ2h0OiAxLjV9XQo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "weight large",
+      "input": "Z2VtaW5pLWFwaS1rZXk6IFt7YXBpLWtleTogeCwgd2VpZ2h0OiAxMDAwMDAxfV0K",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "weight null",
+      "input": "Z2VtaW5pLWFwaS1rZXk6IFt7YXBpLWtleTogeCwgd2VpZ2h0OiBudWxsfV0K",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "weight negative",
+      "input": "Z2VtaW5pLWFwaS1rZXk6IFt7YXBpLWtleTogeCwgd2VpZ2h0OiAtMn1dCg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": [
+          {
+            "api-key": "x",
+            "weight": -2
+          }
+        ],
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "typed port",
+      "input": "c2VydmVyOiB7cG9ydDogd3Jvbmd9Cg==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "typed bool",
+      "input": "ZGVidWc6ICd0cnVlJwo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "old bool",
+      "input": "ZGVidWc6IHllcwo=",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "typed string",
+      "input": "aG9zdDogMHgxMAo=",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "0x10",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "typed int float",
+      "input": "cG9ydDogMy41Cg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 3,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "typed uint overflow",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7dWRwLXBvcnQtbWluOiA2NTUzNn19Cg==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "trust hostname",
+      "input": "dHJ1c3RlZC1wcm94aWVzOiBbbG9jYWxob3N0XQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "trust whitespace",
+      "input": "dHJ1c3RlZC1wcm94aWVzOiBbJyAxMjcuMC4wLjEnXQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "trust IPv6",
+      "input": "dHJ1c3RlZC1wcm94aWVzOiBbJzo6MScsICcyMDAxOmRiODo6LzMyJywgJzEyNy4wLjAuMC84J10K",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "trust bad prefix",
+      "input": "dHJ1c3RlZC1wcm94aWVzOiBbJzo6MS8xMjknXQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "bcrypt byte limit",
+      "input": "bWFuYWdlbWVudDoge3NlY3JldC1rZXk6ICflr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4blr4YnfQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "upload copy",
+      "input": "bWFuYWdlbWVudDoge3NlY3JldC1rZXk6IHBsYWluLXNlY3JldH0KLS0tCmNvcHk6IHBsYWluLXNlY3JldAo=",
+      "required": "error",
+      "optional": "error",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "upload late malformed secret",
+      "input": "cG9ydDogMQotLS0KbWFuYWdlbWVudDoge3NlY3JldC1rZXk6IFtdfQo=",
+      "required": "error",
+      "optional": "error",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 1,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "flight stale",
+      "input": "Y3JlZGVudGlhbC1pbi1mbGlnaHQ6IHtzdGFsZS1hZnRlcjogNXN9Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "flight parse",
+      "input": "Y3JlZGVudGlhbC1pbi1mbGlnaHQ6IHtzbmFwc2hvdC1pbnRlcnZhbDogbm9wZX0K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "flight overflow",
+      "input": "Y3JlZGVudGlhbC1pbi1mbGlnaHQ6IHtzbmFwc2hvdC1pbnRlcnZhbDogOTk5OTk5OTk5OTk5aH0K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "flight part",
+      "input": "Y3JlZGVudGlhbC1pbi1mbGlnaHQ6IHttYXgtcGFydC1ieXRlczogMTAyM30K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "flight capacity",
+      "input": "Y3JlZGVudGlhbC1pbi1mbGlnaHQ6IHttYXgtcGFydC1jb3VudDogMn0K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "flight details",
+      "input": "Y3JlZGVudGlhbC1pbi1mbGlnaHQ6IHttYXgtZGV0YWlsczogLTF9Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "flight null default",
+      "input": "Y3JlZGVudGlhbC1pbi1mbGlnaHQ6IHtzbmFwc2hvdC1pbnRlcnZhbDogbnVsbH0K",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "kv duration",
+      "input": "a3Ytc3RvcmU6IHt0aG91Z2h0LXNpZ25hdHVyZS10dGw6IG5vcGV9Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "kv small",
+      "input": "a3Ytc3RvcmU6IHt0aG91Z2h0LXNpZ25hdHVyZS10dGw6IDk5OW1zfQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "kv fraction",
+      "input": "a3Ytc3RvcmU6IHt0aG91Z2h0LXNpZ25hdHVyZS10dGw6IDE1MDBtc30K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "kv valid",
+      "input": "c2VydmVyOiB7a3Ytc3RvcmU6IHtwYXRoOiAnIC4va3YuZGIgJywgdGhvdWdodC1zaWduYXR1cmUtdHRsOiAnIDEuNXM1MDBtcyAnfX0K",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false,
+          "path": "./kv.db",
+          "thought-signature-ttl": "1.5s500ms"
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "antigravity mode",
+      "input": "YW50aWdyYXZpdHk6IHtyZWZyZXNoLW1vZGU6IGludmFsaWR9Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "antigravity lead",
+      "input": "YW50aWdyYXZpdHk6IHtyZWZyZXNoLWxlYWQ6IDB9Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "antigravity gzip",
+      "input": "YW50aWdyYXZpdHk6IHtnemlwLXJlcXVlc3QtbWluLWJ5dGVzOiAtMn0K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "antigravity platform",
+      "input": "YW50aWdyYXZpdHk6IHt1c2VyLWFnZW50LXBsYXRmb3JtOiB1bmtub3dufQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "antigravity pause",
+      "input": "YW50aWdyYXZpdHk6IHt0b3MtcGF1c2Utd2luZG93OiBpbnZhbGlkfQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "antigravity pool",
+      "input": "YW50aWdyYXZpdHk6IHtjb25uZWN0aW9uLXBvb2w6IHtpZGxlLWNvbm4tdGltZW91dDogLTFzfX0K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "antigravity endpoint",
+      "input": "YW50aWdyYXZpdHk6IHthaWNvZGUtZW5kcG9pbnQtbW9kZTogaW52YWxpZH0K",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "antigravity valid",
+      "input": "YW50aWdyYXZpdHk6IHthaWNvZGUtZW5kcG9pbnQtbW9kZTogJyBBVVRPICcsIHRvcy1wYXVzZS13aW5kb3c6ICcgT0ZGICcsIHVzZXItYWdlbnQtcGxhdGZvcm06IGxpbnV4L2FybTY0fQo=",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "user-agent-platform": "linux/arm64",
+          "connection-pool": {},
+          "tos-pause-window": "OFF",
+          "aicode-endpoint-mode": "auto"
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "relay disabled",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7bWF4LXNlc3Npb25zOiAtMSwgcHVibGljLWlwOiB3cm9uZ319Cg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": -1,
+            "disable-private-remote-ips": false,
+            "public-ip": "wrong",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "relay max",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7ZW5hYmxlZDogdHJ1ZSwgbWF4LXNlc3Npb25zOiAtMX19Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "relay ip",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7ZW5hYmxlZDogdHJ1ZSwgcHVibGljLWlwOiB3cm9uZ319Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "relay port pair",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7ZW5hYmxlZDogdHJ1ZSwgdWRwLXBvcnQtbWluOiAxMDAwMH19Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "relay capacity",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7ZW5hYmxlZDogdHJ1ZSwgdWRwLXBvcnQtbWluOiAxMDAwMCwgdWRwLXBvcnQtbWF4OiAxMDAwMX19Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "relay scheme",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7ZW5hYmxlZDogdHJ1ZSwgaWNlLXNlcnZlcnM6IFt7dXJsczogWydodHRwczovL2V4YW1wbGUuY29tJ119XX19Cg==",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "relay empty urls",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7ZW5hYmxlZDogdHJ1ZSwgaWNlLXNlcnZlcnM6IFt7fV19fQo=",
+      "required": "error",
+      "optional": "error"
+    },
+    {
+      "name": "relay valid",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7ZW5hYmxlZDogdHJ1ZSwgbWF4LXNlc3Npb25zOiAxLCB1ZHAtcG9ydC1taW46IDEwMDAwLCB1ZHAtcG9ydC1tYXg6IDEwMDAxLCBpY2Utc2VydmVyczogW3t1cmxzOiBbJ3N0dW46ZXhhbXBsZS5jb20nXX1dfX0K",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": true,
+            "max-sessions": 1,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 10000,
+            "udp-port-max": 10001,
+            "ice-servers": [
+              {
+                "urls": [
+                  "stun:example.com"
+                ]
+              }
+            ]
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "relay alias conflict",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7YWxsb3ctcHJpdmF0ZS1yZW1vdGUtaXBzOiB0cnVlLCBkaXNhYmxlLXByaXZhdGUtcmVtb3RlLWlwczogZmFsc2V9fQo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "relay alias",
+      "input": "Y29kZXg6IHtsaXZlLW1lZGlhLXJlbGF5OiB7YWxsb3ctcHJpdmF0ZS1yZW1vdGUtaXBzOiBmYWxzZX19Cg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": true,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "catalog relative",
+      "input": "bW9kZWxzOiB7Y2F0YWxvZzogcmVsYXRpdmUuanNvbn0K",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "catalog valid",
+      "input": "bW9kZWxzOiB7Y2F0YWxvZzogJ2h0dHBzOi8vZXhhbXBsZS5jb20vbW9kZWxzLmpzb24nfQo=",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "cache TTL",
+      "input": "Y2xpZW50OiB7Y29kZXg6IHt3ZWItc2VhcmNoLXJlc3VsdC1jYWNoZToge3R0bDogaW52YWxpZH19fQo=",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "image mode",
+      "input": "ZGlzYWJsZS1pbWFnZS1nZW5lcmF0aW9uOiBpbnZhbGlkCg==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "image valid",
+      "input": "ZGlzYWJsZS1pbWFnZS1nZW5lcmF0aW9uOiAnIFlFUyAnCg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": true,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "defaults",
+      "input": "cG9ydDogODMxNwo=",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 8317,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "normalization",
+      "input": "bG9ncy1tYXgtdG90YWwtc2l6ZS1tYjogLTEKZXJyb3ItbG9ncy1tYXgtZmlsZXM6IC0xCnJlZGlzLXVzYWdlLXF1ZXVlLXJldGVudGlvbi1zZWNvbmRzOiA0MDAwCm1heC1yZXRyeS1jcmVkZW50aWFsczogLTEKcHByb2Y6IHthZGRyOiAnICd9CnBsdWdpbnM6IHtkaXI6ICcgJywgc3RvcmUtc291cmNlczogWycgJywgJyBodHRwczovL2V4YW1wbGUuY29tICddfQpyZW1vdGUtbWFuYWdlbWVudDoge3BhbmVsLWdpdGh1Yi1yZXBvc2l0b3J5OiAnICd9Cg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "store-sources": [
+            "https://example.com"
+          ],
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 3600
+      }
+    },
+    {
+      "name": "partial v8",
+      "input": "Y29kZXg6IHtyZXNwb25zZS1zdGVlcmluZzogZmFsc2UsIHN0cmVhbS1ib290c3RyYXAtdGltZW91dDogM3N9CnVwc3RyZWFtOiB7Y29kZXg6IHtyZXNwb25zZS1zdGVlcmluZzogdHJ1ZX19Cg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "stream-bootstrap-timeout": "3s",
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": true
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "v8 relay alias",
+      "input": "b2F1dGg6IHtwcm92aWRlcnM6IHtjb2RleDoge2xpdmUtbWVkaWEtcmVsYXk6IHthbGxvdy1wcml2YXRlLXJlbW90ZS1pcHM6IGZhbHNlfX19fQo=",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "concurrency presence",
+      "input": "Y3JlZGVudGlhbC1jb25jdXJyZW5jeToge2NwYS1jYW5jZWwtYm91bmQ6IDBzLCBtYXgtbGltaXQ6IDB9Cg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 0,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 0
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "version lexical",
+      "input": "Y29uZmlnLXZlcnNpb246ICs4Cg==",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "string lexical",
+      "input": "aG9zdDogMHgxMApwcm94eS11cmw6IDEuMDAK",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "0x10",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "claude and header normalization",
+      "input": "Y2xhdWRlOiB7Y2xvYWs6IHtlbnRyeXBvaW50OiAnIFNESy1DTEkgJywgc3lzdGVtLXByb21wdC1wcmVmaXgtZmlsZTogJyAuL3Byb21wdCAnfX0KY2xhdWRlLWhlYWRlci1kZWZhdWx0czoge25hdGl2ZS1lbnRyeXBvaW50czogWycgQ0xJICcsIGNsaSwgJyddLCBhbnRocm9waWMtYmV0YS1zdHJpcDogWycgYmV0YSAnLCBiZXRhLCAnJ10sIGNsaWVudC1yZXF1ZXN0LWlkOiAnIFBBU1NUSFJPVUdIICcsIHVzZXItYWdlbnQ6ICcgYWdlbnQgJ30KY2xhdWRlLWFwaS1rZXk6IFt7YXBpLWtleToga2V5LCBmaW5nZXJwcmludC1wcm9maWxlOiAnIE9BVVRILUNMSSAnLCBjbG9hazoge21vZGU6ICcgYXV0byAnLCBzZW5zaXRpdmUtd29yZHM6IFsnIGEgJywgJycsIGFdLCBzZW5zaXRpdmUtd29yZHMtcmVwbGFjZTogeycgYSAnOiAnYicsIGE6IGV4YWN0LCAnICc6IGRpc2NhcmR9fX1dCg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {
+            "entrypoint": "sdk-cli",
+            "system-prompt-prefix-file": "./prompt"
+          }
+        },
+        "claude-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "",
+            "proxy-url": "",
+            "models": null,
+            "cloak": {
+              "mode": "auto",
+              "sensitive-words": [
+                "a",
+                "a"
+              ],
+              "sensitive-words-replace": {
+                "a": "exact"
+              }
+            },
+            "fingerprint-profile": "claude-code-cli"
+          }
+        ],
+        "claude-header-defaults": {
+          "user-agent": "agent",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": "",
+          "native-entrypoints": [
+            "cli"
+          ],
+          "anthropic-beta-strip": [
+            "beta"
+          ],
+          "client-request-id": "passthrough"
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "provider normalization",
+      "input": "Z2VtaW5pLWFwaS1rZXk6IFt7YXBpLWtleTogJyBrICcsIGJhc2UtdXJsOiAnIGh0dHBzOi8vZXhhbXBsZS5jb20gJywgcHJlZml4OiAvdGVhbS8sIHByb3h5LXVybDogJyBkaXJlY3QgJywgaGVhZGVyczogeycgWC1UZXN0ICc6ICcgeWVzICcsIEVtcHR5OiAnJ30sIGV4Y2x1ZGVkLW1vZGVsczogWycgWCAnLCB4LCAnJ119LCB7YXBpLWtleTogaywgYmFzZS11cmw6IGh0dHBzOi8vZXhhbXBsZS5jb20sIHByZWZpeDogdGVhbSwgcHJveHktdXJsOiBkaXJlY3QsIGhlYWRlcnM6IHtYLVRlc3Q6IHllc319LCB7fV0KbWV0YS1hcGkta2V5OiBbe2FwaS1rZXk6ICcga2V5ICd9LCB7YXBpLWtleTogJyBkY2E6c2VjcmV0ICd9XQpjb2RleC1hcGkta2V5OiBbe2FwaS1rZXk6IGt9LCB7YXBpLWtleTogaywgYmFzZS11cmw6ICcgaHR0cHM6Ly9leGFtcGxlLmNvbSAnfV0K",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": [
+          {
+            "api-key": "k",
+            "base-url": "https://example.com",
+            "proxy-url": "",
+            "models": null
+          }
+        ],
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": [
+          {
+            "api-key": "k",
+            "prefix": "team",
+            "base-url": "https://example.com",
+            "proxy-url": "direct",
+            "headers": {
+              "X-Test": "yes"
+            },
+            "excluded-models": [
+              "x"
+            ]
+          }
+        ],
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": [
+          {
+            "api-key": "key",
+            "base-url": "https://api.meta.ai/v1",
+            "proxy-url": "",
+            "models": null
+          }
+        ],
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "sensitive normalization",
+      "input": "YW50aWdyYXZpdHk6IHtzZW5zaXRpdmUtd29yZHMtcmVwbGFjZTogeycgYSAnOiBwYWRkZWQsIGE6IGV4YWN0LCAnICc6IGRpc2NhcmR9LCBzZW5zaXRpdmUtcGF0dGVybnMtcmVwbGFjZTogW3twYXR0ZXJuOiAnWycsIHJlcGxhY2VtZW50OiBpbnZhbGlkfSwge3BhdHRlcm46ICdeYScsIHJlcGxhY2VtZW50OiBifV19Cg==",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "sensitive-words-replace": {
+            "a": "exact"
+          },
+          "sensitive-patterns-replace": [
+            {
+              "pattern": "^a",
+              "replacement": "b"
+            }
+          ],
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "payload normalization",
+      "input": "cGF5bG9hZDoge2RlZmF1bHQtcmF3OiBbe3BhcmFtczoge2E6ICcnfX0sIHtwYXJhbXM6IHthOiAneyd9fSAsIHtwYXJhbXM6IHthOiAneyJ4IjoxfSd9fSwge3BhcmFtczoge2E6IDF9fV0sIHJlcGxhY2U6IFt7dGFyZ2V0OiB7cm9sZTogdXNlciwgYWxsOiB0cnVlfSwgcmVwbGFjZW1lbnRzOiBbe2E6IGJ9LCB7cGF0dGVybjogJ1snLCByZXBsYWNlbWVudDogaW52YWxpZH0sIHtwYXR0ZXJuOiAnXmEnLCByZXBsYWNlbWVudDogYn1dfSwge3RhcmdldDoge3JvbGU6IHVua25vd24sIGFsbDogdHJ1ZX0sIHJlcGxhY2VtZW50czogW3thOiBifV19XX0K",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": [
+            {
+              "models": null,
+              "params": {
+                "a": "{\"x\":1}"
+              }
+            },
+            {
+              "models": null,
+              "params": {
+                "a": 1
+              }
+            }
+          ],
+          "override": null,
+          "override-raw": null,
+          "replace": [
+            {
+              "models": null,
+              "target": {
+                "role": "user",
+                "positions": null,
+                "all": true
+              },
+              "replacements": [
+                {
+                  "a": "b"
+                },
+                {
+                  "pattern": "^a",
+                  "replacement": "b"
+                }
+              ]
+            }
+          ],
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    },
+    {
+      "name": "replacement operand type",
+      "input": "cGF5bG9hZDoge3JlcGxhY2U6IFt7dGFyZ2V0OiB7cm9sZTogdXNlciwgYWxsOiB0cnVlfSwgcmVwbGFjZW1lbnRzOiBbezE6IHZhbHVlfV19XX0K",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "replacement paths type",
+      "input": "cGF5bG9hZDoge3JlcGxhY2U6IFt7dGFyZ2V0OiB7cGF0aHM6IFsxXX0sIHJlcGxhY2VtZW50czogW3thOiBifV19XX0K",
+      "required": "error",
+      "optional": "standby"
+    },
+    {
+      "name": "plugin auth normalization",
+      "input": "cGx1Z2luczoge3N0b3JlLWF1dGg6IFt7bWF0Y2g6ICcgJywgdHlwZTogYmFzaWN9LCB7bWF0Y2g6ICcgaHR0cHM6Ly9leGFtcGxlLmNvbSAnLCB0eXBlOiAnIEJFQVJFUiAnLCB0b2tlbi1lbnY6ICcgVE9LRU4gJywgYXBwbHktdG86IFsnIFJlZ2lzdHJ5ICcsIHJlZ2lzdHJ5LCAnJ119XX0K",
+      "required": "prepared",
+      "optional": "prepared",
+      "runtime": {
+        "antigravity": {
+          "connection-pool": {}
+        },
+        "claude": {
+          "model-level-cooling": false,
+          "tool-search": false,
+          "server-side-fallback": false,
+          "session-date-pin-days": 7,
+          "cloak": {}
+        },
+        "claude-api-key": null,
+        "claude-header-defaults": {
+          "user-agent": "",
+          "package-version": "",
+          "runtime-version": "",
+          "os": "",
+          "arch": "",
+          "timeout": "",
+          "timezone": ""
+        },
+        "codex": {
+          "upstream-request-compression": false,
+          "disable-codex-cloaking": false,
+          "stream-bootstrap-buffering": false,
+          "orphan-delegation-compatibility": false,
+          "model-level-cooling": false,
+          "live-media-relay": {
+            "enabled": false,
+            "max-sessions": 0,
+            "disable-private-remote-ips": false,
+            "public-ip": "",
+            "udp-port-min": 0,
+            "udp-port-max": 0,
+            "ice-servers": null
+          },
+          "response-steering": false
+        },
+        "codex-api-key": null,
+        "credential-concurrency": {
+          "lifecycle-config-revision": 0,
+          "observation-barrier-revision": 0,
+          "cpa-heartbeat-timeout": 3000000000,
+          "cpa-cancel-bound": 5000000000,
+          "reclaim-grace": 5000000000,
+          "cleanup-interval": 5000000000,
+          "release-flush-interval": 250000000,
+          "release-max-backoff": 2000000000,
+          "busy-retry-min": 250000000,
+          "busy-retry-max": 1000000000,
+          "max-limit": 1000000
+        },
+        "credential-in-flight": {
+          "snapshot-interval": "2s",
+          "stale-after": "10s",
+          "max-part-bytes": 262144,
+          "max-part-count": 64,
+          "max-revision-bytes": 16777216,
+          "max-aggregate-groups": 100000,
+          "max-details": 10000,
+          "max-string-bytes": 256,
+          "staging-retention": "1m"
+        },
+        "disable-image-generation": false,
+        "discovery": {
+          "enabled": false,
+          "service-name": "",
+          "service-type": "_ai-gateway._tcp",
+          "subtypes": [
+            "_chat-completions",
+            "_responses",
+            "_messages",
+            "_generate-content",
+            "_interactions"
+          ],
+          "interfaces": {
+            "include": null,
+            "exclude": null
+          },
+          "auth-required": null,
+          "advertise-management": false
+        },
+        "error-logs-max-files": 10,
+        "gemini-api-key": null,
+        "host": "",
+        "kv-store": {
+          "disabled": false
+        },
+        "logs-max-total-size-mb": 0,
+        "max-retry-credentials": 0,
+        "meta-api-key": null,
+        "payload": {
+          "default": null,
+          "default-raw": null,
+          "override": null,
+          "override-raw": null,
+          "replace": null,
+          "filter": null
+        },
+        "plugins": {
+          "enabled": false,
+          "dir": "plugins",
+          "store-auth": [
+            {
+              "match": "https://example.com",
+              "apply_to": [
+                "registry"
+              ],
+              "type": "bearer",
+              "token_env": "TOKEN"
+            }
+          ],
+          "configs": {}
+        },
+        "port": 0,
+        "pprof": {
+          "enable": false,
+          "addr": "127.0.0.1:8316"
+        },
+        "redis-usage-queue-retention-seconds": 60
+      }
+    }
+  ],
+  "source": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

@@ -1,11 +1,24 @@
 pub mod adapters;
 pub mod body_patch;
 mod callbacks;
+pub mod executor;
+pub mod interceptors;
+pub mod scheduler;
 mod loader;
 use callbacks::CallbackRegistry;
 pub use callbacks::CallbackScope;
+pub use interceptors::{
+    AfterAuthCapture, AfterAuthResult, CompletionOutcome, InterceptTermination, RequestCompletion,
+    RequestInterceptors, STREAM_CHUNK_HEADER_INIT_INDEX, StreamChunkHistory,
+    StreamChunkInterceptRequest, StreamChunkInterceptResponse, StreamInterception,
+};
 
 pub mod stream;
+mod translation;
+pub use translation::{TranslationHooks, TranslationInput};
+pub mod kv;
+pub mod services;
+pub use services::{ConfigService, ExecutionFuture, HostServices, ScopedExecutor};
 
 use std::{
     collections::HashMap,
@@ -91,6 +104,7 @@ pub struct HostCallContext {
     pub instance_id: usize,
     pub callback_id: Option<String>,
     pub cancellation: CancellationToken,
+    pub request_context: Option<Arc<crate::core::RequestContext>>,
 }
 pub type HostDispatcher =
     dyn Fn(HostCallContext, &str, &[u8]) -> Result<Vec<u8>, String> + Send + Sync + 'static;
@@ -100,9 +114,11 @@ struct Invocation {
     cancellation: CancellationToken,
     changed: Condvar,
     state: Mutex<bool>,
+    request_context: Mutex<Option<Arc<crate::core::RequestContext>>>,
 }
 impl Invocation {
     fn cancel(&self) {
+        self.cancellation.cancel();
         if let Ok(mut done) = self.state.lock() {
             *done = true;
             self.changed.notify_all();
@@ -155,6 +171,7 @@ struct NativeInner {
     context_id: usize,
     context: Arc<HostContext>,
     _library: Arc<Library>,
+    services: Mutex<Option<std::sync::Weak<services::HostServices>>>,
     closed: AtomicBool,
 }
 #[derive(Clone)]
@@ -225,8 +242,13 @@ impl NativePlugin {
                 context,
                 _library: library,
                 closed: AtomicBool::new(false),
+                services: Mutex::new(None),
             }),
         })
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed.load(Ordering::Acquire)
     }
 
     pub fn id(&self) -> &str {
@@ -380,8 +402,26 @@ impl NativePlugin {
         Ok(registration)
     }
 
+    /// Installs concrete owner-scoped host services and unload cleanup.
+    pub fn bind_services(&self, services: &Arc<services::HostServices>) {
+        *self
+            .inner
+            .services
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(services));
+    }
     pub fn shutdown(&self) {
         if !self.inner.closed.swap(true, Ordering::AcqRel) {
+            if let Some(services) = self
+                .inner
+                .services
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+            {
+                services.close_instance(self);
+            }
             self.inner.context.closed.store(true, Ordering::Release);
             self.inner.context.callbacks.close();
             if let Some(shutdown) = self.inner.api.shutdown {
@@ -438,7 +478,7 @@ unsafe fn invoke_plugin(
     let rc = catch_unwind(AssertUnwindSafe(|| unsafe {
         call(method.as_ptr(), ptr, request.len(), &mut response)
     }))
-    .map_err(|_| PluginError::Call("plugin panicked across ABI".into()))?;
+    .map_err(|_| PluginError::CallbackPanic)?;
     let output = if response.ptr.is_null() {
         Vec::new()
     } else if response.len > MAX_RPC_BYTES {
@@ -506,6 +546,7 @@ unsafe extern "C" fn host_call(
         };
         if method == "host.context.done" || method == "host.context.wait" {
             let invocation = resolved.as_ref().map(|(_, invocation)| invocation.clone());
+            let exists = invocation.is_some();
             let done = if let Some(invocation) = invocation {
                 if method == "host.context.done" {
                     invocation.done()
@@ -523,8 +564,22 @@ unsafe extern "C" fn host_call(
             } else {
                 true
             };
+            let mut result = serde_json::json!({"done":done});
+            if done {
+                result["reason"] = Value::String(if exists { "canceled" } else { "closed" }.into());
+                result["error"] = Value::String(
+                    if exists {
+                        "context canceled"
+                    } else {
+                        "host callback context is closed"
+                    }
+                    .into(),
+                );
+            } else if method == "host.context.wait" {
+                result["timed_out"] = Value::Bool(true);
+            }
             return Some(Ok(serde_json::to_vec(
-                &serde_json::json!({"ok":true,"result":{"done": done}}),
+                &serde_json::json!({"ok":true,"result":result}),
             )
             .ok()?));
         }
@@ -543,6 +598,9 @@ unsafe extern "C" fn host_call(
                 "host callback context is closed or belongs to another instance".into(),
             ));
         }
+        let resolved_context = resolved
+            .as_ref()
+            .and_then(|(_, invocation)| invocation.request_context.lock().ok()?.clone());
         let cancellation = resolved.map_or_else(CancellationToken::new, |(_, invocation)| {
             invocation.cancellation.clone()
         });
@@ -552,6 +610,7 @@ unsafe extern "C" fn host_call(
                 instance_id: context_id,
                 callback_id,
                 cancellation,
+                request_context: resolved_context,
             },
             method,
             body,

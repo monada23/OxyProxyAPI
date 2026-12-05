@@ -1,0 +1,140 @@
+{
+  "requests": [
+    {
+      "accept": "",
+      "authorization": "Bearer fixture-token",
+      "body": {
+        "generate": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "input": [
+          {
+            "content": "warm",
+            "role": "user",
+            "type": "message"
+          }
+        ],
+        "instructions": "",
+        "model": "grok-4.6",
+        "prompt_cache_key": "final-session",
+        "store": true,
+        "type": "response.create"
+      },
+      "idempotency_key": "",
+      "method": "WEBSOCKET",
+      "path": "/v1/responses"
+    },
+    {
+      "accept": "",
+      "authorization": "Bearer fixture-token",
+      "body": {
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "input": [
+          {
+            "content": "next",
+            "role": "user",
+            "type": "message"
+          }
+        ],
+        "model": "grok-4.6",
+        "previous_response_id": "warm",
+        "prompt_cache_key": "final-session",
+        "store": true,
+        "type": "response.create"
+      },
+      "idempotency_key": "",
+      "method": "WEBSOCKET",
+      "path": "/v1/responses"
+    },
+    {
+      "accept": "application/json",
+      "authorization": "Bearer fixture-token",
+      "body": {
+        "input": [
+          {
+            "content": "warm",
+            "role": "user",
+            "type": "message"
+          },
+          {
+            "content": "next",
+            "role": "user",
+            "type": "message"
+          },
+          {
+            "content": [
+              {
+                "text": "ok",
+                "type": "output_text"
+              }
+            ],
+            "id": "msg_fixed",
+            "role": "assistant",
+            "type": "message"
+          }
+        ],
+        "instructions": "",
+        "model": "grok-4.6",
+        "prompt_cache_key": "final-session"
+      },
+      "idempotency_key": "",
+      "method": "POST",
+      "path": "/v1/responses/compact"
+    },
+    {
+      "accept": "",
+      "authorization": "Bearer fixture-token",
+      "body": {
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "input": [
+          {
+            "encrypted_content": "DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m",
+            "id": "cmp_fixed",
+            "type": "compaction"
+          },
+          {
+            "content": "after compact",
+            "role": "user",
+            "type": "message"
+          }
+        ],
+        "instructions": "",
+        "model": "grok-4.6",
+        "prompt_cache_key": "final-session",
+        "store": true,
+        "type": "response.create"
+      },
+      "idempotency_key": "",
+      "method": "WEBSOCKET",
+      "path": "/v1/responses"
+    }
+  ],
+  "signature": "DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m",
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "turns": [
+    [
+      "{\"response\":{\"id\":\"warm\",\"output\":[],\"status\":\"in_progress\"},\"sequence_number\":7,\"type\":\"response.created\"}",
+      "{\"type\":\"response.completed\",\"response\":{\"id\":\"warm\",\"output\":[],\"status\":\"completed\",\"usage\":{\"input_tokens\":0,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":0,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":0}},\"sequence_number\":8}"
+    ],
+    [
+      "{\"response\":{\"created_at\":0,\"id\":\"reused\",\"model\":\"grok-4.6\",\"object\":\"response\",\"output\":[{\"content\":[{\"text\":\"ok\",\"type\":\"output_text\"}],\"id\":\"msg_fixed\",\"role\":\"assistant\",\"type\":\"message\"}],\"status\":\"completed\",\"usage\":{\"cost_in_usd_ticks\":9007199254740993,\"input_tokens\":2,\"output_tokens\":1,\"total_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":0},\"input_tokens_details\":{\"cached_tokens\":0}}},\"type\":\"response.completed\"}"
+    ],
+    [
+      "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_fixed\",\"object\":\"response\",\"created_at\":1,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"incomplete_details\":null,\"output\":[],\"model\":\"grok-4.6\",\"instructions\":\"\",\"prompt_cache_key\":\"final-session\"}}\n\n",
+      "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixed\",\"object\":\"response\",\"created_at\":1,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"incomplete_details\":null,\"output\":[],\"model\":\"grok-4.6\",\"instructions\":\"\",\"prompt_cache_key\":\"final-session\"}}\n\n",
+      "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":0,\"item\":{\"encrypted_content\":\"DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m\",\"type\":\"compaction\",\"id\":\"cmp_fixed\"}}\n\n",
+      "event: keepalive\ndata: {\"type\":\"keepalive\",\"sequence_number\":3}\n\n",
+      "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":4,\"output_index\":0,\"item\":{\"encrypted_content\":\"DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m\",\"type\":\"compaction\",\"id\":\"cmp_fixed\"}}\n\n",
+      "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":5,\"response\":{\"id\":\"resp_fixed\",\"object\":\"response\",\"created_at\":1,\"status\":\"completed\",\"background\":false,\"error\":null,\"incomplete_details\":null,\"output\":[{\"encrypted_content\":\"DVSb4ilwt/5FjNMaYajvNn3EC1KZ4CdutfxDitEYX6btNHvCCVCX3iVss/pBiM8WXaTrMnnAB06V3CNqsfg/hs0UW6LpMHe+BUyT2iFor/Y9hMsSWaDnLnW8A0qR2B9m\",\"type\":\"compaction\",\"id\":\"cmp_fixed\"}],\"model\":\"grok-4.6\",\"instructions\":\"\",\"prompt_cache_key\":\"final-session\",\"completed_at\":2,\"usage\":{\"cost_in_usd_ticks\":101,\"input_tokens\":3,\"output_tokens\":1,\"total_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0},\"input_tokens_details\":{\"cached_tokens\":0}}}}\n\n"
+    ],
+    [
+      "{\"response\":{\"created_at\":0,\"id\":\"reused-xai-1\",\"model\":\"grok-4.6\",\"object\":\"response\",\"output\":[{\"content\":[{\"text\":\"ok\",\"type\":\"output_text\"}],\"id\":\"msg_fixed\",\"role\":\"assistant\",\"type\":\"message\"}],\"status\":\"completed\",\"usage\":{\"cost_in_usd_ticks\":9007199254740993,\"input_tokens\":2,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":1,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":3}},\"type\":\"response.completed\"}"
+    ]
+  ],
+  "upgrades": 1
+}

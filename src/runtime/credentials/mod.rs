@@ -1,4 +1,5 @@
 pub mod journal;
+mod management;
 use super::{Result, RuntimeError, atomic_write, private_directory, secure_options};
 use crate::core::CredentialSnapshot;
 pub use journal::{FileJournal, RefreshJournal};
@@ -251,6 +252,7 @@ pub fn synthesize_file(
             auth.attributes.insert("plan_type".into(), plan);
         }
     }
+    auth.ensure_index();
     Ok(Some(auth))
 }
 
@@ -258,7 +260,7 @@ pub fn synthesize_relay(channel_id: &str) -> Option<CredentialSnapshot> {
     if channel_id.is_empty() || !channel_id.to_ascii_lowercase().starts_with("aistudio-") {
         return None;
     }
-    Some(CredentialSnapshot {
+    let mut auth = CredentialSnapshot {
         id: Arc::from(channel_id),
         provider: Arc::from("aistudio"),
         label: Arc::from(channel_id),
@@ -266,7 +268,9 @@ pub fn synthesize_relay(channel_id: &str) -> Option<CredentialSnapshot> {
         attributes: BTreeMap::from([("runtime_only".into(), "true".into())]),
         metadata: BTreeMap::from([("email".into(), Value::String(channel_id.into()))]),
         ..Default::default()
-    })
+    };
+    auth.ensure_index();
+    Some(auth)
 }
 
 fn pool_id(pool: Option<&Value>) -> Option<String> {
@@ -353,6 +357,7 @@ pub fn synthesize_config(config: &Value) -> Result<Vec<CredentialSnapshot>> {
                 auth.attributes.insert("api_key".into(), key);
             }
             populate(&mut auth, value, false)?;
+            auth.ensure_index();
             out.push(auth);
         }
     }
@@ -381,6 +386,9 @@ pub fn synthesize_config(config: &Value) -> Result<Vec<CredentialSnapshot>> {
                 if let Some(entry) = entry.as_object() {
                     for (key, value) in entry {
                         if key == "connection-pool" {
+                            if value.is_null() {
+                                continue;
+                            }
                             let mut pool = effective[key].as_object().cloned().unwrap_or_default();
                             if let Some(overrides) = value.as_object() {
                                 pool.extend(
@@ -432,6 +440,7 @@ pub fn synthesize_config(config: &Value) -> Result<Vec<CredentialSnapshot>> {
                 if !key.is_empty() {
                     auth.attributes.insert("api_key".into(), key);
                 }
+                auth.ensure_index();
                 out.push(auth);
             }
         }
@@ -589,6 +598,7 @@ pub struct Credentials {
     files: Mutex<BTreeMap<PathBuf, Arc<CredentialSnapshot>>>,
     refresh_gates: Mutex<HashMap<Arc<str>, Arc<AsyncMutex<()>>>>,
     snapshots: watch::Sender<Arc<[Arc<CredentialSnapshot>]>>,
+    authority: Option<Arc<super::backends::Authority>>,
 }
 impl Credentials {
     pub fn open(directory: PathBuf) -> Result<Self> {
@@ -599,9 +609,33 @@ impl Credentials {
             files: Mutex::new(BTreeMap::new()),
             refresh_gates: Mutex::new(HashMap::new()),
             snapshots,
+            authority: None,
         };
         store.scan()?;
         Ok(store)
+    }
+    pub fn open_with_authority(authority: Arc<super::backends::Authority>) -> Result<Self> {
+        let mut store = Self::open(authority.auth_dir().to_path_buf())?;
+        store.authority = Some(authority);
+        Ok(store)
+    }
+    pub async fn save_authoritative(&self, name: &str, value: &Value) -> Result<()> {
+        if let Some(authority) = &self.authority {
+            authority.save_auth(name, value).await?;
+            self.scan()?;
+            Ok(())
+        } else {
+            self.save(name, value)
+        }
+    }
+    pub async fn remove_authoritative(&self, name: &str) -> Result<()> {
+        if let Some(authority) = &self.authority {
+            authority.delete_auth(name).await?;
+            self.scan()?;
+            Ok(())
+        } else {
+            self.remove(name)
+        }
     }
     pub fn directory(&self) -> &Path {
         &self.directory
@@ -685,6 +719,11 @@ impl Credentials {
         }
     }
     pub fn save(&self, name: &str, value: &Value) -> Result<()> {
+        if self.authority.is_some() {
+            return Err(RuntimeError::Invalid(
+                "authoritative credentials require async persistence".into(),
+            ));
+        }
         validate_file_name(name)?;
         if !value.is_object() {
             return Err(RuntimeError::Invalid("credential must be an object".into()));
@@ -696,12 +735,17 @@ impl Credentials {
         Ok(())
     }
     pub fn remove(&self, name: &str) -> Result<()> {
+        if self.authority.is_some() {
+            return Err(RuntimeError::Invalid(
+                "authoritative credentials require async persistence".into(),
+            ));
+        }
         validate_file_name(name)?;
         std::fs::remove_file(self.directory.join(name))?;
         self.scan()?;
         Ok(())
     }
-    pub fn apply_codex_patch(
+    pub async fn apply_codex_patch(
         &self,
         name: &str,
         patch: &CodexRefreshPatch,
@@ -713,15 +757,19 @@ impl Credentials {
             .read(true)
             .write(true)
             .open(path.with_extension("json.lock"))?;
-        lock.lock()?;
+        let lock = tokio::task::spawn_blocking(move || {
+            lock.lock()?;
+            Ok::<_, std::io::Error>(lock)
+        })
+        .await??;
         let bytes = std::fs::read(&path)?;
         let disk: Value = serde_json::from_slice(&bytes)?;
         if disk["type"].as_str() != Some("codex") {
             return Err(RuntimeError::StaleCredential);
         }
         let merged = patch.apply(&disk);
-        if merged != disk {
-            atomic_write(&path, &serde_json::to_vec(&merged)?)?;
+        if merged != disk || self.authority.is_some() {
+            self.save_authoritative(name, &merged).await?;
         }
         self.scan()?;
         let result = self
@@ -743,6 +791,59 @@ impl Credentials {
         F: FnOnce(Arc<CredentialSnapshot>) -> Fut,
         Fut: Future<Output = Result<Value>>,
     {
+        self.refresh_update(original, |auth| async move {
+            let value = refresh(auth).await?;
+            let updates = value
+                .as_object()
+                .ok_or_else(|| RuntimeError::Invalid("refresh result must be an object".into()))?
+                .clone();
+            Ok((updates, Vec::new()))
+        })
+        .await
+    }
+    /// Applies a provider candidate's metadata delta without discarding unknown disk fields.
+    pub async fn refresh_candidate<F, Fut>(
+        &self,
+        original: Arc<CredentialSnapshot>,
+        refresh: F,
+    ) -> Result<Arc<CredentialSnapshot>>
+    where
+        F: FnOnce(Arc<CredentialSnapshot>) -> Fut,
+        Fut: Future<Output = Result<CredentialSnapshot>>,
+    {
+        self.refresh_update(original, |before| async move {
+            let candidate = refresh(before.clone()).await?;
+            if candidate.id != before.id
+                || candidate.provider != before.provider
+                || candidate.file_name != before.file_name
+            {
+                return Err(RuntimeError::StaleCredential);
+            }
+            let removed = before
+                .metadata
+                .keys()
+                .filter(|key| !candidate.metadata.contains_key(*key))
+                .cloned()
+                .collect();
+            let updates = candidate
+                .metadata
+                .into_iter()
+                .filter(|(key, value)| before.metadata.get(key) != Some(value))
+                .collect();
+            Ok((updates, removed))
+        })
+        .await
+    }
+    async fn refresh_update<F, Fut>(
+        &self,
+        original: Arc<CredentialSnapshot>,
+        refresh: F,
+    ) -> Result<Arc<CredentialSnapshot>>
+    where
+        F: FnOnce(Arc<CredentialSnapshot>) -> Fut,
+        Fut: Future<Output = Result<(serde_json::Map<String, Value>, Vec<String>)>>,
+    {
+        validate_file_name(&original.file_name)?;
         let gate = self
             .refresh_gates
             .lock()
@@ -775,22 +876,23 @@ impl Credentials {
                 .cloned()
                 .ok_or(RuntimeError::StaleCredential);
         }
-        let refreshed = refresh(original.clone()).await?;
+        let (updates, removed) = refresh(original.clone()).await?;
         let latest = std::fs::read(&path)?;
         if Sha256::digest(&latest) != Sha256::digest(&bytes) {
             return Err(RuntimeError::StaleCredential);
         }
         let mut merged: Value = serde_json::from_slice(&latest)?;
-        let updates = refreshed
-            .as_object()
-            .ok_or_else(|| RuntimeError::Invalid("refresh result must be an object".into()))?;
         let target = merged
             .as_object_mut()
             .ok_or_else(|| RuntimeError::Invalid("credential must be an object".into()))?;
-        for (key, value) in updates {
-            target.insert(key.clone(), value.clone());
+        for key in removed {
+            target.remove(&key);
         }
-        atomic_write(&path, &serde_json::to_vec(&merged)?)?;
+        for (key, value) in updates {
+            target.insert(key, value);
+        }
+        self.save_authoritative(&original.file_name, &merged)
+            .await?;
         drop(lock);
         self.scan()?;
         self.files

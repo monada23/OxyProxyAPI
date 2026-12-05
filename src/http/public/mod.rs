@@ -1,8 +1,16 @@
+pub mod auxiliary;
 pub mod completions;
 pub mod errors;
+pub mod gemini;
+pub mod inference;
 pub mod models;
+pub mod media;
+pub mod request;
+pub mod realtime;
 pub mod responses;
+pub mod search;
 pub mod sse;
+pub mod state;
 
 use super::common::json_response;
 use axum::{Router, body::Body, response::Response, routing::get};

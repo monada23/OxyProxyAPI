@@ -1,0 +1,257 @@
+{
+  "cases": [
+    {
+      "body": {
+        "error": {
+          "code": "websocket_connection_limit_reached",
+          "message": "websocket_connection_limit_reached",
+          "resets_in_seconds": 7,
+          "type": "usage_limit_reached"
+        },
+        "status": 429,
+        "type": "error"
+      },
+      "credential_scoped": true,
+      "headers": {
+        "Retry-After": [
+          "99"
+        ]
+      },
+      "input": {
+        "type": "error",
+        "status": 429,
+        "headers": {
+          "Retry-After": "99"
+        },
+        "error": {
+          "type": "usage_limit_reached",
+          "code": "websocket_connection_limit_reached",
+          "resets_in_seconds": 7
+        }
+      },
+      "retry_after": 7,
+      "status": 429,
+      "transient": false
+    },
+    {
+      "body": {
+        "error": {
+          "code": "websocket_connection_limit_reached",
+          "message": "websocket_connection_limit_reached"
+        },
+        "status": 429,
+        "type": "error"
+      },
+      "credential_scoped": false,
+      "headers": {
+        "Retry-After": [
+          "99"
+        ]
+      },
+      "input": {
+        "type": "error",
+        "status": 429,
+        "headers": {
+          "Retry-After": "99"
+        },
+        "error": {
+          "code": "websocket_connection_limit_reached"
+        }
+      },
+      "retry_after": 0,
+      "status": 429,
+      "transient": false
+    },
+    {
+      "body": {
+        "error": {
+          "message": "busy"
+        },
+        "status": 503,
+        "type": "error"
+      },
+      "credential_scoped": false,
+      "headers": {
+        "Retry-After": [
+          "99"
+        ]
+      },
+      "input": {
+        "type": "error",
+        "status": 503,
+        "headers": {
+          "Retry-After": "99"
+        },
+        "error": {
+          "message": "busy"
+        }
+      },
+      "retry_after": 99,
+      "status": 503,
+      "transient": false
+    },
+    {
+      "body": {
+        "error": {
+          "code": "insufficient_quota",
+          "message": "insufficient_quota"
+        },
+        "status": 500,
+        "type": "error"
+      },
+      "credential_scoped": true,
+      "headers": {
+        "Retry-After": [
+          "99"
+        ]
+      },
+      "input": {
+        "type": "error",
+        "status": 500,
+        "headers": {
+          "Retry-After": "99"
+        },
+        "error": {
+          "code": "insufficient_quota"
+        }
+      },
+      "retry_after": 99,
+      "status": 429,
+      "transient": false
+    },
+    {
+      "body": {
+        "error": {
+          "code": "model_at_capacity",
+          "message": "model is at capacity"
+        },
+        "status": 429,
+        "type": "error"
+      },
+      "credential_scoped": false,
+      "headers": {
+        "Retry-After": [
+          "17"
+        ]
+      },
+      "input": {
+        "type": "error",
+        "headers": {
+          "Retry-After": "17"
+        },
+        "error": {
+          "code": "model_at_capacity",
+          "message": "model is at capacity"
+        }
+      },
+      "retry_after": 17,
+      "status": 429,
+      "transient": true
+    },
+    {
+      "body": {
+        "body": {
+          "error": {
+            "message": "nested"
+          },
+          "headers": {
+            "Retry-After": "33"
+          }
+        },
+        "error": {
+          "message": "nested"
+        },
+        "status": 429,
+        "type": "error"
+      },
+      "credential_scoped": false,
+      "headers": null,
+      "input": {
+        "type": "error",
+        "status": 429,
+        "headers": {
+          "Retry-After": " "
+        },
+        "body": {
+          "headers": {
+            "Retry-After": "33"
+          },
+          "error": {
+            "message": "nested"
+          }
+        },
+        "error": {
+          "message": "outer"
+        }
+      },
+      "retry_after": null,
+      "status": 429,
+      "transient": false
+    },
+    {
+      "body": {
+        "error": {
+          "code": "bio_policy",
+          "message": "This content was flagged for possible biological risk."
+        },
+        "status": 400,
+        "type": "error"
+      },
+      "credential_scoped": false,
+      "headers": null,
+      "input": {
+        "type": "error",
+        "status": 400,
+        "error": {
+          "code": "bio_policy"
+        }
+      },
+      "retry_after": null,
+      "status": 400,
+      "transient": false
+    },
+    {
+      "body": {
+        "error": {
+          "code": "bad-credentials"
+        },
+        "status": 500,
+        "type": "error"
+      },
+      "credential_scoped": false,
+      "headers": {},
+      "input": {
+        "type": "error",
+        "error": {
+          "code": "bad-credentials"
+        }
+      },
+      "retry_after": null,
+      "status": 500,
+      "transient": false
+    },
+    {
+      "body": {
+        "error": {
+          "code": "bad-credentials",
+          "message": "bad-credentials"
+        },
+        "status": 403,
+        "type": "error"
+      },
+      "credential_scoped": false,
+      "headers": null,
+      "input": {
+        "type": "error",
+        "status": 403,
+        "error": {
+          "code": "bad-credentials"
+        }
+      },
+      "retry_after": null,
+      "status": 401,
+      "transient": false
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

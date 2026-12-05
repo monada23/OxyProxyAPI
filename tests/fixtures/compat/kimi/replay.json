@@ -1,0 +1,206 @@
+{
+  "applied": true,
+  "clear": true,
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "full",
+      "signature": "sig"
+    },
+    {
+      "type": "text",
+      "text": "hello"
+    },
+    {
+      "type": "tool_use",
+      "id": "c",
+      "name": "f",
+      "input": {
+        "x": 1
+      }
+    },
+    {
+      "type": "vendor",
+      "unknown": true
+    }
+  ],
+  "found": true,
+  "replace": true,
+  "request": {
+    "messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "hello"
+          },
+          {
+            "type": "tool_use",
+            "id": "c",
+            "name": "f",
+            "input": {
+              "x": 1
+            }
+          },
+          {
+            "type": "vendor",
+            "unknown": true
+          }
+        ]
+      }
+    ]
+  },
+  "restored": {
+    "messages": [
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "full",
+            "signature": "sig"
+          },
+          {
+            "type": "text",
+            "text": "hello"
+          },
+          {
+            "type": "tool_use",
+            "id": "c",
+            "name": "f",
+            "input": {
+              "x": 1
+            }
+          },
+          {
+            "type": "vendor",
+            "unknown": true
+          }
+        ]
+      }
+    ]
+  },
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "sessions": [
+    {
+      "caller": "caller-a",
+      "execution": "trusted",
+      "family": "k3",
+      "headers": {
+        "X-Claude-Code-Agent-Id": "worker",
+        "X-Claude-Code-Session-Id": "root"
+      },
+      "input": {
+        "metadata": {
+          "user_id": "{\"session_id\":\"payload\"}"
+        }
+      },
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:c97c899a26daa7169727078866330212d37f92a44a54d82c78b5c887000d8042",
+      "name": "claude_header",
+      "session": "caller:1bb2f624760cce05:claude:root:agent:worker"
+    },
+    {
+      "caller": "caller-a",
+      "execution": "",
+      "family": "k3",
+      "headers": null,
+      "input": {
+        "metadata": {
+          "user_id": "prefix_session_1234-abcd"
+        }
+      },
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:8c9e14c75ba0f81297657eed52dfd3e787437ba9000975c047c4a0c5197d0a28",
+      "name": "claude_metadata",
+      "session": "caller:1bb2f624760cce05:claude:1234-abcd:agent:main"
+    },
+    {
+      "caller": "caller-b",
+      "execution": "",
+      "family": "k3",
+      "headers": null,
+      "input": {
+        "metadata": {
+          "user_id": "{\"session_id\":\"root\"}"
+        }
+      },
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:cfb39b08cb85c0f9c0800361688ce414d961ad58289aa6054845361421e4857d",
+      "name": "json_metadata",
+      "session": "caller:2b23c61d3bd148e1:claude:root:agent:main"
+    },
+    {
+      "caller": "",
+      "execution": "trusted",
+      "family": "k3",
+      "headers": null,
+      "input": {},
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:e5e054560b9266295f6d1ee2aa12024816512b8ed657b99113f6b614127482f8",
+      "name": "trusted",
+      "session": "execution:trusted"
+    },
+    {
+      "caller": "caller-a",
+      "execution": "",
+      "family": "k3",
+      "headers": null,
+      "input": {
+        "prompt_cache_key": "explicit"
+      },
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:41c37a0df75d02cdc3bf1eca63c7f6267523132c1ba371fff6d189981039c8fc",
+      "name": "prompt_cache",
+      "session": "caller:1bb2f624760cce05:prompt-cache:explicit"
+    },
+    {
+      "caller": "caller-a",
+      "execution": "",
+      "family": "k3",
+      "headers": null,
+      "input": {
+        "client_metadata": {
+          "x-codex-window-id": "window"
+        }
+      },
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:6dfbe6f563e65bad35eeab4c2c0f7c9455c7e835811787822e0b1ecb6d4008da",
+      "name": "client_window",
+      "session": "caller:1bb2f624760cce05:window:window"
+    },
+    {
+      "caller": "caller-a",
+      "execution": "",
+      "family": "k3",
+      "headers": {
+        "X-Codex-Turn-Metadata": "{\"window_id\":\"window\"}"
+      },
+      "input": {},
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:6dfbe6f563e65bad35eeab4c2c0f7c9455c7e835811787822e0b1ecb6d4008da",
+      "name": "turn_header",
+      "session": "caller:1bb2f624760cce05:window:window"
+    },
+    {
+      "caller": "caller-a",
+      "execution": "",
+      "family": "k3",
+      "headers": {
+        "Session-Id": "session"
+      },
+      "input": {},
+      "key": "cpa:kimi:thinking-replay:2f5052c9fd15b19a18c584d01363568198613f0c34e84409ef7938709a159ec2:fac428bf8b534fa8faf216567853f35939af61063c37052ed932dd80ac50d195",
+      "name": "session_header",
+      "session": "caller:1bb2f624760cce05:session-id:session"
+    },
+    {
+      "caller": "",
+      "execution": "",
+      "family": "k3",
+      "headers": null,
+      "input": {
+        "prompt_cache_key": "explicit"
+      },
+      "key": "",
+      "name": "anonymous_untrusted",
+      "session": ""
+    }
+  ],
+  "stale_delete": false,
+  "stale_replace": false
+}

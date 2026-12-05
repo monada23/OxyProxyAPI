@@ -11,7 +11,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, thiserror::Error)]
+#[error("{message}")]
 pub struct StreamError {
     pub code: String,
     pub message: String,
@@ -150,8 +151,31 @@ impl StreamBridge {
         self: &Arc<Self>,
         plugin: &NativePlugin,
         cancel: CancellationToken,
-        mut request: Value,
+        request: Value,
     ) -> Result<PluginStream, PluginError> {
+        self.execute_stream_inner(plugin, cancel, request, None)
+            .await
+    }
+
+    pub async fn execute_stream_with_context(
+        self: &Arc<Self>,
+        plugin: &NativePlugin,
+        cancel: CancellationToken,
+        request: Value,
+        context: Arc<crate::core::RequestContext>,
+    ) -> Result<PluginStream, PluginError> {
+        self.execute_stream_inner(plugin, cancel, request, Some(context))
+            .await
+    }
+
+    async fn execute_stream_inner(
+        self: &Arc<Self>,
+        plugin: &NativePlugin,
+        cancel: CancellationToken,
+        mut request: Value,
+        context: Option<Arc<crate::core::RequestContext>>,
+    ) -> Result<PluginStream, PluginError> {
+        let cancel = cancel.child_token();
         let id = Uuid::new_v4().to_string();
         let instance = plugin.instance_id();
         let object = request
@@ -159,6 +183,9 @@ impl StreamBridge {
             .ok_or_else(|| PluginError::Call("executor request must be an object".into()))?;
         object.insert("stream_id".into(), Value::String(id.clone()));
         let callback = plugin.open_callback(cancel.clone())?;
+        if let Some(context) = context {
+            callback.bind_request(context)?;
+        }
         let (sender, receiver) = mpsc::channel(16);
         self.streams
             .lock()

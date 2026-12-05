@@ -1,0 +1,14 @@
+{
+  "fingerprint": "T4UDjplqwpcFBGL_",
+  "input": "[2026-12-03 00:00:01] a\n[2026-12-03 00:00:02] b\npartial",
+  "latest": 1796284802,
+  "legacy_count": 3,
+  "legacy_lines": [
+    "partial"
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "tail_lines": [
+    "[2026-12-03 00:00:02] b"
+  ],
+  "tail_offset": 48
+}

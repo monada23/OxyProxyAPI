@@ -190,6 +190,7 @@ pub struct MediaSession {
     proxy: Option<(Arc<Transport>, ProxyConfig)>,
     tunnels: tokio::sync::Mutex<Option<CandidateTunnels>>,
     tasks: tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    authority: Arc<tokio::sync::RwLock<Option<Arc<crate::core::coordinator::realtime::RealtimeSession>>>>,
 }
 impl MediaSession {
     pub async fn new(config: MediaConfig) -> Result<Arc<Self>> {
@@ -258,6 +259,7 @@ impl MediaSession {
             }
         };
         up_tx.send_replace(Some(channel));
+        let authority = Arc::new(tokio::sync::RwLock::new(None));
         let session = Arc::new(Self {
             downstream,
             upstream,
@@ -268,17 +270,20 @@ impl MediaSession {
             proxy,
             tunnels: tokio::sync::Mutex::new(None),
             tasks: tokio::sync::Mutex::new(Vec::new()),
+            authority: authority.clone(),
         });
         session.tasks.lock().await.push(tokio::spawn(bridge(
             down_rx.clone(),
             up_rx.clone(),
             cancel.clone(),
+            authority.clone(),
+            true,
         )));
         session
             .tasks
             .lock()
             .await
-            .push(tokio::spawn(bridge(up_rx, down_rx, cancel)));
+            .push(tokio::spawn(bridge(up_rx, down_rx, cancel, authority, false)));
         Ok(session)
     }
     async fn gather(
@@ -300,6 +305,9 @@ impl MediaSession {
         })
         .await
         .map_err(|_| RuntimeError::Storage("ICE gathering timeout".into()))?
+    }
+    pub async fn bind_realtime(&self, session: Arc<crate::core::coordinator::realtime::RealtimeSession>) {
+        *self.authority.write().await = Some(session);
     }
     pub async fn accept_offer(&self, sdp: &str) -> Result<String> {
         self.validate_remote(sdp)?;
@@ -420,19 +428,21 @@ async fn bridge(
     mut source: watch::Receiver<Option<Arc<dyn DataChannel>>>,
     mut destination: watch::Receiver<Option<Arc<dyn DataChannel>>>,
     cancel: CancellationToken,
+    authority: Arc<tokio::sync::RwLock<Option<Arc<crate::core::coordinator::realtime::RealtimeSession>>>>,
+    downstream: bool,
 ) {
     let operation = async {
         let source = loop {
             if let Some(channel) = source.borrow_and_update().clone() {
                 break channel;
             }
-            source.changed().await.map_err(|_| ())?;
+            tokio::select! { biased; _ = cancel.cancelled() => return Ok(()), result = source.changed() => result.map_err(|_| ())? };
         };
         let destination = loop {
             if let Some(channel) = destination.borrow_and_update().clone() {
                 break channel;
             }
-            destination.changed().await.map_err(|_| ())?;
+            tokio::select! { biased; _ = cancel.cancelled() => return Ok(()), result = destination.changed() => result.map_err(|_| ())? };
         };
         let (sender, mut receiver) = mpsc::channel(64);
         let source_cancel = cancel.clone();
@@ -441,23 +451,33 @@ async fn bridge(
                 tokio::select! {_=source_cancel.cancelled()=>break,event=source.poll()=>match event{Some(DataChannelEvent::OnMessage(message))=>{if message.data.len()>256*1024||sender.try_send(message).is_err(){source_cancel.cancel();break;}},Some(DataChannelEvent::OnClose)|None=>break,_=>{}}}
             }
         });
-        while let Some(message) = receiver.recv().await {
-            destination.writable().await.map_err(|_| ())?;
-            if message.is_string {
-                destination
-                    .send_text(std::str::from_utf8(&message.data).map_err(|_| ())?)
-                    .await
-                    .map_err(|_| ())?;
-            } else {
-                destination
-                    .send(BytesMut::from(message.data.as_ref()))
-                    .await
-                    .map_err(|_| ())?;
-            }
+        while let Some(mut message) = tokio::select! { biased; _ = cancel.cancelled() => None, message = receiver.recv() => message } {
+            let authority = authority.read().await.clone();
+            let delivery = if let Some(session) = authority {
+                let result = if downstream {
+                    session.before_input(&message.data, &session.context()).await.map(|payload| { if let Some(payload) = payload { message.data = payload.into(); } None })
+                } else { session.observe_output(&message.data).await };
+                match result {
+                    Ok(delivery) => delivery,
+                    Err(_) => { session.cancel.cancel(); cancel.cancel(); return Err(()); }
+                }
+            } else { None };
+            let send = async {
+                destination.writable().await.map_err(|_| ())?;
+                if message.is_string {
+                    destination.send_text(std::str::from_utf8(&message.data).map_err(|_| ())?).await.map_err(|_| ())?;
+                } else {
+                    destination.send(BytesMut::from(message.data.as_ref())).await.map_err(|_| ())?;
+                }
+                Ok::<_, ()>(())
+            };
+            tokio::select! { biased; _ = cancel.cancelled() => break, result = send => result? };
+            drop(delivery);
         }
         reader.abort();
         let _ = reader.await;
         Ok::<_, ()>(())
     };
-    tokio::select! {_=cancel.cancelled()=>{},result=operation=>if result.is_err(){cancel.cancel();}}
+    // Cancellation may interrupt delivery, never an already-started asynchronous settlement.
+    if operation.await.is_err() { cancel.cancel(); }
 }

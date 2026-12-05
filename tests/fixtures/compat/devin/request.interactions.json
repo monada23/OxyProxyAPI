@@ -1,0 +1,1 @@
+{"model":"devin/swe-2","input":[{"type":"user_input","content":[{"type":"text","text":"hello"}]}],"generation_config":{"max_output_tokens":64,"temperature":0.2,"thinking_level":"high"},"session_id":"8176cf8a-feff-44c1-8e3e-b10f6d737ae1"}

@@ -19,7 +19,17 @@
       "source": "Claude",
       "target": "Antigravity",
       "source_file": "internal/translator/antigravity/claude/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "claude->antigravity",
+        "grounded",
+        "root",
+        "typed_only",
+        "native_only",
+        "fallback",
+        "queries_only",
+        "no_candidate",
+        "following_text"
+      ]
     },
     {
       "source": "Gemini",
@@ -31,79 +41,137 @@
       "source": "Interactions",
       "target": "Antigravity",
       "source_file": "internal/translator/antigravity/interactions/init.go",
-      "fixture_ids": []
+      "fixture_ids": ["interactions->antigravity", "pending-next", "pending-replacement", "pending-model-output", "pending-end", "pending-result", "pending-explicit-call"]
     },
     {
       "source": "OpenAI",
       "target": "Antigravity",
       "source_file": "internal/translator/antigravity/openai/chat-completions/init.go",
-      "fixture_ids": []
+      "fixture_ids": ["openai->antigravity"]
     },
     {
       "source": "OpenaiResponse",
       "target": "Antigravity",
       "source_file": "internal/translator/antigravity/openai/responses/init.go",
-      "fixture_ids": []
+      "fixture_ids": ["openai-response->antigravity"]
     },
     {
       "source": "Gemini",
       "target": "Claude",
       "source_file": "internal/translator/claude/gemini/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "gemini_basic",
+        "gemini_tools"
+      ]
     },
     {
       "source": "Interactions",
       "target": "Claude",
       "source_file": "internal/translator/claude/interactions/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "interactions_basic",
+        "interactions_tools"
+      ]
     },
     {
       "source": "OpenAI",
       "target": "Claude",
       "source_file": "internal/translator/claude/openai/chat-completions/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "chat_basic",
+        "chat_tools_cache"
+      ]
     },
     {
       "source": "OpenaiResponse",
       "target": "Claude",
       "source_file": "internal/translator/claude/openai/responses/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "responses_basic",
+        "responses_tools",
+        "custom_patch",
+        "namespace_collision",
+        "client_search",
+        "structured_output",
+        "custom",
+        "patch",
+        "search",
+        "late_id",
+        "late_name",
+        "deferred_conflict",
+        "snapshot_only",
+        "snapshot_suffix",
+        "completed_prefix_conflict",
+        "snapshot_replacement",
+        "interrupted",
+        "search_without_anchor"
+      ]
     },
     {
       "source": "Claude",
       "target": "Codex",
       "source_file": "internal/translator/codex/claude/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "claude-text",
+        "claude-tools",
+        "claude-tool-stream",
+        "claude-incomplete",
+        "claude-reasoning"
+      ]
     },
     {
       "source": "Gemini",
       "target": "Codex",
       "source_file": "internal/translator/codex/gemini/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "gemini-text",
+        "gemini-tools",
+        "gemini-tool-stream",
+        "gemini-incomplete",
+        "gemini-reasoning"
+      ]
     },
     {
       "source": "Interactions",
       "target": "Codex",
       "source_file": "internal/translator/codex/interactions/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "interactions-text",
+        "interactions-tools",
+        "interactions-tool-stream",
+        "interactions-incomplete",
+        "interactions-reasoning"
+      ]
     },
     {
       "source": "OpenAI",
       "target": "Codex",
       "source_file": "internal/translator/codex/openai/chat-completions/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "openai-text",
+        "chat-tools",
+        "openai-tool-stream",
+        "openai-incomplete",
+        "openai-reasoning"
+      ]
     },
     {
       "source": "OpenaiResponse",
       "target": "Codex",
       "source_file": "internal/translator/codex/openai/responses/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "openai-response-text",
+        "responses-normalization",
+        "openai-response-tool-stream",
+        "openai-response-incomplete",
+        "openai-response-reasoning"
+      ]
     },
     {
       "source": "Claude",
       "target": "Gemini",
       "source_file": "internal/translator/gemini/claude/init.go",
-      "fixture_ids": []
+      "fixture_ids": ["claude->gemini"]
     },
     {
       "source": "Gemini",
@@ -133,13 +201,13 @@
       "source": "OpenAI",
       "target": "Gemini",
       "source_file": "internal/translator/gemini/openai/chat-completions/init.go",
-      "fixture_ids": []
+      "fixture_ids": ["openai->gemini"]
     },
     {
       "source": "OpenaiResponse",
       "target": "Gemini",
       "source_file": "internal/translator/gemini/openai/responses/init.go",
-      "fixture_ids": []
+      "fixture_ids": ["openai-response->gemini"]
     },
     {
       "source": "Claude",
@@ -193,7 +261,48 @@
       "source": "OpenaiResponse",
       "target": "OpenAI",
       "source_file": "internal/translator/openai/openai/responses/init.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "shell",
+        "shell_collision",
+        "search",
+        "search_collision",
+        "search_discovered",
+        "namespace_local",
+        "namespace_qualified",
+        "namespace_flat_wins",
+        "namespace_ambiguous",
+        "namespace_alias",
+        "namespace_alias_collisions",
+        "namespace_qualification",
+        "custom_raw_input",
+        "unknown_identity",
+        "single_custom_no_name",
+        "multi_choice",
+        "empty_function",
+        "empty_search",
+        "search_array",
+        "search_partial",
+        "search_hosted_unmapped",
+        "invalid_shell_0",
+        "invalid_shell_1",
+        "invalid_shell_2",
+        "invalid_shell_3",
+        "invalid_shell_4",
+        "invalid_shell_5",
+        "invalid_shell_6",
+        "invalid_shell_7",
+        "invalid_shell_8",
+        "delayed_identity",
+        "identity_first_wins",
+        "unfinished_search",
+        "done_valid_shell",
+        "shell_with_text",
+        "fragmented_json_escape",
+        "empty_shell",
+        "unfinished_shell",
+        "wrong_chunk_object",
+        "terminal_repeated"
+      ]
     }
   ],
   "configuration_entries": [
@@ -201,331 +310,511 @@
       "yaml_key": "models",
       "source_file": "internal/config/config.go",
       "source_line": 19,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".models",
+        "catalog relative",
+        "catalog valid"
+      ]
     },
     {
       "yaml_key": "host",
       "source_file": "internal/config/config.go",
       "source_line": 24,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".host",
+        "typed string",
+        "string lexical"
+      ]
     },
     {
       "yaml_key": "port",
       "source_file": "internal/config/config.go",
       "source_line": 26,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".port",
+        "typed int float"
+      ]
     },
     {
       "yaml_key": "github-token",
       "source_file": "internal/config/config.go",
       "source_line": 33,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".github-token"
+      ]
     },
     {
       "yaml_key": "trusted-proxies",
       "source_file": "internal/config/config.go",
       "source_line": 37,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".trusted-proxies",
+        "trust hostname",
+        "trust whitespace",
+        "trust IPv6",
+        "trust bad prefix"
+      ]
     },
     {
       "yaml_key": "tls",
       "source_file": "internal/config/config.go",
       "source_line": 40,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".tls"
+      ]
     },
     {
       "yaml_key": "shutdown-timeout",
       "source_file": "internal/config/config.go",
       "source_line": 46,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".shutdown-timeout"
+      ]
     },
     {
       "yaml_key": "credential-concurrency",
       "source_file": "internal/config/config.go",
       "source_line": 56,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency",
+        "concurrency presence"
+      ]
     },
     {
       "yaml_key": "credential-in-flight",
       "source_file": "internal/config/config.go",
       "source_line": 59,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight",
+        "flight stale",
+        "flight parse",
+        "flight overflow",
+        "flight part",
+        "flight capacity",
+        "flight details",
+        "flight null default"
+      ]
     },
     {
       "yaml_key": "remote-management",
       "source_file": "internal/config/config.go",
       "source_line": 62,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".remote-management"
+      ]
     },
     {
       "yaml_key": "plugins",
       "source_file": "internal/config/config.go",
       "source_line": 65,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".plugins",
+        "plugin auth normalization"
+      ]
     },
     {
       "yaml_key": "auth-dir",
       "source_file": "internal/config/config.go",
       "source_line": 68,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".auth-dir"
+      ]
     },
     {
       "yaml_key": "debug",
       "source_file": "internal/config/config.go",
       "source_line": 71,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".debug",
+        "typed bool",
+        "old bool"
+      ]
     },
     {
       "yaml_key": "pprof",
       "source_file": "internal/config/config.go",
       "source_line": 74,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".pprof"
+      ]
     },
     {
       "yaml_key": "discovery",
       "source_file": "internal/config/config.go",
       "source_line": 77,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".discovery"
+      ]
     },
     {
       "yaml_key": "kv-store",
       "source_file": "internal/config/config.go",
       "source_line": 80,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".kv-store",
+        "kv duration",
+        "kv small",
+        "kv fraction",
+        "kv valid"
+      ]
     },
     {
       "yaml_key": "commercial-mode",
       "source_file": "internal/config/config.go",
       "source_line": 83,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".commercial-mode"
+      ]
     },
     {
       "yaml_key": "logging-to-file",
       "source_file": "internal/config/config.go",
       "source_line": 86,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".logging-to-file"
+      ]
     },
     {
       "yaml_key": "logs-max-total-size-mb",
       "source_file": "internal/config/config.go",
       "source_line": 90,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".logs-max-total-size-mb"
+      ]
     },
     {
       "yaml_key": "error-logs-max-files",
       "source_file": "internal/config/config.go",
       "source_line": 94,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".error-logs-max-files"
+      ]
     },
     {
       "yaml_key": "usage-statistics-enabled",
       "source_file": "internal/config/config.go",
       "source_line": 97,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".usage-statistics-enabled"
+      ]
     },
     {
       "yaml_key": "redis-usage-queue-retention-seconds",
       "source_file": "internal/config/config.go",
       "source_line": 102,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".redis-usage-queue-retention-seconds"
+      ]
     },
     {
       "yaml_key": "disable-cooling",
       "source_file": "internal/config/config.go",
       "source_line": 105,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".disable-cooling"
+      ]
     },
     {
       "yaml_key": "save-cooldown-status",
       "source_file": "internal/config/config.go",
       "source_line": 108,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".save-cooldown-status"
+      ]
     },
     {
       "yaml_key": "transient-error-cooldown-seconds",
       "source_file": "internal/config/config.go",
       "source_line": 112,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".transient-error-cooldown-seconds"
+      ]
     },
     {
       "yaml_key": "auth-auto-refresh-workers",
       "source_file": "internal/config/config.go",
       "source_line": 116,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".auth-auto-refresh-workers"
+      ]
     },
     {
       "yaml_key": "request-retry",
       "source_file": "internal/config/config.go",
       "source_line": 120,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".request-retry"
+      ]
     },
     {
       "yaml_key": "max-retry-credentials",
       "source_file": "internal/config/config.go",
       "source_line": 124,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".max-retry-credentials"
+      ]
     },
     {
       "yaml_key": "max-retry-interval",
       "source_file": "internal/config/config.go",
       "source_line": 129,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".max-retry-interval"
+      ]
     },
     {
       "yaml_key": "quota-exceeded",
       "source_file": "internal/config/config.go",
       "source_line": 132,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".quota-exceeded"
+      ]
     },
     {
       "yaml_key": "routing",
       "source_file": "internal/config/config.go",
       "source_line": 135,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".routing"
+      ]
     },
     {
       "yaml_key": "ws-auth",
       "source_file": "internal/config/config.go",
       "source_line": 138,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".ws-auth"
+      ]
     },
     {
       "yaml_key": "antigravity-signature-cache-enabled",
       "source_file": "internal/config/config.go",
       "source_line": 143,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".antigravity-signature-cache-enabled"
+      ]
     },
     {
       "yaml_key": "antigravity-signature-bypass-strict",
       "source_file": "internal/config/config.go",
       "source_line": 145,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".antigravity-signature-bypass-strict"
+      ]
     },
     {
       "yaml_key": "antigravity",
       "source_file": "internal/config/config.go",
       "source_line": 155,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".antigravity",
+        "antigravity mode",
+        "antigravity lead",
+        "antigravity gzip",
+        "antigravity platform",
+        "antigravity pause",
+        "antigravity pool",
+        "antigravity endpoint",
+        "antigravity valid",
+        "sensitive normalization"
+      ]
     },
     {
       "yaml_key": "devin",
       "source_file": "internal/config/config.go",
       "source_line": 158,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".devin"
+      ]
     },
     {
       "yaml_key": "gemini-api-key",
       "source_file": "internal/config/config.go",
       "source_line": 161,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".gemini-api-key",
+        "weight string",
+        "weight fraction",
+        "weight large",
+        "weight null",
+        "weight negative",
+        "provider normalization"
+      ]
     },
     {
       "yaml_key": "interactions-api-key",
       "source_file": "internal/config/config.go",
       "source_line": 164,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".interactions-api-key"
+      ]
     },
     {
       "yaml_key": "codex-api-key",
       "source_file": "internal/config/config.go",
       "source_line": 167,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".codex-api-key"
+      ]
     },
     {
       "yaml_key": "xai-api-key",
       "source_file": "internal/config/config.go",
       "source_line": 170,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".xai-api-key"
+      ]
     },
     {
       "yaml_key": "meta-api-key",
       "source_file": "internal/config/config.go",
       "source_line": 173,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".meta-api-key"
+      ]
     },
     {
       "yaml_key": "xai",
       "source_file": "internal/config/config.go",
       "source_line": 176,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".xai"
+      ]
     },
     {
       "yaml_key": "codex",
       "source_file": "internal/config/config.go",
       "source_line": 179,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".codex",
+        "typed uint overflow",
+        "relay disabled",
+        "relay max",
+        "relay ip",
+        "relay port pair",
+        "relay capacity",
+        "relay scheme",
+        "relay empty urls",
+        "relay valid",
+        "relay alias conflict",
+        "relay alias",
+        "partial v8",
+        "v8 relay alias"
+      ]
     },
     {
       "yaml_key": "codex-header-defaults",
       "source_file": "internal/config/config.go",
       "source_line": 183,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".codex-header-defaults"
+      ]
     },
     {
       "yaml_key": "claude",
       "source_file": "internal/config/config.go",
       "source_line": 186,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".claude",
+        "claude and header normalization"
+      ]
     },
     {
       "yaml_key": "claude-api-key",
       "source_file": "internal/config/config.go",
       "source_line": 189,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".claude-api-key"
+      ]
     },
     {
       "yaml_key": "claude-header-defaults",
       "source_file": "internal/config/config.go",
       "source_line": 193,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".claude-header-defaults",
+        "claude and header normalization"
+      ]
     },
     {
       "yaml_key": "disable-claude-cloak-mode",
       "source_file": "internal/config/config.go",
       "source_line": 201,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".disable-claude-cloak-mode"
+      ]
     },
     {
       "yaml_key": "openai-compatibility",
       "source_file": "internal/config/config.go",
       "source_line": 204,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".openai-compatibility"
+      ]
     },
     {
       "yaml_key": "vertex-api-key",
       "source_file": "internal/config/config.go",
       "source_line": 208,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".vertex-api-key"
+      ]
     },
     {
       "yaml_key": "oauth-excluded-models",
       "source_file": "internal/config/config.go",
       "source_line": 211,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".oauth-excluded-models"
+      ]
     },
     {
       "yaml_key": "oauth-model-alias",
       "source_file": "internal/config/config.go",
       "source_line": 219,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".oauth-model-alias"
+      ]
     },
     {
       "yaml_key": "oauth-request-scoped-errors",
       "source_file": "internal/config/config.go",
       "source_line": 225,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".oauth-request-scoped-errors"
+      ]
     },
     {
       "yaml_key": "oauth-settings",
       "source_file": "internal/config/config.go",
       "source_line": 228,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".oauth-settings"
+      ]
     },
     {
       "yaml_key": "payload",
       "source_file": "internal/config/config.go",
       "source_line": 231,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".payload",
+        "payload normalization",
+        "replacement operand type",
+        "replacement paths type",
+        "ordered-defaults",
+        "original-presence",
+        "source-and-header-gates",
+        "projected-query-overrides",
+        "projection-write",
+        "role-positions",
+        "ordered-regex-literal",
+        "gemini-parts",
+        "path-overlap-and-query",
+        "first-query-provenance",
+        "escaped-unicode-key",
+        "condition-reverse",
+        "strip-and-restore-images"
+      ]
     },
     {
       "yaml_key": "status",
@@ -2055,187 +2344,249 @@
       "yaml_key": "lifecycle-config-revision",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 24,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.lifecycle-config-revision"
+      ]
     },
     {
       "yaml_key": "observation-barrier-revision",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 25,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.observation-barrier-revision"
+      ]
     },
     {
       "yaml_key": "cpa-heartbeat-timeout",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 26,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.cpa-heartbeat-timeout"
+      ]
     },
     {
       "yaml_key": "cpa-cancel-bound",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 27,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.cpa-cancel-bound"
+      ]
     },
     {
       "yaml_key": "reclaim-grace",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 28,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.reclaim-grace"
+      ]
     },
     {
       "yaml_key": "cleanup-interval",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 29,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.cleanup-interval"
+      ]
     },
     {
       "yaml_key": "release-flush-interval",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 30,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.release-flush-interval"
+      ]
     },
     {
       "yaml_key": "release-max-backoff",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 31,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.release-max-backoff"
+      ]
     },
     {
       "yaml_key": "busy-retry-min",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 32,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.busy-retry-min"
+      ]
     },
     {
       "yaml_key": "busy-retry-max",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 33,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.busy-retry-max"
+      ]
     },
     {
       "yaml_key": "max-limit",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 34,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.max-limit"
+      ]
     },
     {
       "yaml_key": "lifecycle-config-revision",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 52,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.lifecycle-config-revision"
+      ]
     },
     {
       "yaml_key": "observation-barrier-revision",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 53,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.observation-barrier-revision"
+      ]
     },
     {
       "yaml_key": "cpa-heartbeat-timeout",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 54,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.cpa-heartbeat-timeout"
+      ]
     },
     {
       "yaml_key": "cpa-cancel-bound",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 55,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.cpa-cancel-bound"
+      ]
     },
     {
       "yaml_key": "reclaim-grace",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 56,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.reclaim-grace"
+      ]
     },
     {
       "yaml_key": "cleanup-interval",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 57,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.cleanup-interval"
+      ]
     },
     {
       "yaml_key": "release-flush-interval",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 58,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.release-flush-interval"
+      ]
     },
     {
       "yaml_key": "release-max-backoff",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 59,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.release-max-backoff"
+      ]
     },
     {
       "yaml_key": "busy-retry-min",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 60,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.busy-retry-min"
+      ]
     },
     {
       "yaml_key": "busy-retry-max",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 61,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.busy-retry-max"
+      ]
     },
     {
       "yaml_key": "max-limit",
       "source_file": "internal/config/credential_concurrency.go",
       "source_line": 62,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-concurrency.max-limit"
+      ]
     },
     {
       "yaml_key": "snapshot-interval",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 19,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.snapshot-interval"
+      ]
     },
     {
       "yaml_key": "stale-after",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 20,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.stale-after"
+      ]
     },
     {
       "yaml_key": "max-part-bytes",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 21,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.max-part-bytes"
+      ]
     },
     {
       "yaml_key": "max-part-count",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 22,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.max-part-count"
+      ]
     },
     {
       "yaml_key": "max-revision-bytes",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 23,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.max-revision-bytes"
+      ]
     },
     {
       "yaml_key": "max-aggregate-groups",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 24,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.max-aggregate-groups"
+      ]
     },
     {
       "yaml_key": "max-details",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 25,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.max-details"
+      ]
     },
     {
       "yaml_key": "max-string-bytes",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 26,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.max-string-bytes"
+      ]
     },
     {
       "yaml_key": "staging-retention",
       "source_file": "internal/config/credential_in_flight.go",
       "source_line": 27,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".credential-in-flight.staging-retention"
+      ]
     },
     {
       "yaml_key": "enabled",
@@ -2361,145 +2712,196 @@
       "yaml_key": "max-request-body-bytes",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 23,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".max-request-body-bytes"
+      ]
     },
     {
       "yaml_key": "response-compression",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 29,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".response-compression"
+      ]
     },
     {
       "yaml_key": "client",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 32,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client"
+      ]
     },
     {
       "yaml_key": "proxy-url",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 43,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".proxy-url",
+        "string lexical"
+      ]
     },
     {
       "yaml_key": "tls-handshake-timeout-seconds",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 58,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".tls-handshake-timeout-seconds"
+      ]
     },
     {
       "yaml_key": "disable-image-generation",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 70,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".disable-image-generation",
+        "image mode",
+        "image valid"
+      ]
     },
     {
       "yaml_key": "gpt-image-2-base-model",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 78,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".gpt-image-2-base-model"
+      ]
     },
     {
       "yaml_key": "video-result-auth-cache-ttl",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 83,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".video-result-auth-cache-ttl"
+      ]
     },
     {
       "yaml_key": "force-model-prefix",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 88,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".force-model-prefix"
+      ]
     },
     {
       "yaml_key": "request-log",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 91,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".request-log"
+      ]
     },
     {
       "yaml_key": "claude-code",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 97,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".claude-code"
+      ]
     },
     {
       "yaml_key": "api-keys",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 100,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".api-keys"
+      ]
     },
     {
       "yaml_key": "passthrough-headers",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 104,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".passthrough-headers"
+      ]
     },
     {
       "yaml_key": "streaming",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 107,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".streaming"
+      ]
     },
     {
       "yaml_key": "nonstream-keepalive-interval",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 111,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".nonstream-keepalive-interval"
+      ]
     },
     {
       "yaml_key": "codex",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 130,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.codex"
+      ]
     },
     {
       "yaml_key": "claude",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 131,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.claude"
+      ]
     },
     {
       "yaml_key": "show-codex-commentary",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 138,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.claude.show-codex-commentary"
+      ]
     },
     {
       "yaml_key": "optimize-multi-agent-v2",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 145,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.codex.optimize-multi-agent-v2"
+      ]
     },
     {
       "yaml_key": "enable-apply-patch",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 149,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.codex.enable-apply-patch"
+      ]
     },
     {
       "yaml_key": "web-search-result-cache",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 153,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.codex.web-search-result-cache"
+      ]
     },
     {
       "yaml_key": "enabled",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 170,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.codex.web-search-result-cache.enabled"
+      ]
     },
     {
       "yaml_key": "ttl",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 174,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.codex.web-search-result-cache.ttl"
+      ]
     },
     {
       "yaml_key": "limit",
       "source_file": "internal/config/sdk_config.go",
       "source_line": 178,
-      "fixture_ids": []
+      "fixture_ids": [
+        ".client.codex.web-search-result-cache.limit"
+      ]
     },
     {
       "yaml_key": "disable-cloaking-model-list",
@@ -2693,10 +3095,1917 @@
     {
       "kind": "plugin-abi1-rpc11",
       "source": "sdk/pluginabi/types.go",
-      "fixture_ids": []
+      "fixture_ids": [
+        "binary",
+        "config_reserved",
+        "dashboard",
+        "error",
+        "head",
+        "legacy",
+        "legacy_management",
+        "legacy_prefix",
+        "run",
+        "status",
+        "config",
+        "delete",
+        "delete_discovered",
+        "enabled",
+        "install",
+        "list_v0",
+        "list_v8",
+        "patch",
+        "patched_config",
+        "providers",
+        "put",
+        "quota_credential",
+        "quota_credential_reset",
+        "quota_fetch",
+        "quota_get",
+        "quota_reset",
+        "reenabled",
+        "store"
+      ]
     }
   ],
   "behavior_fixtures": [
+    {
+      "file": "file_response.json",
+      "ids": []
+    },
+    {
+      "file": "assembly/response.json",
+      "ids": []
+    },
+    {
+      "file": "catalog.json",
+      "ids": []
+    },
+    {
+      "file": "claude/advanced_requests.json",
+      "ids": [
+        "custom_patch",
+        "namespace_collision",
+        "client_search",
+        "structured_output"
+      ]
+    },
+    {
+      "file": "claude/compaction.json",
+      "ids": []
+    },
+    {
+      "file": "claude/detection.json",
+      "ids": []
+    },
+    {
+      "file": "claude/executor.json",
+      "ids": []
+    },
+    {
+      "file": "claude/requests.json",
+      "ids": [
+        "chat_basic",
+        "chat_tools_cache",
+        "responses_basic",
+        "responses_tools",
+        "gemini_basic",
+        "gemini_tools",
+        "interactions_basic",
+        "interactions_tools"
+      ]
+    },
+    {
+      "file": "claude/responses.json",
+      "ids": []
+    },
+    {
+      "file": "claude/streams.json",
+      "ids": []
+    },
+    {
+      "file": "claude/tool_lifecycle.json",
+      "ids": [
+        "late_id",
+        "late_name",
+        "deferred_conflict",
+        "snapshot_only",
+        "snapshot_suffix",
+        "completed_prefix_conflict",
+        "snapshot_replacement",
+        "interrupted",
+        "search_without_anchor"
+      ]
+    },
+    {
+      "file": "claude/tools.json",
+      "ids": [
+        "custom",
+        "patch",
+        "search"
+      ]
+    },
+    {
+      "file": "codex/inputs.json",
+      "ids": [
+        "openai-text",
+        "openai-response-text",
+        "gemini-text",
+        "claude-text",
+        "interactions-text",
+        "responses-normalization",
+        "chat-tools",
+        "claude-tools",
+        "gemini-tools",
+        "interactions-tools",
+        "openai-tool-stream",
+        "openai-incomplete",
+        "openai-reasoning",
+        "openai-response-tool-stream",
+        "openai-response-incomplete",
+        "openai-response-reasoning",
+        "gemini-tool-stream",
+        "gemini-incomplete",
+        "gemini-reasoning",
+        "claude-tool-stream",
+        "claude-incomplete",
+        "claude-reasoning",
+        "interactions-tool-stream",
+        "interactions-incomplete",
+        "interactions-reasoning"
+      ]
+    },
+    {
+      "file": "codex/oracle.json",
+      "ids": [
+        "openai-text",
+        "openai-response-text",
+        "gemini-text",
+        "claude-text",
+        "interactions-text",
+        "responses-normalization",
+        "chat-tools",
+        "claude-tools",
+        "gemini-tools",
+        "interactions-tools",
+        "openai-tool-stream",
+        "openai-incomplete",
+        "openai-reasoning",
+        "openai-response-tool-stream",
+        "openai-response-incomplete",
+        "openai-response-reasoning",
+        "gemini-tool-stream",
+        "gemini-incomplete",
+        "gemini-reasoning",
+        "claude-tool-stream",
+        "claude-incomplete",
+        "claude-reasoning",
+        "interactions-tool-stream",
+        "interactions-incomplete",
+        "interactions-reasoning"
+      ]
+    },
+    {
+      "file": "codex/prepare-oracle.json",
+      "ids": [
+        "openai-text",
+        "openai-response-text",
+        "gemini-text",
+        "claude-text",
+        "interactions-text",
+        "responses-normalization",
+        "chat-tools",
+        "claude-tools",
+        "gemini-tools",
+        "interactions-tools",
+        "openai-tool-stream",
+        "openai-incomplete",
+        "openai-reasoning",
+        "openai-response-tool-stream",
+        "openai-response-incomplete",
+        "openai-response-reasoning",
+        "gemini-tool-stream",
+        "gemini-incomplete",
+        "gemini-reasoning",
+        "claude-tool-stream",
+        "claude-incomplete",
+        "claude-reasoning",
+        "interactions-tool-stream",
+        "interactions-incomplete",
+        "interactions-reasoning"
+      ]
+    },
+    {
+      "file": "codex/tokens-oracle.json",
+      "ids": []
+    },
+    {
+      "file": "completions.json",
+      "ids": []
+    },
+    {
+      "file": "config/folded.json",
+      "ids": [
+        "ascii folded/utf8",
+        "ascii folded/bom",
+        "ascii folded/utf16le",
+        "ascii folded/utf16be",
+        "NEL folded/utf8",
+        "NEL folded/bom",
+        "NEL folded/utf16le",
+        "NEL folded/utf16be",
+        "LS folded/utf8",
+        "LS folded/bom",
+        "LS folded/utf16le",
+        "LS folded/utf16be",
+        "PS folded/utf8",
+        "PS folded/bom",
+        "PS folded/utf16le",
+        "PS folded/utf16be",
+        "nested indentation/utf8",
+        "nested indentation/bom",
+        "nested indentation/utf16le",
+        "nested indentation/utf16be",
+        "explicit indentation/utf8",
+        "explicit indentation/bom",
+        "explicit indentation/utf16le",
+        "explicit indentation/utf16be",
+        "blank leading/utf8",
+        "blank leading/bom",
+        "blank leading/utf16le",
+        "blank leading/utf16be",
+        "empty folded/utf8",
+        "empty folded/bom",
+        "empty folded/utf16le",
+        "empty folded/utf16be",
+        "single break/utf8",
+        "single break/bom",
+        "single break/utf16le",
+        "single break/utf16be",
+        "trailing space/utf8",
+        "trailing space/bom",
+        "trailing space/utf16le",
+        "trailing space/utf16be",
+        "space before break/utf8",
+        "space before break/bom",
+        "space before break/utf16le",
+        "space before break/utf16be",
+        "leading tab/utf8",
+        "leading tab/bom",
+        "leading tab/utf16le",
+        "leading tab/utf16be",
+        "tag and anchor/utf8",
+        "tag and anchor/bom",
+        "tag and anchor/utf16le",
+        "tag and anchor/utf16be",
+        "suffix folded/utf8",
+        "suffix folded/bom",
+        "suffix folded/utf16le",
+        "suffix folded/utf16be"
+      ]
+    },
+    {
+      "file": "config/optional.json",
+      "ids": [
+        "empty",
+        "whitespace",
+        "encoding",
+        "syntax",
+        "root null",
+        "root sequence",
+        "late syntax",
+        "late cycle",
+        "late duplicate",
+        "invalid UUID",
+        "invalid version",
+        "null version",
+        "weight string",
+        "weight fraction",
+        "weight large",
+        "weight null",
+        "weight negative",
+        "typed port",
+        "typed bool",
+        "old bool",
+        "typed string",
+        "typed int float",
+        "typed uint overflow",
+        "trust hostname",
+        "trust whitespace",
+        "trust IPv6",
+        "trust bad prefix",
+        "bcrypt byte limit",
+        "upload copy",
+        "upload late malformed secret",
+        "flight stale",
+        "flight parse",
+        "flight overflow",
+        "flight part",
+        "flight capacity",
+        "flight details",
+        "flight null default",
+        "kv duration",
+        "kv small",
+        "kv fraction",
+        "kv valid",
+        "antigravity mode",
+        "antigravity lead",
+        "antigravity gzip",
+        "antigravity platform",
+        "antigravity pause",
+        "antigravity pool",
+        "antigravity endpoint",
+        "antigravity valid",
+        "relay disabled",
+        "relay max",
+        "relay ip",
+        "relay port pair",
+        "relay capacity",
+        "relay scheme",
+        "relay empty urls",
+        "relay valid",
+        "relay alias conflict",
+        "relay alias",
+        "catalog relative",
+        "catalog valid",
+        "cache TTL",
+        "image mode",
+        "image valid",
+        "defaults",
+        "normalization",
+        "partial v8",
+        "v8 relay alias",
+        "concurrency presence",
+        "version lexical",
+        "string lexical",
+        "claude and header normalization",
+        "provider normalization",
+        "sensitive normalization",
+        "payload normalization",
+        "replacement operand type",
+        "replacement paths type",
+        "plugin auth normalization"
+      ]
+    },
+    {
+      "file": "config/typed.json",
+      "ids": [
+        ".models",
+        ".models.catalog",
+        ".models.codex-catalog",
+        ".models.devin-catalog",
+        ".max-request-body-bytes",
+        ".response-compression",
+        ".response-compression.enabled",
+        ".response-compression.min-bytes",
+        ".client",
+        ".client.codex",
+        ".client.codex.optimize-multi-agent-v2",
+        ".client.codex.enable-apply-patch",
+        ".client.codex.web-search-result-cache",
+        ".client.codex.web-search-result-cache.enabled",
+        ".client.codex.web-search-result-cache.ttl",
+        ".client.codex.web-search-result-cache.limit",
+        ".client.claude",
+        ".client.claude.show-codex-commentary",
+        ".proxy-url",
+        ".tls-handshake-timeout-seconds",
+        ".disable-image-generation",
+        ".gpt-image-2-base-model",
+        ".video-result-auth-cache-ttl",
+        ".force-model-prefix",
+        ".request-log",
+        ".claude-code",
+        ".claude-code.disable-cloaking-model-list",
+        ".api-keys",
+        ".api-keys.0",
+        ".passthrough-headers",
+        ".streaming",
+        ".streaming.keepalive-seconds",
+        ".streaming.bootstrap-retries",
+        ".streaming.send-keepalive-before-ft",
+        ".nonstream-keepalive-interval",
+        ".host",
+        ".port",
+        ".github-token",
+        ".trusted-proxies",
+        ".trusted-proxies.0",
+        ".tls",
+        ".tls.enable",
+        ".tls.cert",
+        ".tls.key",
+        ".shutdown-timeout",
+        ".credential-concurrency",
+        ".credential-concurrency.lifecycle-config-revision",
+        ".credential-concurrency.observation-barrier-revision",
+        ".credential-concurrency.cpa-heartbeat-timeout",
+        ".credential-concurrency.cpa-cancel-bound",
+        ".credential-concurrency.reclaim-grace",
+        ".credential-concurrency.cleanup-interval",
+        ".credential-concurrency.release-flush-interval",
+        ".credential-concurrency.release-max-backoff",
+        ".credential-concurrency.busy-retry-min",
+        ".credential-concurrency.busy-retry-max",
+        ".credential-concurrency.max-limit",
+        ".credential-in-flight",
+        ".credential-in-flight.snapshot-interval",
+        ".credential-in-flight.stale-after",
+        ".credential-in-flight.max-part-bytes",
+        ".credential-in-flight.max-part-count",
+        ".credential-in-flight.max-revision-bytes",
+        ".credential-in-flight.max-aggregate-groups",
+        ".credential-in-flight.max-details",
+        ".credential-in-flight.max-string-bytes",
+        ".credential-in-flight.staging-retention",
+        ".remote-management",
+        ".remote-management.allow-remote",
+        ".remote-management.secret-key",
+        ".remote-management.disable-control-panel",
+        ".remote-management.disable-auto-update-panel",
+        ".remote-management.panel-github-repository",
+        ".remote-management.base-url",
+        ".plugins",
+        ".plugins.enabled",
+        ".plugins.dir",
+        ".plugins.store-sources",
+        ".plugins.store-sources.0",
+        ".plugins.store-auth",
+        ".plugins.store-auth.0",
+        ".plugins.store-auth.0.match",
+        ".plugins.store-auth.0.apply-to",
+        ".plugins.store-auth.0.apply-to.0",
+        ".plugins.store-auth.0.type",
+        ".plugins.store-auth.0.token-env",
+        ".plugins.store-auth.0.username-env",
+        ".plugins.store-auth.0.password-env",
+        ".plugins.store-auth.0.header-name",
+        ".plugins.store-auth.0.header-value-env",
+        ".plugins.store-auth.0.allow-insecure",
+        ".plugins.auth-revision",
+        ".plugins.configs",
+        ".plugins.configs.probe",
+        ".plugins.configs.probe.enabled",
+        ".plugins.configs.probe.priority",
+        ".auth-dir",
+        ".debug",
+        ".pprof",
+        ".pprof.enable",
+        ".pprof.addr",
+        ".discovery",
+        ".discovery.enabled",
+        ".discovery.service-name",
+        ".discovery.service-type",
+        ".discovery.subtypes",
+        ".discovery.subtypes.0",
+        ".discovery.interfaces",
+        ".discovery.interfaces.include",
+        ".discovery.interfaces.include.0",
+        ".discovery.interfaces.exclude",
+        ".discovery.interfaces.exclude.0",
+        ".discovery.auth-required",
+        ".discovery.advertise-management",
+        ".kv-store",
+        ".kv-store.disabled",
+        ".kv-store.path",
+        ".kv-store.thought-signature-ttl",
+        ".commercial-mode",
+        ".logging-to-file",
+        ".logs-max-total-size-mb",
+        ".error-logs-max-files",
+        ".usage-statistics-enabled",
+        ".redis-usage-queue-retention-seconds",
+        ".disable-cooling",
+        ".save-cooldown-status",
+        ".transient-error-cooldown-seconds",
+        ".auth-auto-refresh-workers",
+        ".request-retry",
+        ".max-retry-credentials",
+        ".max-retry-interval",
+        ".quota-exceeded",
+        ".quota-exceeded.switch-project",
+        ".quota-exceeded.switch-preview-model",
+        ".quota-exceeded.antigravity-credits",
+        ".routing",
+        ".routing.strategy",
+        ".routing.session-affinity",
+        ".routing.session-affinity-ttl",
+        ".routing.session-affinity-subagents",
+        ".routing.session-affinity-rebind-on",
+        ".routing.session-affinity-rebind-on-models",
+        ".routing.session-affinity-rebind-on-models.0",
+        ".ws-auth",
+        ".antigravity-signature-cache-enabled",
+        ".antigravity-signature-bypass-strict",
+        ".antigravity",
+        ".antigravity.refresh-mode",
+        ".antigravity.refresh-lead",
+        ".antigravity.gzip-request-min-bytes",
+        ".antigravity.preserve-stream-usage-metadata",
+        ".antigravity.user-agent-platform",
+        ".antigravity.strict-hub-envelope",
+        ".antigravity.sensitive-words",
+        ".antigravity.sensitive-words.0",
+        ".antigravity.sensitive-words-replace",
+        ".antigravity.sensitive-words-replace.probe",
+        ".antigravity.sensitive-patterns-replace",
+        ".antigravity.sensitive-patterns-replace.0",
+        ".antigravity.sensitive-patterns-replace.0.pattern",
+        ".antigravity.sensitive-patterns-replace.0.replacement",
+        ".antigravity.connection-pool",
+        ".antigravity.connection-pool.reuse-within-turn",
+        ".antigravity.connection-pool.share-with-probes",
+        ".antigravity.connection-pool.enabled",
+        ".antigravity.connection-pool.idle-conn-timeout",
+        ".antigravity.connection-pool.max-idle-conns-per-host",
+        ".antigravity.tos-pause-window",
+        ".antigravity.aicode-endpoint-mode",
+        ".antigravity.skip-refresh-on-tos-violation",
+        ".devin",
+        ".devin.model-level-cooling",
+        ".devin.sensitive-words",
+        ".devin.sensitive-words.0",
+        ".devin.sensitive-words-replace",
+        ".devin.sensitive-words-replace.probe",
+        ".devin.sensitive-patterns-replace",
+        ".devin.sensitive-patterns-replace.0",
+        ".devin.sensitive-patterns-replace.0.pattern",
+        ".devin.sensitive-patterns-replace.0.replacement",
+        ".gemini-api-key",
+        ".gemini-api-key.0",
+        ".gemini-api-key.0.api-key",
+        ".gemini-api-key.0.priority",
+        ".gemini-api-key.0.weight",
+        ".gemini-api-key.0.prefix",
+        ".gemini-api-key.0.base-url",
+        ".gemini-api-key.0.proxy-url",
+        ".gemini-api-key.0.connection-pool",
+        ".gemini-api-key.0.connection-pool.enabled",
+        ".gemini-api-key.0.connection-pool.idle-conn-timeout",
+        ".gemini-api-key.0.connection-pool.max-idle-conns-per-host",
+        ".gemini-api-key.0.models",
+        ".gemini-api-key.0.models.0",
+        ".gemini-api-key.0.models.0.name",
+        ".gemini-api-key.0.models.0.alias",
+        ".gemini-api-key.0.models.0.display-name",
+        ".gemini-api-key.0.models.0.max-context-length",
+        ".gemini-api-key.0.models.0.force-mapping",
+        ".gemini-api-key.0.models.0.is-compat",
+        ".gemini-api-key.0.models.0.thinking",
+        ".gemini-api-key.0.models.0.thinking.min",
+        ".gemini-api-key.0.models.0.thinking.max",
+        ".gemini-api-key.0.models.0.thinking.zero-allowed",
+        ".gemini-api-key.0.models.0.thinking.dynamic-allowed",
+        ".gemini-api-key.0.models.0.thinking.disable-type",
+        ".gemini-api-key.0.models.0.thinking.levels",
+        ".gemini-api-key.0.models.0.thinking.levels.0",
+        ".gemini-api-key.0.headers",
+        ".gemini-api-key.0.headers.probe",
+        ".gemini-api-key.0.excluded-models",
+        ".gemini-api-key.0.excluded-models.0",
+        ".gemini-api-key.0.disable-cooling",
+        ".gemini-api-key.0.request-retry",
+        ".gemini-api-key.0.request-scoped-errors",
+        ".gemini-api-key.0.request-scoped-errors.0",
+        ".gemini-api-key.0.request-scoped-errors.0.status",
+        ".gemini-api-key.0.request-scoped-errors.0.match",
+        ".gemini-api-key.0.request-scoped-errors.0.match.0",
+        ".gemini-api-key.0.request-scoped-errors.0.match-regexr",
+        ".gemini-api-key.0.request-scoped-errors.0.match-regexr.0",
+        ".gemini-api-key.0.request-scoped-errors.0.action",
+        ".gemini-api-key.0.allow-vertex-signatures",
+        ".interactions-api-key",
+        ".interactions-api-key.0",
+        ".interactions-api-key.0.api-key",
+        ".interactions-api-key.0.priority",
+        ".interactions-api-key.0.weight",
+        ".interactions-api-key.0.prefix",
+        ".interactions-api-key.0.base-url",
+        ".interactions-api-key.0.proxy-url",
+        ".interactions-api-key.0.connection-pool",
+        ".interactions-api-key.0.connection-pool.enabled",
+        ".interactions-api-key.0.connection-pool.idle-conn-timeout",
+        ".interactions-api-key.0.connection-pool.max-idle-conns-per-host",
+        ".interactions-api-key.0.models",
+        ".interactions-api-key.0.models.0",
+        ".interactions-api-key.0.models.0.name",
+        ".interactions-api-key.0.models.0.alias",
+        ".interactions-api-key.0.models.0.display-name",
+        ".interactions-api-key.0.models.0.max-context-length",
+        ".interactions-api-key.0.models.0.force-mapping",
+        ".interactions-api-key.0.models.0.is-compat",
+        ".interactions-api-key.0.models.0.thinking",
+        ".interactions-api-key.0.models.0.thinking.min",
+        ".interactions-api-key.0.models.0.thinking.max",
+        ".interactions-api-key.0.models.0.thinking.zero-allowed",
+        ".interactions-api-key.0.models.0.thinking.dynamic-allowed",
+        ".interactions-api-key.0.models.0.thinking.disable-type",
+        ".interactions-api-key.0.models.0.thinking.levels",
+        ".interactions-api-key.0.models.0.thinking.levels.0",
+        ".interactions-api-key.0.headers",
+        ".interactions-api-key.0.headers.probe",
+        ".interactions-api-key.0.excluded-models",
+        ".interactions-api-key.0.excluded-models.0",
+        ".interactions-api-key.0.disable-cooling",
+        ".interactions-api-key.0.request-retry",
+        ".interactions-api-key.0.request-scoped-errors",
+        ".interactions-api-key.0.request-scoped-errors.0",
+        ".interactions-api-key.0.request-scoped-errors.0.status",
+        ".interactions-api-key.0.request-scoped-errors.0.match",
+        ".interactions-api-key.0.request-scoped-errors.0.match.0",
+        ".interactions-api-key.0.request-scoped-errors.0.match-regexr",
+        ".interactions-api-key.0.request-scoped-errors.0.match-regexr.0",
+        ".interactions-api-key.0.request-scoped-errors.0.action",
+        ".interactions-api-key.0.allow-vertex-signatures",
+        ".codex-api-key",
+        ".codex-api-key.0",
+        ".codex-api-key.0.api-key",
+        ".codex-api-key.0.priority",
+        ".codex-api-key.0.weight",
+        ".codex-api-key.0.prefix",
+        ".codex-api-key.0.base-url",
+        ".codex-api-key.0.websockets",
+        ".codex-api-key.0.alpha-search",
+        ".codex-api-key.0.proxy-url",
+        ".codex-api-key.0.connection-pool",
+        ".codex-api-key.0.connection-pool.enabled",
+        ".codex-api-key.0.connection-pool.idle-conn-timeout",
+        ".codex-api-key.0.connection-pool.max-idle-conns-per-host",
+        ".codex-api-key.0.models",
+        ".codex-api-key.0.models.0",
+        ".codex-api-key.0.models.0.name",
+        ".codex-api-key.0.models.0.alias",
+        ".codex-api-key.0.models.0.display-name",
+        ".codex-api-key.0.models.0.max-context-length",
+        ".codex-api-key.0.models.0.force-mapping",
+        ".codex-api-key.0.models.0.is-compat",
+        ".codex-api-key.0.models.0.support-configuration-update",
+        ".codex-api-key.0.models.0.thinking",
+        ".codex-api-key.0.models.0.thinking.min",
+        ".codex-api-key.0.models.0.thinking.max",
+        ".codex-api-key.0.models.0.thinking.zero-allowed",
+        ".codex-api-key.0.models.0.thinking.dynamic-allowed",
+        ".codex-api-key.0.models.0.thinking.disable-type",
+        ".codex-api-key.0.models.0.thinking.levels",
+        ".codex-api-key.0.models.0.thinking.levels.0",
+        ".codex-api-key.0.headers",
+        ".codex-api-key.0.headers.probe",
+        ".codex-api-key.0.excluded-models",
+        ".codex-api-key.0.excluded-models.0",
+        ".codex-api-key.0.disable-cooling",
+        ".codex-api-key.0.disable-codex-cloaking",
+        ".codex-api-key.0.request-retry",
+        ".codex-api-key.0.request-scoped-errors",
+        ".codex-api-key.0.request-scoped-errors.0",
+        ".codex-api-key.0.request-scoped-errors.0.status",
+        ".codex-api-key.0.request-scoped-errors.0.match",
+        ".codex-api-key.0.request-scoped-errors.0.match.0",
+        ".codex-api-key.0.request-scoped-errors.0.match-regexr",
+        ".codex-api-key.0.request-scoped-errors.0.match-regexr.0",
+        ".codex-api-key.0.request-scoped-errors.0.action",
+        ".xai-api-key",
+        ".xai-api-key.0",
+        ".xai-api-key.0.api-key",
+        ".xai-api-key.0.priority",
+        ".xai-api-key.0.weight",
+        ".xai-api-key.0.prefix",
+        ".xai-api-key.0.base-url",
+        ".xai-api-key.0.websockets",
+        ".xai-api-key.0.alpha-search",
+        ".xai-api-key.0.proxy-url",
+        ".xai-api-key.0.connection-pool",
+        ".xai-api-key.0.connection-pool.enabled",
+        ".xai-api-key.0.connection-pool.idle-conn-timeout",
+        ".xai-api-key.0.connection-pool.max-idle-conns-per-host",
+        ".xai-api-key.0.models",
+        ".xai-api-key.0.models.0",
+        ".xai-api-key.0.models.0.name",
+        ".xai-api-key.0.models.0.alias",
+        ".xai-api-key.0.models.0.display-name",
+        ".xai-api-key.0.models.0.max-context-length",
+        ".xai-api-key.0.models.0.force-mapping",
+        ".xai-api-key.0.models.0.is-compat",
+        ".xai-api-key.0.models.0.support-configuration-update",
+        ".xai-api-key.0.models.0.thinking",
+        ".xai-api-key.0.models.0.thinking.min",
+        ".xai-api-key.0.models.0.thinking.max",
+        ".xai-api-key.0.models.0.thinking.zero-allowed",
+        ".xai-api-key.0.models.0.thinking.dynamic-allowed",
+        ".xai-api-key.0.models.0.thinking.disable-type",
+        ".xai-api-key.0.models.0.thinking.levels",
+        ".xai-api-key.0.models.0.thinking.levels.0",
+        ".xai-api-key.0.headers",
+        ".xai-api-key.0.headers.probe",
+        ".xai-api-key.0.excluded-models",
+        ".xai-api-key.0.excluded-models.0",
+        ".xai-api-key.0.disable-cooling",
+        ".xai-api-key.0.disable-codex-cloaking",
+        ".xai-api-key.0.request-retry",
+        ".xai-api-key.0.request-scoped-errors",
+        ".xai-api-key.0.request-scoped-errors.0",
+        ".xai-api-key.0.request-scoped-errors.0.status",
+        ".xai-api-key.0.request-scoped-errors.0.match",
+        ".xai-api-key.0.request-scoped-errors.0.match.0",
+        ".xai-api-key.0.request-scoped-errors.0.match-regexr",
+        ".xai-api-key.0.request-scoped-errors.0.match-regexr.0",
+        ".xai-api-key.0.request-scoped-errors.0.action",
+        ".meta-api-key",
+        ".meta-api-key.0",
+        ".meta-api-key.0.api-key",
+        ".meta-api-key.0.priority",
+        ".meta-api-key.0.weight",
+        ".meta-api-key.0.prefix",
+        ".meta-api-key.0.base-url",
+        ".meta-api-key.0.websockets",
+        ".meta-api-key.0.alpha-search",
+        ".meta-api-key.0.proxy-url",
+        ".meta-api-key.0.connection-pool",
+        ".meta-api-key.0.connection-pool.enabled",
+        ".meta-api-key.0.connection-pool.idle-conn-timeout",
+        ".meta-api-key.0.connection-pool.max-idle-conns-per-host",
+        ".meta-api-key.0.models",
+        ".meta-api-key.0.models.0",
+        ".meta-api-key.0.models.0.name",
+        ".meta-api-key.0.models.0.alias",
+        ".meta-api-key.0.models.0.display-name",
+        ".meta-api-key.0.models.0.max-context-length",
+        ".meta-api-key.0.models.0.force-mapping",
+        ".meta-api-key.0.models.0.is-compat",
+        ".meta-api-key.0.models.0.support-configuration-update",
+        ".meta-api-key.0.models.0.thinking",
+        ".meta-api-key.0.models.0.thinking.min",
+        ".meta-api-key.0.models.0.thinking.max",
+        ".meta-api-key.0.models.0.thinking.zero-allowed",
+        ".meta-api-key.0.models.0.thinking.dynamic-allowed",
+        ".meta-api-key.0.models.0.thinking.disable-type",
+        ".meta-api-key.0.models.0.thinking.levels",
+        ".meta-api-key.0.models.0.thinking.levels.0",
+        ".meta-api-key.0.headers",
+        ".meta-api-key.0.headers.probe",
+        ".meta-api-key.0.excluded-models",
+        ".meta-api-key.0.excluded-models.0",
+        ".meta-api-key.0.disable-cooling",
+        ".meta-api-key.0.disable-codex-cloaking",
+        ".meta-api-key.0.request-retry",
+        ".meta-api-key.0.request-scoped-errors",
+        ".meta-api-key.0.request-scoped-errors.0",
+        ".meta-api-key.0.request-scoped-errors.0.status",
+        ".meta-api-key.0.request-scoped-errors.0.match",
+        ".meta-api-key.0.request-scoped-errors.0.match.0",
+        ".meta-api-key.0.request-scoped-errors.0.match-regexr",
+        ".meta-api-key.0.request-scoped-errors.0.match-regexr.0",
+        ".meta-api-key.0.request-scoped-errors.0.action",
+        ".xai",
+        ".xai.inject-x-search",
+        ".codex",
+        ".codex.websocket-compression",
+        ".codex.upstream-request-compression",
+        ".codex.upstream-request-compression-min-bytes",
+        ".codex.disable-codex-cloaking",
+        ".codex.stream-bootstrap-buffering",
+        ".codex.stream-bootstrap-timeout",
+        ".codex.orphan-delegation-compatibility",
+        ".codex.model-level-cooling",
+        ".codex.live-media-relay",
+        ".codex.live-media-relay.enabled",
+        ".codex.live-media-relay.max-sessions",
+        ".codex.live-media-relay.disable-private-remote-ips",
+        ".codex.live-media-relay.public-ip",
+        ".codex.live-media-relay.udp-port-min",
+        ".codex.live-media-relay.udp-port-max",
+        ".codex.live-media-relay.ice-servers",
+        ".codex.live-media-relay.ice-servers.0",
+        ".codex.live-media-relay.ice-servers.0.urls",
+        ".codex.live-media-relay.ice-servers.0.urls.0",
+        ".codex.live-media-relay.ice-servers.0.username",
+        ".codex.live-media-relay.ice-servers.0.credential",
+        ".codex.response-steering",
+        ".codex.signin-with-chatgpt-identifier",
+        ".codex-header-defaults",
+        ".codex-header-defaults.user-agent",
+        ".codex-header-defaults.beta-features",
+        ".claude",
+        ".claude.model-level-cooling",
+        ".claude.tool-search",
+        ".claude.server-side-fallback",
+        ".claude.session-date-pin-days",
+        ".claude.oauth-include-create-api-key",
+        ".claude.cloak",
+        ".claude.cloak.entrypoint",
+        ".claude.cloak.system-prompt-prefix",
+        ".claude.cloak.system-prompt-prefix-file",
+        ".claude-api-key",
+        ".claude-api-key.0",
+        ".claude-api-key.0.api-key",
+        ".claude-api-key.0.priority",
+        ".claude-api-key.0.weight",
+        ".claude-api-key.0.prefix",
+        ".claude-api-key.0.base-url",
+        ".claude-api-key.0.proxy-url",
+        ".claude-api-key.0.connection-pool",
+        ".claude-api-key.0.connection-pool.enabled",
+        ".claude-api-key.0.connection-pool.idle-conn-timeout",
+        ".claude-api-key.0.connection-pool.max-idle-conns-per-host",
+        ".claude-api-key.0.models",
+        ".claude-api-key.0.models.0",
+        ".claude-api-key.0.models.0.name",
+        ".claude-api-key.0.models.0.alias",
+        ".claude-api-key.0.models.0.display-name",
+        ".claude-api-key.0.models.0.max-context-length",
+        ".claude-api-key.0.models.0.force-mapping",
+        ".claude-api-key.0.models.0.is-compat",
+        ".claude-api-key.0.models.0.thinking",
+        ".claude-api-key.0.models.0.thinking.min",
+        ".claude-api-key.0.models.0.thinking.max",
+        ".claude-api-key.0.models.0.thinking.zero-allowed",
+        ".claude-api-key.0.models.0.thinking.dynamic-allowed",
+        ".claude-api-key.0.models.0.thinking.disable-type",
+        ".claude-api-key.0.models.0.thinking.levels",
+        ".claude-api-key.0.models.0.thinking.levels.0",
+        ".claude-api-key.0.headers",
+        ".claude-api-key.0.headers.probe",
+        ".claude-api-key.0.excluded-models",
+        ".claude-api-key.0.excluded-models.0",
+        ".claude-api-key.0.rebuild-mid-system-message",
+        ".claude-api-key.0.native-tool-search",
+        ".claude-api-key.0.disable-cooling",
+        ".claude-api-key.0.request-retry",
+        ".claude-api-key.0.request-scoped-errors",
+        ".claude-api-key.0.request-scoped-errors.0",
+        ".claude-api-key.0.request-scoped-errors.0.status",
+        ".claude-api-key.0.request-scoped-errors.0.match",
+        ".claude-api-key.0.request-scoped-errors.0.match.0",
+        ".claude-api-key.0.request-scoped-errors.0.match-regexr",
+        ".claude-api-key.0.request-scoped-errors.0.match-regexr.0",
+        ".claude-api-key.0.request-scoped-errors.0.action",
+        ".claude-api-key.0.cloak",
+        ".claude-api-key.0.cloak.mode",
+        ".claude-api-key.0.cloak.strict-mode",
+        ".claude-api-key.0.cloak.sensitive-words",
+        ".claude-api-key.0.cloak.sensitive-words.0",
+        ".claude-api-key.0.cloak.sensitive-words-replace",
+        ".claude-api-key.0.cloak.sensitive-words-replace.probe",
+        ".claude-api-key.0.cloak.sensitive-patterns-replace",
+        ".claude-api-key.0.cloak.sensitive-patterns-replace.0",
+        ".claude-api-key.0.cloak.sensitive-patterns-replace.0.pattern",
+        ".claude-api-key.0.cloak.sensitive-patterns-replace.0.replacement",
+        ".claude-api-key.0.cloak.cache-user-id",
+        ".claude-api-key.0.cloak.entrypoint",
+        ".claude-api-key.0.cloak.system-prompt-prefix",
+        ".claude-api-key.0.cloak.system-prompt-prefix-file",
+        ".claude-api-key.0.fingerprint-profile",
+        ".claude-api-key.0.experimental-cch-signing",
+        ".claude-header-defaults",
+        ".claude-header-defaults.user-agent",
+        ".claude-header-defaults.package-version",
+        ".claude-header-defaults.runtime-version",
+        ".claude-header-defaults.os",
+        ".claude-header-defaults.arch",
+        ".claude-header-defaults.timeout",
+        ".claude-header-defaults.timezone",
+        ".claude-header-defaults.stabilize-device-profile",
+        ".claude-header-defaults.native-entrypoints",
+        ".claude-header-defaults.native-entrypoints.0",
+        ".claude-header-defaults.anthropic-beta-strip",
+        ".claude-header-defaults.anthropic-beta-strip.0",
+        ".claude-header-defaults.anthropic-beta-append",
+        ".claude-header-defaults.anthropic-beta-append.0",
+        ".claude-header-defaults.inject-diagnostics",
+        ".claude-header-defaults.client-request-id",
+        ".disable-claude-cloak-mode",
+        ".openai-compatibility",
+        ".openai-compatibility.0",
+        ".openai-compatibility.0.name",
+        ".openai-compatibility.0.priority",
+        ".openai-compatibility.0.disabled",
+        ".openai-compatibility.0.prefix",
+        ".openai-compatibility.0.base-url",
+        ".openai-compatibility.0.api-key-entries",
+        ".openai-compatibility.0.api-key-entries.0",
+        ".openai-compatibility.0.api-key-entries.0.api-key",
+        ".openai-compatibility.0.api-key-entries.0.weight",
+        ".openai-compatibility.0.api-key-entries.0.proxy-url",
+        ".openai-compatibility.0.api-key-entries.0.connection-pool",
+        ".openai-compatibility.0.api-key-entries.0.connection-pool.enabled",
+        ".openai-compatibility.0.api-key-entries.0.connection-pool.idle-conn-timeout",
+        ".openai-compatibility.0.api-key-entries.0.connection-pool.max-idle-conns-per-host",
+        ".openai-compatibility.0.connection-pool",
+        ".openai-compatibility.0.connection-pool.enabled",
+        ".openai-compatibility.0.connection-pool.idle-conn-timeout",
+        ".openai-compatibility.0.connection-pool.max-idle-conns-per-host",
+        ".openai-compatibility.0.models",
+        ".openai-compatibility.0.models.0",
+        ".openai-compatibility.0.models.0.name",
+        ".openai-compatibility.0.models.0.alias",
+        ".openai-compatibility.0.models.0.display-name",
+        ".openai-compatibility.0.models.0.max-context-length",
+        ".openai-compatibility.0.models.0.force-mapping",
+        ".openai-compatibility.0.models.0.image",
+        ".openai-compatibility.0.models.0.input-modalities",
+        ".openai-compatibility.0.models.0.input-modalities.0",
+        ".openai-compatibility.0.models.0.output-modalities",
+        ".openai-compatibility.0.models.0.output-modalities.0",
+        ".openai-compatibility.0.models.0.is-compat",
+        ".openai-compatibility.0.models.0.use-max-completion-tokens",
+        ".openai-compatibility.0.models.0.thinking",
+        ".openai-compatibility.0.models.0.thinking.min",
+        ".openai-compatibility.0.models.0.thinking.max",
+        ".openai-compatibility.0.models.0.thinking.zero-allowed",
+        ".openai-compatibility.0.models.0.thinking.dynamic-allowed",
+        ".openai-compatibility.0.models.0.thinking.disable-type",
+        ".openai-compatibility.0.models.0.thinking.levels",
+        ".openai-compatibility.0.models.0.thinking.levels.0",
+        ".openai-compatibility.0.headers",
+        ".openai-compatibility.0.headers.probe",
+        ".openai-compatibility.0.support-prompt-cache-key",
+        ".openai-compatibility.0.disable-cooling",
+        ".openai-compatibility.0.request-retry",
+        ".openai-compatibility.0.request-scoped-errors",
+        ".openai-compatibility.0.request-scoped-errors.0",
+        ".openai-compatibility.0.request-scoped-errors.0.status",
+        ".openai-compatibility.0.request-scoped-errors.0.match",
+        ".openai-compatibility.0.request-scoped-errors.0.match.0",
+        ".openai-compatibility.0.request-scoped-errors.0.match-regexr",
+        ".openai-compatibility.0.request-scoped-errors.0.match-regexr.0",
+        ".openai-compatibility.0.request-scoped-errors.0.action",
+        ".vertex-api-key",
+        ".vertex-api-key.0",
+        ".vertex-api-key.0.api-key",
+        ".vertex-api-key.0.priority",
+        ".vertex-api-key.0.weight",
+        ".vertex-api-key.0.prefix",
+        ".vertex-api-key.0.base-url",
+        ".vertex-api-key.0.proxy-url",
+        ".vertex-api-key.0.connection-pool",
+        ".vertex-api-key.0.connection-pool.enabled",
+        ".vertex-api-key.0.connection-pool.idle-conn-timeout",
+        ".vertex-api-key.0.connection-pool.max-idle-conns-per-host",
+        ".vertex-api-key.0.headers",
+        ".vertex-api-key.0.headers.probe",
+        ".vertex-api-key.0.models",
+        ".vertex-api-key.0.models.0",
+        ".vertex-api-key.0.models.0.name",
+        ".vertex-api-key.0.models.0.alias",
+        ".vertex-api-key.0.models.0.display-name",
+        ".vertex-api-key.0.models.0.force-mapping",
+        ".vertex-api-key.0.models.0.openapi",
+        ".vertex-api-key.0.models.0.thinking",
+        ".vertex-api-key.0.models.0.thinking.min",
+        ".vertex-api-key.0.models.0.thinking.max",
+        ".vertex-api-key.0.models.0.thinking.zero-allowed",
+        ".vertex-api-key.0.models.0.thinking.dynamic-allowed",
+        ".vertex-api-key.0.models.0.thinking.disable-type",
+        ".vertex-api-key.0.models.0.thinking.levels",
+        ".vertex-api-key.0.models.0.thinking.levels.0",
+        ".vertex-api-key.0.excluded-models",
+        ".vertex-api-key.0.excluded-models.0",
+        ".vertex-api-key.0.disable-cooling",
+        ".vertex-api-key.0.request-retry",
+        ".vertex-api-key.0.request-scoped-errors",
+        ".vertex-api-key.0.request-scoped-errors.0",
+        ".vertex-api-key.0.request-scoped-errors.0.status",
+        ".vertex-api-key.0.request-scoped-errors.0.match",
+        ".vertex-api-key.0.request-scoped-errors.0.match.0",
+        ".vertex-api-key.0.request-scoped-errors.0.match-regexr",
+        ".vertex-api-key.0.request-scoped-errors.0.match-regexr.0",
+        ".vertex-api-key.0.request-scoped-errors.0.action",
+        ".vertex-api-key.0.interactions",
+        ".vertex-api-key.0.openapi",
+        ".vertex-api-key.0.openapi-location",
+        ".oauth-excluded-models",
+        ".oauth-excluded-models.probe",
+        ".oauth-excluded-models.probe.0",
+        ".oauth-model-alias",
+        ".oauth-model-alias.probe",
+        ".oauth-model-alias.probe.0",
+        ".oauth-model-alias.probe.0.openapi",
+        ".oauth-model-alias.probe.0.name",
+        ".oauth-model-alias.probe.0.alias",
+        ".oauth-model-alias.probe.0.fork",
+        ".oauth-model-alias.probe.0.display-name",
+        ".oauth-model-alias.probe.0.force-mapping",
+        ".oauth-request-scoped-errors",
+        ".oauth-request-scoped-errors.probe",
+        ".oauth-request-scoped-errors.probe.0",
+        ".oauth-request-scoped-errors.probe.0.status",
+        ".oauth-request-scoped-errors.probe.0.match",
+        ".oauth-request-scoped-errors.probe.0.match.0",
+        ".oauth-request-scoped-errors.probe.0.match-regexr",
+        ".oauth-request-scoped-errors.probe.0.match-regexr.0",
+        ".oauth-request-scoped-errors.probe.0.action",
+        ".oauth-settings",
+        ".oauth-settings.probe",
+        ".oauth-settings.probe.0",
+        ".oauth-settings.probe.0.openapi",
+        ".oauth-settings.probe.0.name",
+        ".oauth-settings.probe.0.alias",
+        ".oauth-settings.probe.0.max-context-length",
+        ".payload",
+        ".payload.default",
+        ".payload.default.0",
+        ".payload.default.0.models",
+        ".payload.default.0.models.0",
+        ".payload.default.0.models.0.name",
+        ".payload.default.0.models.0.protocol",
+        ".payload.default.0.models.0.headers",
+        ".payload.default.0.models.0.headers.probe",
+        ".payload.default.0.models.0.from-protocol",
+        ".payload.default.0.models.0.match",
+        ".payload.default.0.models.0.match.0",
+        ".payload.default.0.models.0.not-match",
+        ".payload.default.0.models.0.not-match.0",
+        ".payload.default.0.models.0.exist",
+        ".payload.default.0.models.0.exist.0",
+        ".payload.default.0.models.0.not-exist",
+        ".payload.default.0.models.0.not-exist.0",
+        ".payload.default.0.params",
+        ".payload.default-raw",
+        ".payload.default-raw.0",
+        ".payload.default-raw.0.models",
+        ".payload.default-raw.0.models.0",
+        ".payload.default-raw.0.models.0.name",
+        ".payload.default-raw.0.models.0.protocol",
+        ".payload.default-raw.0.models.0.headers",
+        ".payload.default-raw.0.models.0.headers.probe",
+        ".payload.default-raw.0.models.0.from-protocol",
+        ".payload.default-raw.0.models.0.match",
+        ".payload.default-raw.0.models.0.match.0",
+        ".payload.default-raw.0.models.0.not-match",
+        ".payload.default-raw.0.models.0.not-match.0",
+        ".payload.default-raw.0.models.0.exist",
+        ".payload.default-raw.0.models.0.exist.0",
+        ".payload.default-raw.0.models.0.not-exist",
+        ".payload.default-raw.0.models.0.not-exist.0",
+        ".payload.default-raw.0.params",
+        ".payload.override",
+        ".payload.override.0",
+        ".payload.override.0.models",
+        ".payload.override.0.models.0",
+        ".payload.override.0.models.0.name",
+        ".payload.override.0.models.0.protocol",
+        ".payload.override.0.models.0.headers",
+        ".payload.override.0.models.0.headers.probe",
+        ".payload.override.0.models.0.from-protocol",
+        ".payload.override.0.models.0.match",
+        ".payload.override.0.models.0.match.0",
+        ".payload.override.0.models.0.not-match",
+        ".payload.override.0.models.0.not-match.0",
+        ".payload.override.0.models.0.exist",
+        ".payload.override.0.models.0.exist.0",
+        ".payload.override.0.models.0.not-exist",
+        ".payload.override.0.models.0.not-exist.0",
+        ".payload.override.0.params",
+        ".payload.override-raw",
+        ".payload.override-raw.0",
+        ".payload.override-raw.0.models",
+        ".payload.override-raw.0.models.0",
+        ".payload.override-raw.0.models.0.name",
+        ".payload.override-raw.0.models.0.protocol",
+        ".payload.override-raw.0.models.0.headers",
+        ".payload.override-raw.0.models.0.headers.probe",
+        ".payload.override-raw.0.models.0.from-protocol",
+        ".payload.override-raw.0.models.0.match",
+        ".payload.override-raw.0.models.0.match.0",
+        ".payload.override-raw.0.models.0.not-match",
+        ".payload.override-raw.0.models.0.not-match.0",
+        ".payload.override-raw.0.models.0.exist",
+        ".payload.override-raw.0.models.0.exist.0",
+        ".payload.override-raw.0.models.0.not-exist",
+        ".payload.override-raw.0.models.0.not-exist.0",
+        ".payload.override-raw.0.params",
+        ".payload.replace",
+        ".payload.replace.0",
+        ".payload.replace.0.models",
+        ".payload.replace.0.models.0",
+        ".payload.replace.0.models.0.name",
+        ".payload.replace.0.models.0.protocol",
+        ".payload.replace.0.models.0.headers",
+        ".payload.replace.0.models.0.headers.probe",
+        ".payload.replace.0.models.0.from-protocol",
+        ".payload.replace.0.models.0.match",
+        ".payload.replace.0.models.0.match.0",
+        ".payload.replace.0.models.0.not-match",
+        ".payload.replace.0.models.0.not-match.0",
+        ".payload.replace.0.models.0.exist",
+        ".payload.replace.0.models.0.exist.0",
+        ".payload.replace.0.models.0.not-exist",
+        ".payload.replace.0.models.0.not-exist.0",
+        ".payload.replace.0.target",
+        ".payload.replace.0.target.role",
+        ".payload.replace.0.target.positions",
+        ".payload.replace.0.target.positions.0",
+        ".payload.replace.0.target.all",
+        ".payload.replace.0.target.paths",
+        ".payload.replace.0.target.paths.0",
+        ".payload.replace.0.replacements",
+        ".payload.replace.0.replacements.0",
+        ".payload.replace.0.replacements.0.probe",
+        ".payload.filter",
+        ".payload.filter.0",
+        ".payload.filter.0.models",
+        ".payload.filter.0.models.0",
+        ".payload.filter.0.models.0.name",
+        ".payload.filter.0.models.0.protocol",
+        ".payload.filter.0.models.0.headers",
+        ".payload.filter.0.models.0.headers.probe",
+        ".payload.filter.0.models.0.from-protocol",
+        ".payload.filter.0.models.0.match",
+        ".payload.filter.0.models.0.match.0",
+        ".payload.filter.0.models.0.not-match",
+        ".payload.filter.0.models.0.not-match.0",
+        ".payload.filter.0.models.0.exist",
+        ".payload.filter.0.models.0.exist.0",
+        ".payload.filter.0.models.0.not-exist",
+        ".payload.filter.0.models.0.not-exist.0",
+        ".payload.filter.0.params",
+        ".payload.filter.0.params.0"
+      ]
+    },
+    {
+      "file": "config/upload.json",
+      "ids": [
+        "legacy/utf8",
+        "legacy/bom",
+        "legacy/utf16le",
+        "legacy/utf16be",
+        "v8/utf8",
+        "v8/bom",
+        "v8/utf16le",
+        "v8/utf16be",
+        "flow root/utf8",
+        "flow root/bom",
+        "flow root/utf16le",
+        "flow root/utf16be",
+        "block secret/utf8",
+        "block secret/bom",
+        "block secret/utf16le",
+        "block secret/utf16be",
+        "multiline secret/utf8",
+        "multiline secret/bom",
+        "multiline secret/utf16le",
+        "multiline secret/utf16be",
+        "empty/utf8",
+        "empty/bom",
+        "empty/utf16le",
+        "empty/utf16be",
+        "invalid/utf8",
+        "invalid/bom",
+        "invalid/utf16le",
+        "invalid/utf16be",
+        "null root/utf8",
+        "null root/bom",
+        "null root/utf16le",
+        "null root/utf16be",
+        "invalid later/utf8",
+        "invalid later/bom",
+        "invalid later/utf16le",
+        "invalid later/utf16be",
+        "long secret/utf8",
+        "long secret/bom",
+        "long secret/utf16le",
+        "long secret/utf16be",
+        "bad weight/utf8",
+        "bad weight/bom",
+        "bad weight/utf16le",
+        "bad weight/utf16be",
+        "oversized weight/utf8",
+        "oversized weight/bom",
+        "oversized weight/utf16le",
+        "oversized weight/utf16be",
+        "disabled weight/utf8",
+        "disabled weight/bom",
+        "disabled weight/utf16le",
+        "disabled weight/utf16be",
+        "null server container/utf8",
+        "null server container/bom",
+        "null server container/utf16le",
+        "null server container/utf16be",
+        "invalid routing container/utf8",
+        "invalid routing container/bom",
+        "invalid routing container/utf16le",
+        "invalid routing container/utf16be",
+        "null routing container/utf8",
+        "null routing container/bom",
+        "null routing container/utf16le",
+        "null routing container/utf16be",
+        "bell comment/utf8",
+        "bell comment/bom",
+        "bell comment/utf16le",
+        "bell comment/utf16be",
+        "zero width comment/utf8",
+        "zero width comment/bom",
+        "zero width comment/utf16le",
+        "zero width comment/utf16be",
+        "CR stream/utf8",
+        "CR stream/bom",
+        "CR stream/utf16le",
+        "CR stream/utf16be",
+        "NEL stream/utf8",
+        "NEL stream/bom",
+        "NEL stream/utf16le",
+        "NEL stream/utf16be",
+        "LS stream/utf8",
+        "LS stream/bom",
+        "LS stream/utf16le",
+        "LS stream/utf16be",
+        "PS stream/utf8",
+        "PS stream/bom",
+        "PS stream/utf16le",
+        "PS stream/utf16be",
+        "72 byte UTF8/utf8",
+        "72 byte UTF8/bom",
+        "72 byte UTF8/utf16le",
+        "72 byte UTF8/utf16be",
+        "bad UUID/utf8",
+        "bad UUID/bom",
+        "bad UUID/utf16le",
+        "bad UUID/utf16be",
+        "nil UUID/utf8",
+        "nil UUID/bom",
+        "nil UUID/utf16le",
+        "nil UUID/utf16be",
+        "integer UUID/utf8",
+        "integer UUID/bom",
+        "integer UUID/utf16le",
+        "integer UUID/utf16be",
+        "canonical UUID/utf8",
+        "canonical UUID/bom",
+        "canonical UUID/utf16le",
+        "canonical UUID/utf16be",
+        "null UUID/utf8",
+        "null UUID/bom",
+        "null UUID/utf16le",
+        "null UUID/utf16be",
+        "short secret/utf8",
+        "short secret/bom",
+        "short secret/utf16le",
+        "short secret/utf16be",
+        "section secret/utf8",
+        "section secret/bom",
+        "section secret/utf16le",
+        "section secret/utf16be",
+        "null string secret/utf8",
+        "null string secret/bom",
+        "null string secret/utf16le",
+        "null string secret/utf16be",
+        "settled/utf8",
+        "settled/bom",
+        "settled/utf16le",
+        "settled/utf16be",
+        "fake hash/utf8",
+        "fake hash/bom",
+        "fake hash/utf16le",
+        "fake hash/utf16be",
+        "stale legacy/utf8",
+        "stale legacy/bom",
+        "stale legacy/utf16le",
+        "stale legacy/utf16be",
+        "stale legacy hashed/utf8",
+        "stale legacy hashed/bom",
+        "stale legacy hashed/utf16le",
+        "stale legacy hashed/utf16be",
+        "different leaf conflict/utf8",
+        "different leaf conflict/bom",
+        "different leaf conflict/utf16le",
+        "different leaf conflict/utf16be",
+        "mapping anchor/utf8",
+        "mapping anchor/bom",
+        "mapping anchor/utf16le",
+        "mapping anchor/utf16be",
+        "scalar anchor/utf8",
+        "scalar anchor/bom",
+        "scalar anchor/utf16le",
+        "scalar anchor/utf16be",
+        "shared anchor/utf8",
+        "shared anchor/bom",
+        "shared anchor/utf16le",
+        "shared anchor/utf16be",
+        "merge secret/utf8",
+        "merge secret/bom",
+        "merge secret/utf16le",
+        "merge secret/utf16be",
+        "root merge secret/utf8",
+        "root merge secret/bom",
+        "root merge secret/utf16le",
+        "root merge secret/utf16be",
+        "shadowed secret/utf8",
+        "shadowed secret/bom",
+        "shadowed secret/utf16le",
+        "shadowed secret/utf16be",
+        "later secret/utf8",
+        "later secret/bom",
+        "later secret/utf16le",
+        "later secret/utf16be",
+        "later malformed secret/utf8",
+        "later malformed secret/bom",
+        "later malformed secret/utf16le",
+        "later malformed secret/utf16be",
+        "cross document alias/utf8",
+        "cross document alias/bom",
+        "cross document alias/utf16le",
+        "cross document alias/utf16be",
+        "cycle/utf8",
+        "cycle/bom",
+        "cycle/utf16le",
+        "cycle/utf16be",
+        "later cycle/utf8",
+        "later cycle/bom",
+        "later cycle/utf16le",
+        "later cycle/utf16be",
+        "later duplicate/utf8",
+        "later duplicate/bom",
+        "later duplicate/utf16le",
+        "later duplicate/utf16be",
+        "later alias duplicate/utf8",
+        "later alias duplicate/bom",
+        "later alias duplicate/utf16le",
+        "later alias duplicate/utf16be",
+        "later binary duplicate/utf8",
+        "later binary duplicate/bom",
+        "later binary duplicate/utf16le",
+        "later binary duplicate/utf16be",
+        "later binary alias duplicate/utf8",
+        "later binary alias duplicate/bom",
+        "later binary alias duplicate/utf16le",
+        "later binary alias duplicate/utf16be",
+        "anchor redefinition/utf8",
+        "anchor redefinition/bom",
+        "anchor redefinition/utf16le",
+        "anchor redefinition/utf16be",
+        "binary keys/utf8",
+        "binary keys/bom",
+        "binary keys/utf16le",
+        "binary keys/utf16be",
+        "binary alias keys/utf8",
+        "binary alias keys/bom",
+        "binary alias keys/utf16le",
+        "binary alias keys/utf16be",
+        "plain binary duplicate/utf8",
+        "plain binary duplicate/bom",
+        "plain binary duplicate/utf16le",
+        "plain binary duplicate/utf16be",
+        "invalid shadowed null/utf8",
+        "invalid shadowed null/bom",
+        "invalid shadowed null/utf16le",
+        "invalid shadowed null/utf16be",
+        "invalid quoted shadowed null/utf8",
+        "invalid quoted shadowed null/bom",
+        "invalid quoted shadowed null/utf16le",
+        "invalid quoted shadowed null/utf16be",
+        "invalid merge/utf8",
+        "invalid merge/bom",
+        "invalid merge/utf16le",
+        "invalid merge/utf16be",
+        "suffix/utf8",
+        "suffix/bom",
+        "suffix/utf16le",
+        "suffix/utf16be",
+        "alias ID keys/utf8",
+        "alias ID keys/bom",
+        "alias ID keys/utf16le",
+        "alias ID keys/utf16be",
+        "NEL double scalar/utf8",
+        "NEL double scalar/bom",
+        "NEL double scalar/utf16le",
+        "NEL double scalar/utf16be",
+        "NEL single scalar/utf8",
+        "NEL single scalar/bom",
+        "NEL single scalar/utf16le",
+        "NEL single scalar/utf16be",
+        "NEL literal scalar/utf8",
+        "NEL literal scalar/bom",
+        "NEL literal scalar/utf16le",
+        "NEL literal scalar/utf16be",
+        "NEL folded scalar/utf8",
+        "NEL folded scalar/bom",
+        "NEL folded scalar/utf16le",
+        "NEL folded scalar/utf16be",
+        "NEL plain scalar/utf8",
+        "NEL plain scalar/bom",
+        "NEL plain scalar/utf16le",
+        "NEL plain scalar/utf16be",
+        "LS double scalar/utf8",
+        "LS double scalar/bom",
+        "LS double scalar/utf16le",
+        "LS double scalar/utf16be",
+        "LS single scalar/utf8",
+        "LS single scalar/bom",
+        "LS single scalar/utf16le",
+        "LS single scalar/utf16be",
+        "LS literal scalar/utf8",
+        "LS literal scalar/bom",
+        "LS literal scalar/utf16le",
+        "LS literal scalar/utf16be",
+        "LS folded scalar/utf8",
+        "LS folded scalar/bom",
+        "LS folded scalar/utf16le",
+        "LS folded scalar/utf16be",
+        "LS plain scalar/utf8",
+        "LS plain scalar/bom",
+        "LS plain scalar/utf16le",
+        "LS plain scalar/utf16be",
+        "PS double scalar/utf8",
+        "PS double scalar/bom",
+        "PS double scalar/utf16le",
+        "PS double scalar/utf16be",
+        "PS single scalar/utf8",
+        "PS single scalar/bom",
+        "PS single scalar/utf16le",
+        "PS single scalar/utf16be",
+        "PS literal scalar/utf8",
+        "PS literal scalar/bom",
+        "PS literal scalar/utf16le",
+        "PS literal scalar/utf16be",
+        "PS folded scalar/utf8",
+        "PS folded scalar/bom",
+        "PS folded scalar/utf16le",
+        "PS folded scalar/utf16be",
+        "PS plain scalar/utf8",
+        "PS plain scalar/bom",
+        "PS plain scalar/utf16le",
+        "PS plain scalar/utf16be",
+        "verbatim/utf8",
+        "verbatim/bom",
+        "verbatim/utf16le",
+        "verbatim/utf16be",
+        "escaped/utf8",
+        "escaped/bom",
+        "escaped/utf16le",
+        "escaped/utf16be",
+        "binary/utf8",
+        "binary/bom",
+        "binary/utf16le",
+        "binary/utf16be",
+        "env alias/utf8",
+        "env alias/bom",
+        "env alias/utf16le",
+        "env alias/utf16be",
+        "escaped key/utf8",
+        "escaped key/bom",
+        "escaped key/utf16le",
+        "escaped key/utf16be",
+        "raw anchor/utf8",
+        "raw anchor/bom",
+        "raw anchor/utf16le",
+        "raw anchor/utf16be",
+        "comment/utf8",
+        "comment/bom",
+        "comment/utf16le",
+        "comment/utf16be",
+        "escaped comment/utf8",
+        "escaped comment/bom",
+        "escaped comment/utf16le",
+        "escaped comment/utf16be",
+        "inline comment/utf8",
+        "inline comment/bom",
+        "inline comment/utf16le",
+        "inline comment/utf16be",
+        "end marker comment/utf8",
+        "end marker comment/bom",
+        "end marker comment/utf16le",
+        "end marker comment/utf16be",
+        "postamble/utf8",
+        "postamble/bom",
+        "postamble/utf16le",
+        "postamble/utf16be",
+        "base64 comment/utf8",
+        "base64 comment/bom",
+        "base64 comment/utf16le",
+        "base64 comment/utf16be",
+        "expanded candidate/utf8",
+        "expanded candidate/bom",
+        "expanded candidate/utf16le",
+        "expanded candidate/utf16be",
+        "multiline archived/utf8",
+        "multiline archived/bom",
+        "multiline archived/utf16le",
+        "multiline archived/utf16be",
+        "encoded hash overlap/utf8",
+        "encoded hash overlap/bom",
+        "encoded hash overlap/utf16le",
+        "encoded hash overlap/utf16be",
+        "node amplification/utf8",
+        "node amplification/bom",
+        "node amplification/utf16le",
+        "node amplification/utf16be",
+        "byte amplification/utf8",
+        "byte amplification/bom",
+        "byte amplification/utf16le",
+        "byte amplification/utf16be"
+      ]
+    },
+    {
+      "file": "copilot/edges.json",
+      "ids": []
+    },
+    {
+      "file": "copilot/native.json",
+      "ids": []
+    },
+    {
+      "file": "copilot/protocols.json",
+      "ids": []
+    },
+    {
+      "file": "devin/request.interactions.json",
+      "ids": []
+    },
+    {
+      "file": "devin/semantic.json",
+      "ids": [
+        "text",
+        "thought_tool_text",
+        "usage_snapshots"
+      ]
+    },
+    {
+      "file": "gemini/agent-envelope.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/aicode-config.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/antigravity-loopback.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/first-wins.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/loopback.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/native-codec.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/policy-grounding.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/replay-index.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/rpc-status.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/translators.json",
+      "ids": []
+    },
+    {
+      "file": "gemini/antigravity-grounding.json",
+      "ids": ["grounded", "root", "typed_only", "native_only", "fallback", "queries_only", "no_candidate", "following_text"]
+    },
+    {
+      "file": "gemini/vertex-streaming.json",
+      "ids": [
+        "complex", "interleaved", "ancestor", "reverse-array", "sparse", "quoted",
+        "parameterless", "empty-partials-fallback", "lexical-numbers", "closed-empty",
+        "injected-reason", "max-array-index", "max-depth",
+        "claude->gemini", "openai->gemini", "openai-response->gemini",
+        "claude->antigravity", "openai->antigravity", "openai-response->antigravity", "interactions->antigravity",
+        "pending-next", "pending-replacement", "pending-model-output", "pending-end", "pending-result", "pending-explicit-call"
+      ]
+    },
+    {
+      "file": "kimi/native.json",
+      "ids": [
+        "chat",
+        "responses",
+        "claude",
+        "count",
+        "compaction",
+        "compaction_stream",
+        "compact_rejected",
+        "compact_stream_rejected",
+        "error429",
+        "chat_stream",
+        "responses_stream"
+      ]
+    },
+    {
+      "file": "kimi/patch.json",
+      "ids": [
+        "snapshot_only_namespace",
+        "late_metadata_and_sparse_terminal",
+        "conflicting_call_identity",
+        "invalid_snapshot_never_completes",
+        "upstream_failure_after_partial_patch",
+        "upstream_failure_passthrough",
+        "native_custom_is_not_double_wrapped",
+        "incomplete_terminal_without_trailing_blank",
+        "terminal_header_after_data",
+        "header_only_error",
+        "premature_done_cannot_publish_success",
+        "completed_tool_still_requires_source_terminal",
+        "response_then_transport_terminal_fences_late_calls",
+        "terminal_header_without_data_is_truncated",
+        "missing_terminal_keeps_delta"
+      ]
+    },
+    {
+      "file": "kimi/replay.json",
+      "ids": [
+        "claude_header",
+        "claude_metadata",
+        "json_metadata",
+        "trusted",
+        "prompt_cache",
+        "client_window",
+        "turn_header",
+        "session_header",
+        "anonymous_untrusted"
+      ]
+    },
+    {
+      "file": "ledger-usage.json",
+      "ids": [
+        "openai-cache",
+        "claude-independent-thinking",
+        "gemini-separate-reasoning",
+        "openai-inconsistent",
+        "codex-image-parent",
+        "xai-raw-cost",
+        "interactions",
+        "openai-nested-submodal",
+        "openai-submodal-precedence-zero",
+        "gemini-tool-modality",
+        "interactions-nested-metadata",
+        "interactions-path-precedence",
+        "claude-iterations-cache",
+        "openai-tier-precedence",
+        "codex-usage-tier-precedence"
+      ]
+    },
+    {
+      "file": "legacy_auth_operations/observations.json",
+      "ids": []
+    },
+    {
+      "file": "legacy_auth_operations/projection.json",
+      "ids": []
+    },
+    {
+      "file": "legacy_auth_operations/source.json",
+      "ids": []
+    },
+    {
+      "file": "legacy_config_operations/basic.json",
+      "ids": []
+    },
+    {
+      "file": "legacy_config_operations/source.json",
+      "ids": []
+    },
+    {
+      "file": "legacy_config_operations/source_v8.json",
+      "ids": []
+    },
+    {
+      "file": "legacy_plugin_operations/oracle.json",
+      "ids": [
+        "config",
+        "delete",
+        "delete_discovered",
+        "enabled",
+        "install",
+        "list_v0",
+        "list_v8",
+        "patch",
+        "patched_config",
+        "providers",
+        "put",
+        "quota_credential",
+        "quota_credential_reset",
+        "quota_fetch",
+        "quota_get",
+        "quota_reset",
+        "reenabled",
+        "store"
+      ]
+    },
+    {
+      "file": "legacy_read_operations/management.json",
+      "ids": []
+    },
+    {
+      "file": "logging/helpers.json",
+      "ids": []
+    },
+    {
+      "file": "logging/logging.json",
+      "ids": []
+    },
+    {
+      "file": "logging/management.json",
+      "ids": []
+    },
+    {
+      "file": "meta/audio.json",
+      "ids": []
+    },
+    {
+      "file": "meta/chat.json",
+      "ids": []
+    },
+    {
+      "file": "meta/event_error.json",
+      "ids": []
+    },
+    {
+      "file": "meta/incomplete.json",
+      "ids": []
+    },
+    {
+      "file": "meta/native_done.json",
+      "ids": []
+    },
+    {
+      "file": "meta/namespace_patch.json",
+      "ids": []
+    },
+    {
+      "file": "meta/not_found.json",
+      "ids": []
+    },
+    {
+      "file": "meta/patch.json",
+      "ids": []
+    },
+    {
+      "file": "meta/patch_failures.json",
+      "ids": [
+        "invalid_wrapper",
+        "unfinished_patch",
+        "complete_arguments_without_response",
+        "premature_sentinel"
+      ]
+    },
+    {
+      "file": "meta/quota.json",
+      "ids": []
+    },
+    {
+      "file": "meta/raw_json.json",
+      "ids": []
+    },
+    {
+      "file": "meta/refusal_chat.json",
+      "ids": []
+    },
+    {
+      "file": "meta/refusal_claude.json",
+      "ids": []
+    },
+    {
+      "file": "meta/stream_truncated.json",
+      "ids": []
+    },
+    {
+      "file": "meta/tools.json",
+      "ids": []
+    },
+    {
+      "file": "meta/truncated.json",
+      "ids": []
+    },
+    {
+      "file": "meta/usage_defaults.json",
+      "ids": []
+    },
+    {
+      "file": "openai/edges.json",
+      "ids": [
+        "unknown_direct",
+        "gpt_direct",
+        "gpt_router",
+        "meta_direct",
+        "meta_native",
+        "meta_router",
+        "grok_direct",
+        "claude_direct",
+        "gemini_direct",
+        "swe_direct",
+        "kimi_direct"
+      ]
+    },
+    {
+      "file": "openai/hooks.json",
+      "ids": []
+    },
+    {
+      "file": "openai/native.json",
+      "ids": [
+        "trigger",
+        "trigger_stream",
+        "trigger_original_only",
+        "native_compact",
+        "capsule_replay",
+        "invalid_capsule",
+        "multipart"
+      ]
+    },
+    {
+      "file": "openai/response_tools.json",
+      "ids": [
+        "shell",
+        "shell_collision",
+        "search",
+        "search_collision",
+        "search_discovered",
+        "namespace_local",
+        "namespace_qualified",
+        "namespace_flat_wins",
+        "namespace_ambiguous",
+        "namespace_alias",
+        "namespace_alias_collisions",
+        "namespace_qualification",
+        "custom_raw_input",
+        "unknown_identity",
+        "single_custom_no_name",
+        "multi_choice",
+        "empty_function",
+        "empty_search",
+        "search_array",
+        "search_partial",
+        "search_hosted_unmapped",
+        "invalid_shell_0",
+        "invalid_shell_1",
+        "invalid_shell_2",
+        "invalid_shell_3",
+        "invalid_shell_4",
+        "invalid_shell_5",
+        "invalid_shell_6",
+        "invalid_shell_7",
+        "invalid_shell_8",
+        "delayed_identity",
+        "identity_first_wins",
+        "unfinished_search",
+        "done_valid_shell",
+        "shell_with_text",
+        "fragmented_json_escape",
+        "empty_shell",
+        "unfinished_shell",
+        "wrong_chunk_object",
+        "terminal_repeated"
+      ]
+    },
+    {
+      "file": "openai/interactions_responses.json",
+      "ids": []
+    },
+    {
+      "file": "openai/tools.json",
+      "ids": []
+    },
+    {
+      "file": "openai/translation.json",
+      "ids": []
+    },
+    {
+      "file": "openai/wire.json",
+      "ids": []
+    },
+    {
+      "file": "payload.json",
+      "ids": [
+        "ordered-defaults",
+        "original-presence",
+        "source-and-header-gates",
+        "projected-query-overrides",
+        "projection-write",
+        "role-positions",
+        "ordered-regex-literal",
+        "gemini-parts",
+        "path-overlap-and-query",
+        "first-query-provenance",
+        "escaped-unicode-key",
+        "condition-reverse",
+        "strip-and-restore-images",
+        "image-chat-endpoint",
+        "codex-integer-normalization",
+        "codex-native-integer"
+      ]
+    },
+    {
+      "file": "plugin_http/oracle.json",
+      "ids": [
+        "binary",
+        "config_reserved",
+        "dashboard",
+        "error",
+        "head",
+        "legacy",
+        "legacy_management",
+        "legacy_prefix",
+        "run",
+        "status"
+      ]
+    },
     {
       "file": "public-basics.json",
       "ids": [
@@ -2704,6 +5013,291 @@
         "health-get",
         "health-head"
       ]
+    },
+    {
+      "file": "public_gemini_model_list/model_list.json",
+      "ids": []
+    },
+    {
+      "file": "public_media/requests.json",
+      "ids": []
+    },
+    {
+      "file": "public_realtime/oracle.json",
+      "ids": []
+    },
+    {
+      "file": "public_text/catalog.json",
+      "ids": []
+    },
+    {
+      "file": "responses-framing.json",
+      "ids": [
+        "data-only-output",
+        "event-data-split",
+        "multiline-complete",
+        "private-events",
+        "failed-envelope",
+        "nested-sensitive-error",
+        "image-complexity",
+        "body-event-not-error",
+        "policy-code",
+        "empty-event",
+        "done-marker",
+        "empty-metadata-prefix",
+        "split-1",
+        "split-2",
+        "split-3",
+        "split-4",
+        "split-5",
+        "split-6",
+        "split-7",
+        "split-8",
+        "split-9",
+        "split-10",
+        "split-11",
+        "split-12",
+        "split-13",
+        "split-14",
+        "split-15",
+        "split-16",
+        "split-17",
+        "split-18",
+        "split-19",
+        "split-20",
+        "split-21",
+        "split-22",
+        "split-23",
+        "split-24",
+        "split-25",
+        "split-26",
+        "split-27",
+        "split-28",
+        "split-29",
+        "split-30",
+        "split-31",
+        "split-32",
+        "split-33",
+        "split-34",
+        "split-35",
+        "split-36",
+        "split-37",
+        "split-38",
+        "split-39",
+        "split-40",
+        "split-41",
+        "split-42",
+        "split-43",
+        "split-44",
+        "split-45",
+        "split-46",
+        "split-47",
+        "split-48",
+        "split-49",
+        "split-50",
+        "split-51",
+        "split-52",
+        "split-53",
+        "split-54",
+        "split-55",
+        "split-56",
+        "split-57",
+        "split-58",
+        "split-59",
+        "split-60",
+        "split-61",
+        "split-62",
+        "split-63",
+        "split-64",
+        "split-65",
+        "split-66",
+        "split-67",
+        "split-68",
+        "split-69",
+        "split-70",
+        "split-71",
+        "split-72",
+        "split-73",
+        "split-74",
+        "split-75",
+        "split-76",
+        "split-77",
+        "split-78",
+        "split-79",
+        "split-80",
+        "split-81",
+        "split-82",
+        "split-83",
+        "split-84",
+        "split-85",
+        "split-86",
+        "split-87",
+        "split-88",
+        "split-89",
+        "split-90",
+        "split-91",
+        "split-92",
+        "split-93",
+        "split-94",
+        "split-95",
+        "split-96",
+        "split-97",
+        "split-98",
+        "split-99",
+        "metadata-field-1",
+        "metadata-field-2",
+        "metadata-field-3",
+        "metadata-field-4",
+        "metadata-field-5",
+        "metadata-field-6",
+        "metadata-field-7",
+        "metadata-field-8",
+        "metadata-field-9",
+        "metadata-field-10",
+        "metadata-field-11",
+        "metadata-field-12",
+        "metadata-field-13",
+        "metadata-field-14",
+        "metadata-field-15",
+        "metadata-field-16",
+        "metadata-field-17",
+        "metadata-field-18",
+        "metadata-field-19",
+        "metadata-field-20",
+        "metadata-field-21",
+        "metadata-field-22",
+        "metadata-field-23",
+        "metadata-field-24",
+        "metadata-field-25",
+        "metadata-field-26",
+        "metadata-field-27",
+        "metadata-field-28",
+        "metadata-field-29",
+        "metadata-field-30",
+        "metadata-field-31",
+        "metadata-field-32",
+        "metadata-field-33",
+        "metadata-field-34",
+        "metadata-field-35",
+        "metadata-field-36",
+        "metadata-field-37",
+        "metadata-field-38",
+        "metadata-field-39"
+      ]
+    },
+    {
+      "file": "scheduler/durable.json",
+      "ids": []
+    },
+    {
+      "file": "scheduler/scheduler.json",
+      "ids": []
+    },
+    {
+      "file": "scheduler/session.json",
+      "ids": [
+        "messages",
+        "gemini_tool",
+        "responses",
+        "claude_header",
+        "claude_metadata",
+        "codex_subagent",
+        "codex_fork",
+        "agy_native_alias",
+        "header_alias",
+        "escaped_agent",
+        "duplicate_labels",
+        "pck_conversation"
+      ]
+    },
+    {
+      "file": "thinking-apply.json",
+      "ids": []
+    },
+    {
+      "file": "thinking-core.json",
+      "ids": []
+    },
+    {
+      "file": "thinking-pipeline.json",
+      "ids": []
+    },
+    {
+      "file": "xai/dispatcher_edges.json",
+      "ids": [
+        "valid_patch",
+        "patch_then_ordinary",
+        "ordinary_then_patch",
+        "conflicting_inputs",
+        "malformed_delta",
+        "missing_arguments",
+        "bad_patch_wrapper",
+        "unfinished_dispatcher",
+        "completed_patch_without_response",
+        "premature_sentinel",
+        "ordinary_child",
+        "late_identity",
+        "identity_conflict"
+      ]
+    },
+    {
+      "file": "xai/errors.json",
+      "ids": []
+    },
+    {
+      "file": "xai/incomplete_running.json",
+      "ids": []
+    },
+    {
+      "file": "xai/media.json",
+      "ids": []
+    },
+    {
+      "file": "xai/namespace_fold.json",
+      "ids": []
+    },
+    {
+      "file": "xai/native_ws.json",
+      "ids": []
+    },
+    {
+      "file": "xai/normalization.json",
+      "ids": []
+    },
+    {
+      "file": "xai/oracle.json",
+      "ids": [
+        "chat_controls",
+        "responses_tools",
+        "configuration_update",
+        "api",
+        "oauth",
+        "oauth_using_api"
+      ]
+    },
+    {
+      "file": "xai/replay.json",
+      "ids": []
+    },
+    {
+      "file": "xai/sessions.json",
+      "ids": []
+    },
+    {
+      "file": "xai/warmup_compaction.json",
+      "ids": []
+    },
+    {
+      "file": "xai/websocket_errors.json",
+      "ids": []
+    },
+    {
+      "file": "auxiliary/muse.json",
+      "ids": []
+    },
+    {
+      "file": "plugin_command_line/help.json",
+      "ids": []
     }
   ]
 }

@@ -89,6 +89,20 @@ impl ConfigManager {
         })
     }
 
+    pub(crate) fn validate_replace(
+        &self,
+        expected_etag: Option<&str>,
+        bytes: &[u8],
+    ) -> Result<(), ConfigWriteError> {
+        let current = self.snapshot()?;
+        if expected_etag.is_some_and(|expected| !etag_matches(expected, &current.etag)) {
+            return Err(ConfigWriteError::PreconditionFailed);
+        }
+        super::stream::validate_save(&current.bytes, bytes)?;
+        Config::parse_yaml(bytes)?;
+        Ok(())
+    }
+
     /// Validate the complete YAML stream, then atomically replace the file.
     pub fn replace(
         &self,
@@ -108,6 +122,7 @@ impl ConfigManager {
         if expected_etag.is_some_and(|expected| !etag_matches(expected, &before_hash)) {
             return Err(ConfigWriteError::PreconditionFailed);
         }
+        super::stream::validate_save(&before, bytes)?;
         if let Err(error) = atomic_replace(&self.path, parent, &before, bytes) {
             return if error.kind() == io::ErrorKind::WouldBlock {
                 Err(ConfigWriteError::Conflict)

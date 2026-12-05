@@ -1,0 +1,4779 @@
+{
+  "aliases": [
+    [
+      "oauth.providers.codex.optimize-multi-agent-v2",
+      "client.codex.optimize-multi-agent-v2"
+    ],
+    [
+      "providers.codex.optimize-multi-agent-v2",
+      "client.codex.optimize-multi-agent-v2"
+    ],
+    [
+      "codex.optimize-multi-agent-v2",
+      "client.codex.optimize-multi-agent-v2"
+    ],
+    [
+      "oauth.providers.codex.disable-codex-cloaking",
+      "upstream.codex.disable-codex-cloaking"
+    ],
+    [
+      "oauth.providers.codex.stream-bootstrap-buffering",
+      "upstream.codex.stream-bootstrap-buffering"
+    ],
+    [
+      "oauth.providers.codex.stream-bootstrap-timeout",
+      "upstream.codex.stream-bootstrap-timeout"
+    ],
+    [
+      "oauth.providers.codex.orphan-delegation-compatibility",
+      "upstream.codex.orphan-delegation-compatibility"
+    ],
+    [
+      "oauth.providers.codex.model-level-cooling",
+      "upstream.codex.model-level-cooling"
+    ],
+    [
+      "oauth.providers.codex.response-steering",
+      "upstream.codex.response-steering"
+    ],
+    [
+      "oauth.providers.codex.upstream-request-compression",
+      "upstream.codex.upstream-request-compression"
+    ],
+    [
+      "oauth.providers.codex.upstream-request-compression-min-bytes",
+      "upstream.codex.upstream-request-compression-min-bytes"
+    ],
+    [
+      "oauth.providers.codex.websocket-compression",
+      "upstream.codex.websocket-compression"
+    ],
+    [
+      "oauth.providers.claude.model-level-cooling",
+      "upstream.claude.model-level-cooling"
+    ],
+    [
+      "oauth.providers.claude.claude-code.disable-cloaking-model-list",
+      "upstream.claude.disable-cloaking-model-list"
+    ],
+    [
+      "oauth.providers.claude.disable-claude-cloak-mode",
+      "upstream.claude.disable-claude-cloak-mode"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.user-agent",
+      "upstream.claude.header-defaults.user-agent"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.package-version",
+      "upstream.claude.header-defaults.package-version"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.runtime-version",
+      "upstream.claude.header-defaults.runtime-version"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.os",
+      "upstream.claude.header-defaults.os"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.arch",
+      "upstream.claude.header-defaults.arch"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.timeout",
+      "upstream.claude.header-defaults.timeout"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.timezone",
+      "upstream.claude.header-defaults.timezone"
+    ],
+    [
+      "oauth.providers.claude.header-defaults.stabilize-device-profile",
+      "upstream.claude.header-defaults.stabilize-device-profile"
+    ],
+    [
+      "oauth.providers.xai.inject-x-search",
+      "upstream.xai.inject-x-search"
+    ]
+  ],
+  "paths": [
+    [
+      "max-request-body-bytes",
+      "server.max-request-body-bytes"
+    ],
+    [
+      "response-compression.enabled",
+      "server.response-compression.enabled"
+    ],
+    [
+      "response-compression.min-bytes",
+      "server.response-compression.min-bytes"
+    ],
+    [
+      "proxy-url",
+      "requests.proxy-url"
+    ],
+    [
+      "tls-handshake-timeout-seconds",
+      "requests.tls-handshake-timeout-seconds"
+    ],
+    [
+      "disable-image-generation",
+      "multimedia.disable-image-generation"
+    ],
+    [
+      "gpt-image-2-base-model",
+      "multimedia.gpt-image-2-base-model"
+    ],
+    [
+      "video-result-auth-cache-ttl",
+      "multimedia.video-result-auth-cache-ttl"
+    ],
+    [
+      "force-model-prefix",
+      "routing.force-model-prefix"
+    ],
+    [
+      "request-log",
+      "observability.logs.request-log"
+    ],
+    [
+      "claude-code.disable-cloaking-model-list",
+      "upstream.claude.disable-cloaking-model-list"
+    ],
+    [
+      "api-keys",
+      "access.api-keys"
+    ],
+    [
+      "passthrough-headers",
+      "requests.passthrough-headers"
+    ],
+    [
+      "streaming.keepalive-seconds",
+      "requests.streaming.keepalive-seconds"
+    ],
+    [
+      "streaming.bootstrap-retries",
+      "requests.streaming.bootstrap-retries"
+    ],
+    [
+      "streaming.send-keepalive-before-ft",
+      "requests.streaming.send-keepalive-before-ft"
+    ],
+    [
+      "nonstream-keepalive-interval",
+      "requests.nonstream-keepalive-interval"
+    ],
+    [
+      "host",
+      "server.host"
+    ],
+    [
+      "port",
+      "server.port"
+    ],
+    [
+      "github-token",
+      "server.github-token"
+    ],
+    [
+      "trusted-proxies",
+      "server.trusted-proxies"
+    ],
+    [
+      "tls.enable",
+      "server.tls.enable"
+    ],
+    [
+      "tls.cert",
+      "server.tls.cert"
+    ],
+    [
+      "tls.key",
+      "server.tls.key"
+    ],
+    [
+      "shutdown-timeout",
+      "server.shutdown-timeout"
+    ],
+    [
+      "credential-concurrency.lifecycle-config-revision",
+      "credentials.concurrency.lifecycle-config-revision"
+    ],
+    [
+      "credential-concurrency.observation-barrier-revision",
+      "credentials.concurrency.observation-barrier-revision"
+    ],
+    [
+      "credential-concurrency.cpa-heartbeat-timeout",
+      "credentials.concurrency.cpa-heartbeat-timeout"
+    ],
+    [
+      "credential-concurrency.cpa-cancel-bound",
+      "credentials.concurrency.cpa-cancel-bound"
+    ],
+    [
+      "credential-concurrency.reclaim-grace",
+      "credentials.concurrency.reclaim-grace"
+    ],
+    [
+      "credential-concurrency.cleanup-interval",
+      "credentials.concurrency.cleanup-interval"
+    ],
+    [
+      "credential-concurrency.release-flush-interval",
+      "credentials.concurrency.release-flush-interval"
+    ],
+    [
+      "credential-concurrency.release-max-backoff",
+      "credentials.concurrency.release-max-backoff"
+    ],
+    [
+      "credential-concurrency.busy-retry-min",
+      "credentials.concurrency.busy-retry-min"
+    ],
+    [
+      "credential-concurrency.busy-retry-max",
+      "credentials.concurrency.busy-retry-max"
+    ],
+    [
+      "credential-concurrency.max-limit",
+      "credentials.concurrency.max-limit"
+    ],
+    [
+      "credential-in-flight.snapshot-interval",
+      "credentials.in-flight.snapshot-interval"
+    ],
+    [
+      "credential-in-flight.stale-after",
+      "credentials.in-flight.stale-after"
+    ],
+    [
+      "credential-in-flight.max-part-bytes",
+      "credentials.in-flight.max-part-bytes"
+    ],
+    [
+      "credential-in-flight.max-part-count",
+      "credentials.in-flight.max-part-count"
+    ],
+    [
+      "credential-in-flight.max-revision-bytes",
+      "credentials.in-flight.max-revision-bytes"
+    ],
+    [
+      "credential-in-flight.max-aggregate-groups",
+      "credentials.in-flight.max-aggregate-groups"
+    ],
+    [
+      "credential-in-flight.max-details",
+      "credentials.in-flight.max-details"
+    ],
+    [
+      "credential-in-flight.max-string-bytes",
+      "credentials.in-flight.max-string-bytes"
+    ],
+    [
+      "credential-in-flight.staging-retention",
+      "credentials.in-flight.staging-retention"
+    ],
+    [
+      "remote-management.allow-remote",
+      "management.allow-remote"
+    ],
+    [
+      "remote-management.secret-key",
+      "management.secret-key"
+    ],
+    [
+      "remote-management.disable-control-panel",
+      "management.disable-control-panel"
+    ],
+    [
+      "remote-management.disable-auto-update-panel",
+      "management.disable-auto-update-panel"
+    ],
+    [
+      "remote-management.panel-github-repository",
+      "management.panel-github-repository"
+    ],
+    [
+      "remote-management.base-url",
+      "management.base-url"
+    ],
+    [
+      "auth-dir",
+      "oauth.auth-dir"
+    ],
+    [
+      "debug",
+      "observability.logs.debug"
+    ],
+    [
+      "pprof.enable",
+      "observability.pprof.enable"
+    ],
+    [
+      "pprof.addr",
+      "observability.pprof.addr"
+    ],
+    [
+      "discovery.enabled",
+      "server.discovery.enabled"
+    ],
+    [
+      "discovery.service-name",
+      "server.discovery.service-name"
+    ],
+    [
+      "discovery.service-type",
+      "server.discovery.service-type"
+    ],
+    [
+      "discovery.subtypes",
+      "server.discovery.subtypes"
+    ],
+    [
+      "discovery.interfaces.include",
+      "server.discovery.interfaces.include"
+    ],
+    [
+      "discovery.interfaces.exclude",
+      "server.discovery.interfaces.exclude"
+    ],
+    [
+      "discovery.auth-required",
+      "server.discovery.auth-required"
+    ],
+    [
+      "discovery.advertise-management",
+      "server.discovery.advertise-management"
+    ],
+    [
+      "kv-store.disabled",
+      "server.kv-store.disabled"
+    ],
+    [
+      "kv-store.path",
+      "server.kv-store.path"
+    ],
+    [
+      "kv-store.thought-signature-ttl",
+      "server.kv-store.thought-signature-ttl"
+    ],
+    [
+      "commercial-mode",
+      "server.commercial-mode"
+    ],
+    [
+      "logging-to-file",
+      "observability.logs.logging-to-file"
+    ],
+    [
+      "logs-max-total-size-mb",
+      "observability.logs.logs-max-total-size-mb"
+    ],
+    [
+      "error-logs-max-files",
+      "observability.logs.error-logs-max-files"
+    ],
+    [
+      "usage-statistics-enabled",
+      "observability.usage.usage-statistics-enabled"
+    ],
+    [
+      "redis-usage-queue-retention-seconds",
+      "observability.usage.redis-usage-queue-retention-seconds"
+    ],
+    [
+      "disable-cooling",
+      "routing.cooldown.disable-cooling"
+    ],
+    [
+      "save-cooldown-status",
+      "routing.cooldown.save-cooldown-status"
+    ],
+    [
+      "transient-error-cooldown-seconds",
+      "routing.cooldown.transient-error-cooldown-seconds"
+    ],
+    [
+      "auth-auto-refresh-workers",
+      "oauth.auth-auto-refresh-workers"
+    ],
+    [
+      "request-retry",
+      "routing.retry.request-retry"
+    ],
+    [
+      "max-retry-credentials",
+      "routing.retry.max-retry-credentials"
+    ],
+    [
+      "max-retry-interval",
+      "routing.retry.max-retry-interval"
+    ],
+    [
+      "quota-exceeded.antigravity-credits",
+      "oauth.providers.antigravity.antigravity-credits"
+    ],
+    [
+      "ws-auth",
+      "oauth.providers.aistudio.ws-auth"
+    ],
+    [
+      "antigravity-signature-cache-enabled",
+      "oauth.providers.antigravity.signature-cache-enabled"
+    ],
+    [
+      "antigravity-signature-bypass-strict",
+      "oauth.providers.antigravity.signature-bypass-strict"
+    ],
+    [
+      "antigravity.refresh-mode",
+      "oauth.providers.antigravity.refresh-mode"
+    ],
+    [
+      "antigravity.refresh-lead",
+      "oauth.providers.antigravity.refresh-lead"
+    ],
+    [
+      "antigravity.gzip-request-min-bytes",
+      "oauth.providers.antigravity.gzip-request-min-bytes"
+    ],
+    [
+      "antigravity.preserve-stream-usage-metadata",
+      "oauth.providers.antigravity.preserve-stream-usage-metadata"
+    ],
+    [
+      "antigravity.user-agent-platform",
+      "oauth.providers.antigravity.user-agent-platform"
+    ],
+    [
+      "antigravity.strict-hub-envelope",
+      "oauth.providers.antigravity.strict-hub-envelope"
+    ],
+    [
+      "antigravity.sensitive-words",
+      "oauth.providers.antigravity.sensitive-words"
+    ],
+    [
+      "antigravity.sensitive-words-replace",
+      "oauth.providers.antigravity.sensitive-words-replace"
+    ],
+    [
+      "antigravity.sensitive-patterns-replace",
+      "oauth.providers.antigravity.sensitive-patterns-replace"
+    ],
+    [
+      "antigravity.connection-pool.reuse-within-turn",
+      "oauth.providers.antigravity.connection-pool.reuse-within-turn"
+    ],
+    [
+      "antigravity.connection-pool.share-with-probes",
+      "oauth.providers.antigravity.connection-pool.share-with-probes"
+    ],
+    [
+      "antigravity.connection-pool.enabled",
+      "oauth.providers.antigravity.connection-pool.enabled"
+    ],
+    [
+      "antigravity.connection-pool.idle-conn-timeout",
+      "oauth.providers.antigravity.connection-pool.idle-conn-timeout"
+    ],
+    [
+      "antigravity.connection-pool.max-idle-conns-per-host",
+      "oauth.providers.antigravity.connection-pool.max-idle-conns-per-host"
+    ],
+    [
+      "antigravity.tos-pause-window",
+      "oauth.providers.antigravity.tos-pause-window"
+    ],
+    [
+      "antigravity.aicode-endpoint-mode",
+      "oauth.providers.antigravity.aicode-endpoint-mode"
+    ],
+    [
+      "antigravity.skip-refresh-on-tos-violation",
+      "oauth.providers.antigravity.skip-refresh-on-tos-violation"
+    ],
+    [
+      "devin.model-level-cooling",
+      "oauth.providers.devin.model-level-cooling"
+    ],
+    [
+      "devin.sensitive-words",
+      "oauth.providers.devin.sensitive-words"
+    ],
+    [
+      "devin.sensitive-words-replace",
+      "oauth.providers.devin.sensitive-words-replace"
+    ],
+    [
+      "devin.sensitive-patterns-replace",
+      "oauth.providers.devin.sensitive-patterns-replace"
+    ],
+    [
+      "xai.inject-x-search",
+      "upstream.xai.inject-x-search"
+    ],
+    [
+      "codex.websocket-compression",
+      "upstream.codex.websocket-compression"
+    ],
+    [
+      "codex.upstream-request-compression",
+      "upstream.codex.upstream-request-compression"
+    ],
+    [
+      "codex.upstream-request-compression-min-bytes",
+      "upstream.codex.upstream-request-compression-min-bytes"
+    ],
+    [
+      "codex.disable-codex-cloaking",
+      "upstream.codex.disable-codex-cloaking"
+    ],
+    [
+      "codex.stream-bootstrap-buffering",
+      "upstream.codex.stream-bootstrap-buffering"
+    ],
+    [
+      "codex.stream-bootstrap-timeout",
+      "upstream.codex.stream-bootstrap-timeout"
+    ],
+    [
+      "codex.orphan-delegation-compatibility",
+      "upstream.codex.orphan-delegation-compatibility"
+    ],
+    [
+      "codex.model-level-cooling",
+      "upstream.codex.model-level-cooling"
+    ],
+    [
+      "codex.live-media-relay.enabled",
+      "oauth.providers.codex.live-media-relay.enabled"
+    ],
+    [
+      "codex.live-media-relay.max-sessions",
+      "oauth.providers.codex.live-media-relay.max-sessions"
+    ],
+    [
+      "codex.live-media-relay.disable-private-remote-ips",
+      "oauth.providers.codex.live-media-relay.disable-private-remote-ips"
+    ],
+    [
+      "codex.live-media-relay.public-ip",
+      "oauth.providers.codex.live-media-relay.public-ip"
+    ],
+    [
+      "codex.live-media-relay.udp-port-min",
+      "oauth.providers.codex.live-media-relay.udp-port-min"
+    ],
+    [
+      "codex.live-media-relay.udp-port-max",
+      "oauth.providers.codex.live-media-relay.udp-port-max"
+    ],
+    [
+      "codex.live-media-relay.ice-servers",
+      "oauth.providers.codex.live-media-relay.ice-servers"
+    ],
+    [
+      "codex.response-steering",
+      "upstream.codex.response-steering"
+    ],
+    [
+      "codex.signin-with-chatgpt-identifier",
+      "oauth.providers.codex.signin-with-chatgpt-identifier"
+    ],
+    [
+      "codex-header-defaults.user-agent",
+      "oauth.providers.codex.header-defaults.user-agent"
+    ],
+    [
+      "codex-header-defaults.beta-features",
+      "oauth.providers.codex.header-defaults.beta-features"
+    ],
+    [
+      "claude.model-level-cooling",
+      "upstream.claude.model-level-cooling"
+    ],
+    [
+      "claude.tool-search",
+      "upstream.claude.tool-search"
+    ],
+    [
+      "claude.server-side-fallback",
+      "upstream.claude.server-side-fallback"
+    ],
+    [
+      "claude.session-date-pin-days",
+      "upstream.claude.session-date-pin-days"
+    ],
+    [
+      "claude.oauth-include-create-api-key",
+      "oauth.providers.claude.oauth-include-create-api-key"
+    ],
+    [
+      "claude.cloak.entrypoint",
+      "upstream.claude.cloak.entrypoint"
+    ],
+    [
+      "claude.cloak.system-prompt-prefix",
+      "upstream.claude.cloak.system-prompt-prefix"
+    ],
+    [
+      "claude.cloak.system-prompt-prefix-file",
+      "upstream.claude.cloak.system-prompt-prefix-file"
+    ],
+    [
+      "claude-header-defaults.user-agent",
+      "upstream.claude.header-defaults.user-agent"
+    ],
+    [
+      "claude-header-defaults.package-version",
+      "upstream.claude.header-defaults.package-version"
+    ],
+    [
+      "claude-header-defaults.runtime-version",
+      "upstream.claude.header-defaults.runtime-version"
+    ],
+    [
+      "claude-header-defaults.os",
+      "upstream.claude.header-defaults.os"
+    ],
+    [
+      "claude-header-defaults.arch",
+      "upstream.claude.header-defaults.arch"
+    ],
+    [
+      "claude-header-defaults.timeout",
+      "upstream.claude.header-defaults.timeout"
+    ],
+    [
+      "claude-header-defaults.timezone",
+      "upstream.claude.header-defaults.timezone"
+    ],
+    [
+      "claude-header-defaults.stabilize-device-profile",
+      "upstream.claude.header-defaults.stabilize-device-profile"
+    ],
+    [
+      "claude-header-defaults.native-entrypoints",
+      "upstream.claude.header-defaults.native-entrypoints"
+    ],
+    [
+      "claude-header-defaults.anthropic-beta-strip",
+      "upstream.claude.header-defaults.anthropic-beta-strip"
+    ],
+    [
+      "claude-header-defaults.anthropic-beta-append",
+      "upstream.claude.header-defaults.anthropic-beta-append"
+    ],
+    [
+      "claude-header-defaults.inject-diagnostics",
+      "upstream.claude.header-defaults.inject-diagnostics"
+    ],
+    [
+      "claude-header-defaults.client-request-id",
+      "upstream.claude.header-defaults.client-request-id"
+    ],
+    [
+      "disable-claude-cloak-mode",
+      "upstream.claude.disable-claude-cloak-mode"
+    ],
+    [
+      "oauth-excluded-models",
+      "oauth.excluded-models"
+    ],
+    [
+      "oauth-model-alias",
+      "oauth.model-alias"
+    ],
+    [
+      "oauth-request-scoped-errors",
+      "oauth.request-scoped-errors"
+    ],
+    [
+      "oauth-settings",
+      "oauth.settings"
+    ],
+    [
+      "payload.default",
+      "requests.payload.default"
+    ],
+    [
+      "payload.default-raw",
+      "requests.payload.default-raw"
+    ],
+    [
+      "payload.override",
+      "requests.payload.override"
+    ],
+    [
+      "payload.override-raw",
+      "requests.payload.override-raw"
+    ],
+    [
+      "payload.replace",
+      "requests.payload.replace"
+    ],
+    [
+      "payload.filter",
+      "requests.payload.filter"
+    ]
+  ],
+  "schema": {
+    "fields": {
+      "antigravity": {
+        "fields": {
+          "aicode-endpoint-mode": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "connection-pool": {
+            "fields": {
+              "enabled": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": true
+              },
+              "idle-conn-timeout": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "max-idle-conns-per-host": {
+                "bits": 64,
+                "kind": "int",
+                "name": "int",
+                "pointer": true
+              },
+              "reuse-within-turn": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              },
+              "share-with-probes": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              }
+            },
+            "kind": "struct",
+            "name": "AntigravityConnectionPoolConfig",
+            "pointer": false
+          },
+          "gzip-request-min-bytes": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": true
+          },
+          "preserve-stream-usage-metadata": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "refresh-lead": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "refresh-mode": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "sensitive-patterns-replace": {
+            "element": {
+              "fields": {
+                "pattern": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "replacement": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "SensitivePatternRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "sensitive-words": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "sensitive-words-replace": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "map",
+            "pointer": false
+          },
+          "skip-refresh-on-tos-violation": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "strict-hub-envelope": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "tos-pause-window": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "user-agent-platform": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "AntigravityConfig",
+        "pointer": false
+      },
+      "antigravity-signature-bypass-strict": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": true
+      },
+      "antigravity-signature-cache-enabled": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": true
+      },
+      "api-keys": {
+        "element": {
+          "kind": "string",
+          "name": "string",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "auth-auto-refresh-workers": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "auth-dir": {
+        "kind": "string",
+        "name": "string",
+        "pointer": false
+      },
+      "claude": {
+        "fields": {
+          "cloak": {
+            "fields": {
+              "entrypoint": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "system-prompt-prefix": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "system-prompt-prefix-file": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              }
+            },
+            "kind": "struct",
+            "name": "ClaudeCloakDefaults",
+            "pointer": false
+          },
+          "model-level-cooling": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "oauth-include-create-api-key": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": true
+          },
+          "server-side-fallback": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "session-date-pin-days": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": true
+          },
+          "tool-search": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "ClaudeConfig",
+        "pointer": false
+      },
+      "claude-api-key": {
+        "element": {
+          "fields": {
+            "api-key": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "cloak": {
+              "fields": {
+                "cache-user-id": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "entrypoint": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "mode": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "sensitive-patterns-replace": {
+                  "element": {
+                    "fields": {
+                      "pattern": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "replacement": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "SensitivePatternRule",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "sensitive-words": {
+                  "element": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "sensitive-words-replace": {
+                  "element": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "kind": "map",
+                  "pointer": false
+                },
+                "strict-mode": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": false
+                },
+                "system-prompt-prefix": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "system-prompt-prefix-file": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "CloakConfig",
+              "pointer": true
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "excluded-models": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "experimental-cch-signing": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "fingerprint-profile": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "is-compat": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "max-context-length": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "ClaudeModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "native-tool-search": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "proxy-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "rebuild-mid-system-message": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "weight": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            }
+          },
+          "kind": "struct",
+          "name": "ClaudeKey",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "claude-code": {
+        "fields": {
+          "disable-cloaking-model-list": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "ClaudeCodeConfig",
+        "pointer": false
+      },
+      "claude-header-defaults": {
+        "fields": {
+          "anthropic-beta-append": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "anthropic-beta-strip": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "arch": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "client-request-id": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "inject-diagnostics": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": true
+          },
+          "native-entrypoints": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "os": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "package-version": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "runtime-version": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "stabilize-device-profile": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": true
+          },
+          "timeout": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "timezone": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "user-agent": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "ClaudeHeaderDefaults",
+        "pointer": false
+      },
+      "client": {
+        "fields": {
+          "claude": {
+            "fields": {
+              "show-codex-commentary": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              }
+            },
+            "kind": "struct",
+            "name": "ClaudeClientConfig",
+            "pointer": false
+          },
+          "codex": {
+            "fields": {
+              "enable-apply-patch": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              },
+              "optimize-multi-agent-v2": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              },
+              "web-search-result-cache": {
+                "fields": {
+                  "enabled": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "limit": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "ttl": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "CodexWebSearchResultCacheConfig",
+                "pointer": false
+              }
+            },
+            "kind": "struct",
+            "name": "CodexClientConfig",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "ClientConfig",
+        "pointer": false
+      },
+      "codex": {
+        "fields": {
+          "disable-codex-cloaking": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "live-media-relay": {
+            "fields": {
+              "disable-private-remote-ips": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              },
+              "enabled": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              },
+              "ice-servers": {
+                "element": {
+                  "fields": {
+                    "credential": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "urls": {
+                      "element": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "kind": "slice",
+                      "pointer": false
+                    },
+                    "username": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    }
+                  },
+                  "kind": "struct",
+                  "name": "CodexLiveICEServer",
+                  "pointer": false
+                },
+                "kind": "slice",
+                "pointer": false
+              },
+              "max-sessions": {
+                "bits": 64,
+                "kind": "int",
+                "name": "int",
+                "pointer": false
+              },
+              "public-ip": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "udp-port-max": {
+                "bits": 16,
+                "kind": "uint16",
+                "name": "uint16",
+                "pointer": false
+              },
+              "udp-port-min": {
+                "bits": 16,
+                "kind": "uint16",
+                "name": "uint16",
+                "pointer": false
+              }
+            },
+            "kind": "struct",
+            "name": "CodexLiveMediaRelayConfig",
+            "pointer": false
+          },
+          "model-level-cooling": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "orphan-delegation-compatibility": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "response-steering": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "signin-with-chatgpt-identifier": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "stream-bootstrap-buffering": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "stream-bootstrap-timeout": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "upstream-request-compression": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "upstream-request-compression-min-bytes": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "websocket-compression": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": true
+          }
+        },
+        "kind": "struct",
+        "name": "CodexConfig",
+        "pointer": false
+      },
+      "codex-api-key": {
+        "element": {
+          "fields": {
+            "alpha-search": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "api-key": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-codex-cloaking": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "excluded-models": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "is-compat": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "max-context-length": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "support-configuration-update": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "CodexModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "proxy-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "websockets": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "weight": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            }
+          },
+          "kind": "struct",
+          "name": "CodexKey",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "codex-header-defaults": {
+        "fields": {
+          "beta-features": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "user-agent": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "CodexHeaderDefaults",
+        "pointer": false
+      },
+      "commercial-mode": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "credential-concurrency": {
+        "fields": {
+          "busy-retry-max": {
+            "kind": "duration",
+            "pointer": false
+          },
+          "busy-retry-min": {
+            "kind": "duration",
+            "pointer": false
+          },
+          "cleanup-interval": {
+            "kind": "duration",
+            "pointer": false
+          },
+          "cpa-cancel-bound": {
+            "kind": "duration",
+            "pointer": false
+          },
+          "cpa-heartbeat-timeout": {
+            "kind": "duration",
+            "pointer": false
+          },
+          "lifecycle-config-revision": {
+            "bits": 64,
+            "kind": "int64",
+            "name": "int64",
+            "pointer": false
+          },
+          "max-limit": {
+            "bits": 64,
+            "kind": "int64",
+            "name": "int64",
+            "pointer": false
+          },
+          "observation-barrier-revision": {
+            "bits": 64,
+            "kind": "int64",
+            "name": "int64",
+            "pointer": false
+          },
+          "reclaim-grace": {
+            "kind": "duration",
+            "pointer": false
+          },
+          "release-flush-interval": {
+            "kind": "duration",
+            "pointer": false
+          },
+          "release-max-backoff": {
+            "kind": "duration",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "CredentialConcurrencyConfig",
+        "pointer": false
+      },
+      "credential-in-flight": {
+        "fields": {
+          "max-aggregate-groups": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "max-details": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "max-part-bytes": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "max-part-count": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "max-revision-bytes": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "max-string-bytes": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "snapshot-interval": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "staging-retention": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "stale-after": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "CredentialInFlightConfig",
+        "pointer": false
+      },
+      "debug": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "devin": {
+        "fields": {
+          "model-level-cooling": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "sensitive-patterns-replace": {
+            "element": {
+              "fields": {
+                "pattern": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "replacement": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "SensitivePatternRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "sensitive-words": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "sensitive-words-replace": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "map",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "DevinConfig",
+        "pointer": false
+      },
+      "disable-claude-cloak-mode": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "disable-cooling": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "disable-image-generation": {
+        "bits": 64,
+        "kind": "int",
+        "name": "DisableImageGenerationMode",
+        "pointer": false
+      },
+      "discovery": {
+        "fields": {
+          "advertise-management": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "auth-required": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": true
+          },
+          "enabled": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "interfaces": {
+            "fields": {
+              "exclude": {
+                "element": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "kind": "slice",
+                "pointer": false
+              },
+              "include": {
+                "element": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "kind": "slice",
+                "pointer": false
+              }
+            },
+            "kind": "struct",
+            "name": "DiscoveryInterfacesConfig",
+            "pointer": false
+          },
+          "service-name": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "service-type": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "subtypes": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "DiscoveryConfig",
+        "pointer": false
+      },
+      "error-logs-max-files": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "force-model-prefix": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "gemini-api-key": {
+        "element": {
+          "fields": {
+            "allow-vertex-signatures": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "api-key": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "excluded-models": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "is-compat": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "max-context-length": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "GeminiModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "proxy-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "weight": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            }
+          },
+          "kind": "struct",
+          "name": "GeminiKey",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "github-token": {
+        "kind": "string",
+        "name": "string",
+        "pointer": false
+      },
+      "gpt-image-2-base-model": {
+        "kind": "string",
+        "name": "string",
+        "pointer": false
+      },
+      "host": {
+        "kind": "string",
+        "name": "string",
+        "pointer": false
+      },
+      "interactions-api-key": {
+        "element": {
+          "fields": {
+            "allow-vertex-signatures": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "api-key": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "excluded-models": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "is-compat": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "max-context-length": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "GeminiModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "proxy-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "weight": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            }
+          },
+          "kind": "struct",
+          "name": "GeminiKey",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "kv-store": {
+        "fields": {
+          "disabled": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "path": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "thought-signature-ttl": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "KVStoreConfig",
+        "pointer": false
+      },
+      "logging-to-file": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "logs-max-total-size-mb": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "max-request-body-bytes": {
+        "bits": 64,
+        "kind": "int64",
+        "name": "int64",
+        "pointer": false
+      },
+      "max-retry-credentials": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "max-retry-interval": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "meta-api-key": {
+        "element": {
+          "fields": {
+            "alpha-search": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "api-key": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-codex-cloaking": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "excluded-models": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "is-compat": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "max-context-length": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "support-configuration-update": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "CodexModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "proxy-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "websockets": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "weight": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            }
+          },
+          "kind": "struct",
+          "name": "CodexKey",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "models": {
+        "fields": {
+          "catalog": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "codex-catalog": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "devin-catalog": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "CatalogSources",
+        "pointer": false
+      },
+      "nonstream-keepalive-interval": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "oauth-excluded-models": {
+        "element": {
+          "element": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "kind": "slice",
+          "pointer": false
+        },
+        "kind": "map",
+        "pointer": false
+      },
+      "oauth-model-alias": {
+        "element": {
+          "element": {
+            "fields": {
+              "alias": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "display-name": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "force-mapping": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              },
+              "fork": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": false
+              },
+              "name": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "openapi": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": true
+              }
+            },
+            "kind": "struct",
+            "name": "OAuthModelAlias",
+            "pointer": false
+          },
+          "kind": "slice",
+          "pointer": false
+        },
+        "kind": "map",
+        "pointer": false
+      },
+      "oauth-request-scoped-errors": {
+        "element": {
+          "element": {
+            "fields": {
+              "action": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "match": {
+                "element": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "kind": "slice",
+                "pointer": false
+              },
+              "match-regexr": {
+                "element": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "kind": "slice",
+                "pointer": false
+              },
+              "status": {
+                "bits": 64,
+                "kind": "int",
+                "name": "int",
+                "pointer": false
+              }
+            },
+            "kind": "struct",
+            "name": "RequestScopedErrorRule",
+            "pointer": false
+          },
+          "kind": "slice",
+          "pointer": false
+        },
+        "kind": "map",
+        "pointer": false
+      },
+      "oauth-settings": {
+        "element": {
+          "element": {
+            "fields": {
+              "alias": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "max-context-length": {
+                "bits": 64,
+                "kind": "int",
+                "name": "int",
+                "pointer": false
+              },
+              "name": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "openapi": {
+                "kind": "bool",
+                "name": "bool",
+                "pointer": true
+              }
+            },
+            "kind": "struct",
+            "name": "OAuthModelSetting",
+            "pointer": false
+          },
+          "kind": "slice",
+          "pointer": false
+        },
+        "kind": "map",
+        "pointer": false
+      },
+      "openai-compatibility": {
+        "element": {
+          "fields": {
+            "api-key-entries": {
+              "element": {
+                "fields": {
+                  "api-key": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "connection-pool": {
+                    "fields": {
+                      "enabled": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": true
+                      },
+                      "idle-conn-timeout": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "max-idle-conns-per-host": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": true
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ProxyConnectionPoolConfig",
+                    "pointer": true
+                  },
+                  "proxy-url": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "weight": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "OpenAICompatibilityAPIKey",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "disabled": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "image": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "input-modalities": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "is-compat": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "max-context-length": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "output-modalities": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  },
+                  "use-max-completion-tokens": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "OpenAICompatibilityModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "name": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "support-prompt-cache-key": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            }
+          },
+          "kind": "struct",
+          "name": "OpenAICompatibility",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "passthrough-headers": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "payload": {
+        "fields": {
+          "default": {
+            "element": {
+              "fields": {
+                "models": {
+                  "element": {
+                    "fields": {
+                      "exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "from-protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "headers": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "map",
+                        "pointer": false
+                      },
+                      "match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "name": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "not-exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "not-match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "PayloadModelRule",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "params": {
+                  "element": {
+                    "kind": "interface",
+                    "pointer": false
+                  },
+                  "kind": "map",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "PayloadRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "default-raw": {
+            "element": {
+              "fields": {
+                "models": {
+                  "element": {
+                    "fields": {
+                      "exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "from-protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "headers": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "map",
+                        "pointer": false
+                      },
+                      "match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "name": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "not-exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "not-match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "PayloadModelRule",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "params": {
+                  "element": {
+                    "kind": "interface",
+                    "pointer": false
+                  },
+                  "kind": "map",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "PayloadRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "filter": {
+            "element": {
+              "fields": {
+                "models": {
+                  "element": {
+                    "fields": {
+                      "exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "from-protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "headers": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "map",
+                        "pointer": false
+                      },
+                      "match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "name": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "not-exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "not-match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "PayloadModelRule",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "params": {
+                  "element": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "PayloadFilterRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "override": {
+            "element": {
+              "fields": {
+                "models": {
+                  "element": {
+                    "fields": {
+                      "exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "from-protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "headers": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "map",
+                        "pointer": false
+                      },
+                      "match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "name": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "not-exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "not-match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "PayloadModelRule",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "params": {
+                  "element": {
+                    "kind": "interface",
+                    "pointer": false
+                  },
+                  "kind": "map",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "PayloadRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "override-raw": {
+            "element": {
+              "fields": {
+                "models": {
+                  "element": {
+                    "fields": {
+                      "exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "from-protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "headers": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "map",
+                        "pointer": false
+                      },
+                      "match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "name": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "not-exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "not-match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "PayloadModelRule",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "params": {
+                  "element": {
+                    "kind": "interface",
+                    "pointer": false
+                  },
+                  "kind": "map",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "PayloadRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "replace": {
+            "element": {
+              "fields": {
+                "models": {
+                  "element": {
+                    "fields": {
+                      "exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "from-protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "headers": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "map",
+                        "pointer": false
+                      },
+                      "match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "name": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "not-exist": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "not-match": {
+                        "element": {
+                          "element": {
+                            "kind": "interface",
+                            "pointer": false
+                          },
+                          "kind": "map",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "protocol": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "PayloadModelRule",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "replacements": {
+                  "element": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "map",
+                    "name": "PayloadReplacement",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "target": {
+                  "fields": {
+                    "all": {
+                      "kind": "bool",
+                      "name": "bool",
+                      "pointer": false
+                    },
+                    "paths": {
+                      "element": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "kind": "slice",
+                      "pointer": false
+                    },
+                    "positions": {
+                      "element": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "kind": "slice",
+                      "pointer": false
+                    },
+                    "role": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    }
+                  },
+                  "kind": "struct",
+                  "name": "PayloadReplaceTarget",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "PayloadReplaceRule",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "PayloadConfig",
+        "pointer": false
+      },
+      "plugins": {
+        "fields": {
+          "auth-revision": {
+            "bits": 64,
+            "kind": "int64",
+            "name": "int64",
+            "pointer": false
+          },
+          "configs": {
+            "element": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "priority": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "PluginInstanceConfig",
+              "pointer": false
+            },
+            "kind": "map",
+            "pointer": false
+          },
+          "dir": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "enabled": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "store-auth": {
+            "element": {
+              "fields": {
+                "allow-insecure": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": false
+                },
+                "apply-to": {
+                  "element": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "kind": "slice",
+                  "pointer": false
+                },
+                "header-name": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "header-value-env": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "match": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "password-env": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "token-env": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "type": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "username-env": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                }
+              },
+              "kind": "struct",
+              "name": "AuthConfig",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "store-sources": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "PluginsConfig",
+        "pointer": false
+      },
+      "port": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "pprof": {
+        "fields": {
+          "addr": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "enable": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "PprofConfig",
+        "pointer": false
+      },
+      "proxy-url": {
+        "kind": "string",
+        "name": "string",
+        "pointer": false
+      },
+      "quota-exceeded": {
+        "fields": {
+          "antigravity-credits": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "switch-preview-model": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "switch-project": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "QuotaExceeded",
+        "pointer": false
+      },
+      "redis-usage-queue-retention-seconds": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "remote-management": {
+        "fields": {
+          "allow-remote": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "base-url": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "disable-auto-update-panel": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "disable-control-panel": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "panel-github-repository": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "secret-key": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "RemoteManagement",
+        "pointer": false
+      },
+      "request-log": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "request-retry": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "response-compression": {
+        "fields": {
+          "enabled": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": true
+          },
+          "min-bytes": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "ResponseCompressionConfig",
+        "pointer": false
+      },
+      "routing": {
+        "fields": {
+          "session-affinity": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "session-affinity-rebind-on": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "session-affinity-rebind-on-models": {
+            "element": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "kind": "slice",
+            "pointer": false
+          },
+          "session-affinity-subagents": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": true
+          },
+          "session-affinity-ttl": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "strategy": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "RoutingConfig",
+        "pointer": false
+      },
+      "save-cooldown-status": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "shutdown-timeout": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "streaming": {
+        "fields": {
+          "bootstrap-retries": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "keepalive-seconds": {
+            "bits": 64,
+            "kind": "int",
+            "name": "int",
+            "pointer": false
+          },
+          "send-keepalive-before-ft": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "StreamingConfig",
+        "pointer": false
+      },
+      "tls": {
+        "fields": {
+          "cert": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          },
+          "enable": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          },
+          "key": {
+            "kind": "string",
+            "name": "string",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "TLSConfig",
+        "pointer": false
+      },
+      "tls-handshake-timeout-seconds": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "transient-error-cooldown-seconds": {
+        "bits": 64,
+        "kind": "int",
+        "name": "int",
+        "pointer": false
+      },
+      "trusted-proxies": {
+        "element": {
+          "kind": "string",
+          "name": "string",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "usage-statistics-enabled": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "vertex-api-key": {
+        "element": {
+          "fields": {
+            "api-key": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "excluded-models": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "interactions": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "openapi": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": true
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "VertexCompatModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "openapi": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "openapi-location": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "proxy-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "weight": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            }
+          },
+          "kind": "struct",
+          "name": "VertexCompatKey",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      },
+      "video-result-auth-cache-ttl": {
+        "kind": "string",
+        "name": "string",
+        "pointer": false
+      },
+      "ws-auth": {
+        "kind": "bool",
+        "name": "bool",
+        "pointer": false
+      },
+      "xai": {
+        "fields": {
+          "inject-x-search": {
+            "kind": "bool",
+            "name": "bool",
+            "pointer": false
+          }
+        },
+        "kind": "struct",
+        "name": "XAIConfig",
+        "pointer": false
+      },
+      "xai-api-key": {
+        "element": {
+          "fields": {
+            "alpha-search": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "api-key": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "base-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "connection-pool": {
+              "fields": {
+                "enabled": {
+                  "kind": "bool",
+                  "name": "bool",
+                  "pointer": true
+                },
+                "idle-conn-timeout": {
+                  "kind": "string",
+                  "name": "string",
+                  "pointer": false
+                },
+                "max-idle-conns-per-host": {
+                  "bits": 64,
+                  "kind": "int",
+                  "name": "int",
+                  "pointer": true
+                }
+              },
+              "kind": "struct",
+              "name": "ProxyConnectionPoolConfig",
+              "pointer": true
+            },
+            "disable-codex-cloaking": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "disable-cooling": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": true
+            },
+            "excluded-models": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "headers": {
+              "element": {
+                "kind": "string",
+                "name": "string",
+                "pointer": false
+              },
+              "kind": "map",
+              "pointer": false
+            },
+            "models": {
+              "element": {
+                "fields": {
+                  "alias": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "display-name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "force-mapping": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "is-compat": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "max-context-length": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  },
+                  "name": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "support-configuration-update": {
+                    "kind": "bool",
+                    "name": "bool",
+                    "pointer": false
+                  },
+                  "thinking": {
+                    "fields": {
+                      "disable-type": {
+                        "kind": "string",
+                        "name": "string",
+                        "pointer": false
+                      },
+                      "dynamic-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      },
+                      "levels": {
+                        "element": {
+                          "kind": "string",
+                          "name": "string",
+                          "pointer": false
+                        },
+                        "kind": "slice",
+                        "pointer": false
+                      },
+                      "max": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "min": {
+                        "bits": 64,
+                        "kind": "int",
+                        "name": "int",
+                        "pointer": false
+                      },
+                      "zero-allowed": {
+                        "kind": "bool",
+                        "name": "bool",
+                        "pointer": false
+                      }
+                    },
+                    "kind": "struct",
+                    "name": "ThinkingSupport",
+                    "pointer": true
+                  }
+                },
+                "kind": "struct",
+                "name": "CodexModel",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "prefix": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "priority": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": false
+            },
+            "proxy-url": {
+              "kind": "string",
+              "name": "string",
+              "pointer": false
+            },
+            "request-retry": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            },
+            "request-scoped-errors": {
+              "element": {
+                "fields": {
+                  "action": {
+                    "kind": "string",
+                    "name": "string",
+                    "pointer": false
+                  },
+                  "match": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "match-regexr": {
+                    "element": {
+                      "kind": "string",
+                      "name": "string",
+                      "pointer": false
+                    },
+                    "kind": "slice",
+                    "pointer": false
+                  },
+                  "status": {
+                    "bits": 64,
+                    "kind": "int",
+                    "name": "int",
+                    "pointer": false
+                  }
+                },
+                "kind": "struct",
+                "name": "RequestScopedErrorRule",
+                "pointer": false
+              },
+              "kind": "slice",
+              "pointer": false
+            },
+            "websockets": {
+              "kind": "bool",
+              "name": "bool",
+              "pointer": false
+            },
+            "weight": {
+              "bits": 64,
+              "kind": "int",
+              "name": "int",
+              "pointer": true
+            }
+          },
+          "kind": "struct",
+          "name": "CodexKey",
+          "pointer": false
+        },
+        "kind": "slice",
+        "pointer": false
+      }
+    },
+    "kind": "struct",
+    "name": "Config",
+    "pointer": false
+  },
+  "shared": [
+    [
+      "oauth.providers.claude.header-defaults",
+      "upstream.claude.header-defaults"
+    ],
+    [
+      "oauth.providers.claude.claude-code",
+      "upstream.claude"
+    ],
+    [
+      "oauth.providers.claude",
+      "upstream.claude"
+    ],
+    [
+      "oauth.providers.xai",
+      "upstream.xai"
+    ]
+  ],
+  "source": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

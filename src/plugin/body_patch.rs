@@ -30,11 +30,12 @@ pub fn apply_body_patch(body: Bytes, response: &[u8]) -> Result<Bytes, PluginErr
         #[serde(default)]
         edits: Vec<Edit>,
     }
-    let response: Response =
+    let mut response: Response =
         serde_json::from_value(envelope.result.unwrap_or_else(|| serde_json::json!({})))?;
     if response.edits.is_empty() {
         return Ok(body);
     }
+    response.edits.sort_by_key(|edit| (edit.start, edit.end));
     let mut edits = Vec::with_capacity(response.edits.len());
     let mut previous_end = 0;
     let mut length = body.len();
@@ -80,6 +81,6 @@ mod tests {
         let input = Bytes::from_static(br#"{"x":1}"#);
         let output = apply_body_patch(input.clone(), br#"{"ok":true,"result":{"edits":[{"start":5,"end":6,"replacement":"2","replacement_bytes":"Mw=="}]}}"#).unwrap();
         assert_eq!(output, br#"{"x":3}"#.as_slice());
-        assert!(apply_body_patch(input, br#"{"ok":true,"result":{"edits":[{"start":5,"end":6,"replacement":"2"},{"start":4,"end":5}]}}"#).is_err());
+        assert!(apply_body_patch(input, br#"{"ok":true,"result":{"edits":[{"start":5,"end":6,"replacement":"2"},{"start":4,"end":6}]}}"#).is_err());
     }
 }

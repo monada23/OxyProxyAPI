@@ -1,0 +1,91 @@
+{
+  "requests": [
+    {
+      "model": "grok-4.6",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "hello"
+        }
+      ],
+      "store": true,
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "instructions": "",
+      "prompt_cache_key": "xai-oracle",
+      "type": "response.create"
+    },
+    {
+      "model": "grok-4.6",
+      "input": [
+        {
+          "type": "message",
+          "role": "user",
+          "content": "next"
+        }
+      ],
+      "store": true,
+      "include": [
+        "reasoning.encrypted_content"
+      ],
+      "prompt_cache_key": "xai-oracle",
+      "previous_response_id": "reused",
+      "type": "response.create"
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "turns": [
+    [
+      {
+        "type": "response.completed",
+        "response": {
+          "id": "reused",
+          "object": "response",
+          "created_at": 0,
+          "status": "completed",
+          "model": "grok-4.6",
+          "output": [],
+          "usage": {
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "total_tokens": 2,
+            "cost_in_usd_ticks": 101,
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "input_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        }
+      }
+    ],
+    [
+      {
+        "response": {
+          "created_at": 0,
+          "id": "reused-xai-1",
+          "model": "grok-4.6",
+          "object": "response",
+          "output": [],
+          "status": "completed",
+          "usage": {
+            "cost_in_usd_ticks": 101,
+            "input_tokens": 1,
+            "input_tokens_details": {
+              "cached_tokens": 0
+            },
+            "output_tokens": 1,
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "total_tokens": 2
+          }
+        },
+        "type": "response.completed"
+      }
+    ]
+  ]
+}

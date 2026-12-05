@@ -1,0 +1,323 @@
+{
+  "cases": [
+    {
+      "body": "{}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/transcription_sessions",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime transcription-only sessions are not supported by the ChatGPT/Codex OAuth upstream",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "{}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/translations",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime translation sessions are not supported by the ChatGPT/Codex OAuth upstream",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "",
+      "cache_control": "",
+      "location": "",
+      "method": "GET",
+      "path": "/v1/realtime/translations",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime translation sessions are not supported by the ChatGPT/Codex OAuth upstream",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "{}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/translations/client_secrets",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime translation sessions are not supported by the ChatGPT/Codex OAuth upstream",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "{}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/calls/call-123/accept",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime SIP accept are not supported by the ChatGPT/Codex OAuth upstream",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "{}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/calls/call-123/reject",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime SIP reject are not supported by the ChatGPT/Codex OAuth upstream",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "{}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/calls/call-123/refer",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime SIP refer are not supported by the ChatGPT/Codex OAuth upstream",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "{}",
+      "cache_control": "no-store",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/client_secrets",
+      "response": {
+        "expires_at": 0,
+        "session": {
+          "expires_at": 0,
+          "id": "sess_\u003crandom\u003e",
+          "model": "gpt-realtime",
+          "object": "realtime.session",
+          "type": "realtime"
+        },
+        "value": "ek_\u003crandom\u003e"
+      },
+      "status": 200,
+      "upgrade": ""
+    },
+    {
+      "body": "{\"session\":{\"model\":\"gpt-realtime\",\"voice\":\"alloy\"},\"expires_after\":{\"anchor\":\"created_at\",\"seconds\":10}}",
+      "cache_control": "no-store",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/client_secrets",
+      "response": {
+        "expires_at": 0,
+        "session": {
+          "expires_at": 0,
+          "id": "sess_\u003crandom\u003e",
+          "model": "gpt-realtime",
+          "object": "realtime.session",
+          "type": "realtime",
+          "voice": "alloy"
+        },
+        "value": "ek_\u003crandom\u003e"
+      },
+      "status": 200,
+      "upgrade": ""
+    },
+    {
+      "body": "{\"session\":{\"type\":\"transcription\"}}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/client_secrets",
+      "response": {
+        "error": {
+          "code": "realtime_capability_not_supported",
+          "message": "Realtime session type is not supported by the Codex OAuth upstream: \"transcription\"",
+          "param": null,
+          "type": "not_supported_error"
+        }
+      },
+      "status": 501,
+      "upgrade": ""
+    },
+    {
+      "body": "{\"session\":[]}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/client_secrets",
+      "response": {
+        "error": {
+          "code": "invalid_session",
+          "message": "session must be a valid JSON object",
+          "param": null,
+          "type": "invalid_request_error"
+        }
+      },
+      "status": 400,
+      "upgrade": ""
+    },
+    {
+      "body": "{\"expires_after\":{\"seconds\":9}}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/client_secrets",
+      "response": {
+        "error": {
+          "code": "invalid_expires_after",
+          "message": "expires_after.seconds must be between 10 and 7200",
+          "param": null,
+          "type": "invalid_request_error"
+        }
+      },
+      "status": 400,
+      "upgrade": ""
+    },
+    {
+      "body": "{\"expires_after\":{\"anchor\":\"other\",\"seconds\":60}}",
+      "cache_control": "",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/client_secrets",
+      "response": {
+        "error": {
+          "code": "invalid_expires_after",
+          "message": "expires_after.anchor must be created_at",
+          "param": null,
+          "type": "invalid_request_error"
+        }
+      },
+      "status": 400,
+      "upgrade": ""
+    },
+    {
+      "body": "{\"model\":\"gpt-realtime\",\"voice\":\"alloy\"}",
+      "cache_control": "no-store",
+      "location": "",
+      "method": "POST",
+      "path": "/v1/realtime/sessions",
+      "response": {
+        "client_secret": {
+          "expires_at": 0,
+          "value": "ek_\u003crandom\u003e"
+        },
+        "expires_at": 0,
+        "id": "sess_\u003crandom\u003e",
+        "model": "gpt-realtime",
+        "object": "realtime.session",
+        "type": "realtime",
+        "voice": "alloy"
+      },
+      "status": 200,
+      "upgrade": ""
+    },
+    {
+      "body": "{\"sdp\":\"v=0\\r\\ns=real-offer\\r\\n\",\"session\":{\"model\":\"gpt-realtime\",\"voice\":\"alloy\"}}",
+      "cache_control": "",
+      "location": "/v1/realtime/calls/call-123",
+      "method": "POST",
+      "path": "/v1/realtime/calls",
+      "response": {
+        "raw": "v=0\r\ns=answer\r\n"
+      },
+      "status": 201,
+      "upgrade": "",
+      "upstream_payload": {
+        "sdp": "v=0\r\ns=real-offer\r\n",
+        "session": {
+          "model": "gpt-live-1-codex",
+          "voice": "alloy"
+        }
+      }
+    },
+    {
+      "body": "{\"sdp\":\"v=0\\r\\ns=real-offer\\r\\n\",\"session\":{\"model\":\"gpt-realtime\",\"voice\":\"alloy\"}}",
+      "cache_control": "",
+      "location": "/v1/live/call-123",
+      "method": "POST",
+      "path": "/v1/live",
+      "response": {
+        "raw": "v=0\r\ns=answer\r\n"
+      },
+      "status": 201,
+      "upgrade": "",
+      "upstream_payload": {
+        "sdp": "v=0\r\ns=real-offer\r\n",
+        "session": {
+          "model": "gpt-live-1-codex",
+          "voice": "alloy"
+        }
+      }
+    },
+    {
+      "body": "{\"sdp\":\"v=0\\r\\ns=real-offer\\r\\n\",\"session\":{\"model\":\"gpt-realtime\",\"voice\":\"alloy\"}}",
+      "cache_control": "",
+      "location": "/v1/realtime/calls/call-123",
+      "method": "POST",
+      "path": "/v1/realtime",
+      "response": {
+        "raw": "v=0\r\ns=answer\r\n"
+      },
+      "status": 201,
+      "upgrade": "",
+      "upstream_payload": {
+        "sdp": "v=0\r\ns=real-offer\r\n",
+        "session": {
+          "model": "gpt-live-1-codex",
+          "voice": "alloy"
+        }
+      }
+    },
+    {
+      "body": "",
+      "cache_control": "",
+      "location": "",
+      "method": "GET",
+      "path": "/v1/live/call-123",
+      "response": {
+        "error": "WebSocket upgrade required"
+      },
+      "status": 426,
+      "upgrade": "websocket"
+    }
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

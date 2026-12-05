@@ -615,6 +615,32 @@ impl PrefixMatcher {
             ttl
         };
     }
+    pub(super) fn session_bindings<'a>(
+        &'a self,
+        model: &'a str,
+        caller_scope: &'a str,
+        session: &'a str,
+        now: Instant,
+    ) -> impl Iterator<Item = &'a Arc<str>> {
+        self.namespaces
+            .iter()
+            .filter(move |(namespace, _)| {
+                namespace
+                    .strip_prefix("lcp:v1::")
+                    .and_then(|rest| rest.split_once("::"))
+                    .and_then(|(_, rest)| rest.rsplit_once("::"))
+                    .is_some_and(|(key, caller)| {
+                        (key == "*" || key == model) && caller == caller_scope
+                    })
+            })
+            .flat_map(|(_, namespace)| namespace.groups.values())
+            .filter(move |group| {
+                group.expires > now
+                    && (group.matched.session_id.as_ref() == session
+                        || group.matched.bound_session_id.as_ref() == session)
+            })
+            .map(|group| &group.matched.credential_id)
+    }
     pub fn prepare(turns: &[CanonicalTurn]) -> (Vec<String>, usize, Vec<String>, String) {
         let minimum = turns
             .iter()
@@ -682,7 +708,7 @@ impl PrefixMatcher {
         matched.generation = self.generation;
         Some(matched)
     }
-    fn find(
+    pub(super) fn find(
         &self,
         namespace: &str,
         fingerprints: &[String],
@@ -1019,7 +1045,7 @@ impl PrefixMatcher {
             self.namespaces.remove(namespace);
         }
     }
-    pub fn invalidate(&mut self, identity: &str) {
+    pub fn invalidate(&mut self, identity: &str) -> usize {
         self.generation += 1;
         if let Some(old) = self.released.insert(Arc::from(identity), self.generation) {
             self.released_order.remove(&old);
@@ -1038,16 +1064,27 @@ impl PrefixMatcher {
             .flat_map(|(namespace, ns)| {
                 ns.groups
                     .iter()
-                    .filter(|(_, g)| {
-                        g.matched.credential_id.as_ref() == identity
-                            || g.matched.session_id.as_ref() == identity
+                    .filter(|(_, group)| {
+                        group.matched.credential_id.as_ref() == identity
+                            || group.matched.session_id.as_ref() == identity
+                            || group.matched.bound_session_id.as_ref() == identity
                     })
                     .map(|(id, _)| (Arc::clone(namespace), *id))
             })
             .collect();
-        for (ns, id) in remove {
-            self.remove_group(&ns, id);
+        let removed = remove.len();
+        for (namespace, id) in remove {
+            self.remove_group(&namespace, id);
         }
+        removed
+    }
+    pub fn invalidate_sessions(&mut self, identities: &[String]) -> usize {
+        let mut seen = HashSet::with_capacity(identities.len());
+        identities
+            .iter()
+            .filter(|identity| seen.insert(identity.as_str()))
+            .map(|identity| self.invalidate(identity))
+            .sum()
     }
 }
 fn is_ancestor(ns: &Namespace, ancestor: &str, descendant: &str) -> bool {

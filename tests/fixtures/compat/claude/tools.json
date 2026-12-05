@@ -1,0 +1,866 @@
+[
+  {
+    "name": "custom",
+    "request": {
+      "model": "claude",
+      "tools": [
+        {
+          "type": "custom",
+          "name": "write"
+        }
+      ],
+      "input": "hi"
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "metadata": {
+        "user_id": "2b35ba29f7cec38e9220a584fafaa8f9eb2a8d01350e9d1c3653ae728471c5bb"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "write",
+          "description": "",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "input"
+            ]
+          }
+        }
+      ]
+    },
+    "message": {
+      "id": "msg_test",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call_1",
+          "name": "write",
+          "input": {
+            "input": "hello"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 3,
+        "output_tokens": 4
+      }
+    },
+    "nonstream": {
+      "id": "msg_test",
+      "object": "response",
+      "created_at": 1796305086,
+      "status": "completed",
+      "background": false,
+      "error": null,
+      "incomplete_details": null,
+      "output": [
+        {
+          "id": "ctc_call_1",
+          "type": "custom_tool_call",
+          "status": "completed",
+          "input": "hello",
+          "call_id": "call_1",
+          "name": "write"
+        }
+      ],
+      "usage": {
+        "input_tokens": 3,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 4,
+        "output_tokens_details": {},
+        "total_tokens": 7
+      },
+      "model": "claude",
+      "tools": [
+        {
+          "name": "write",
+          "type": "custom"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "tool_use",
+          "id": "call_1",
+          "name": "write",
+          "input": {}
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"input\":\"hello\"}"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_call_1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "call_1",
+            "name": "write"
+          }
+        }
+      ],
+      null,
+      null,
+      null,
+      [
+        {
+          "type": "response.custom_tool_call_input.done",
+          "sequence_number": 4,
+          "item_id": "ctc_call_1",
+          "output_index": 0,
+          "input": "hello"
+        },
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 5,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_call_1",
+            "type": "custom_tool_call",
+            "status": "completed",
+            "input": "hello",
+            "call_id": "call_1",
+            "name": "write"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 6,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "completed",
+            "background": false,
+            "error": null,
+            "model": "claude",
+            "tools": [
+              {
+                "name": "write",
+                "type": "custom"
+              }
+            ],
+            "output": [
+              {
+                "id": "ctc_call_1",
+                "type": "custom_tool_call",
+                "status": "completed",
+                "input": "hello",
+                "call_id": "call_1",
+                "name": "write"
+              }
+            ],
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 4,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 7
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "patch",
+    "request": {
+      "model": "claude",
+      "tools": [
+        {
+          "type": "custom",
+          "name": "apply_patch"
+        }
+      ],
+      "input": "hi"
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ],
+      "metadata": {
+        "user_id": "2b35ba29f7cec38e9220a584fafaa8f9eb2a8d01350e9d1c3653ae728471c5bb"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "apply_patch",
+          "description": "Call this function with a JSON object whose input field contains the complete patch text.\nUse the Codex apply_patch format, not a conventional git unified diff.\nStart with *** Begin Patch and end with *** End Patch.\nUse *** Add File: path, *** Delete File: path, or *** Update File: path.\nEvery added-file content line starts with +.\nFor updates, use @@; context lines start with one space, removed lines with -, and added lines with +.\nUse *** Move to: path for a rename and *** End of File when required by the patch grammar.\nExample input:\n*** Begin Patch\n*** Update File: src/main.go\n@@\n-old\n+new\n*** End Patch",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "input": {
+                "type": "string",
+                "description": "The complete apply_patch patch text."
+              }
+            },
+            "required": [
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "message": {
+      "id": "msg_test",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call_1",
+          "name": "apply_patch",
+          "input": {
+            "input": "*** Begin Patch\n*** End Patch"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 3,
+        "output_tokens": 4
+      }
+    },
+    "nonstream": {
+      "id": "msg_test",
+      "object": "response",
+      "created_at": 1796305086,
+      "status": "completed",
+      "background": false,
+      "error": null,
+      "incomplete_details": null,
+      "output": [
+        {
+          "id": "ctc_call_1",
+          "type": "custom_tool_call",
+          "status": "completed",
+          "input": "*** Begin Patch\n*** End Patch",
+          "call_id": "call_1",
+          "name": "apply_patch"
+        }
+      ],
+      "usage": {
+        "input_tokens": 3,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 4,
+        "output_tokens_details": {},
+        "total_tokens": 7
+      },
+      "model": "claude",
+      "tools": [
+        {
+          "name": "apply_patch",
+          "type": "custom"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "tool_use",
+          "id": "call_1",
+          "name": "apply_patch",
+          "input": {}
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"input\":\"*** Begin Patch\\n*** End Patch\"}"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_call_1",
+            "type": "custom_tool_call",
+            "status": "in_progress",
+            "input": "",
+            "call_id": "call_1",
+            "name": "apply_patch"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.custom_tool_call_input.delta",
+          "item_id": "ctc_call_1",
+          "call_id": "call_1",
+          "output_index": 0,
+          "sequence_number": 4,
+          "delta": "*** Begin Patch\n*** End Patch"
+        }
+      ],
+      null,
+      null,
+      [
+        {
+          "type": "response.custom_tool_call_input.done",
+          "item_id": "ctc_call_1",
+          "call_id": "call_1",
+          "output_index": 0,
+          "sequence_number": 5,
+          "input": "*** Begin Patch\n*** End Patch"
+        },
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 6,
+          "output_index": 0,
+          "item": {
+            "id": "ctc_call_1",
+            "type": "custom_tool_call",
+            "status": "completed",
+            "input": "*** Begin Patch\n*** End Patch",
+            "call_id": "call_1",
+            "name": "apply_patch"
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 7,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "completed",
+            "background": false,
+            "error": null,
+            "model": "claude",
+            "tools": [
+              {
+                "name": "apply_patch",
+                "type": "custom"
+              }
+            ],
+            "output": [
+              {
+                "id": "ctc_call_1",
+                "type": "custom_tool_call",
+                "status": "completed",
+                "input": "*** Begin Patch\n*** End Patch",
+                "call_id": "call_1",
+                "name": "apply_patch"
+              }
+            ],
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 4,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 7
+            }
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "search",
+    "request": {
+      "model": "claude",
+      "tools": [
+        {
+          "type": "tool_search",
+          "execution": "client"
+        },
+        {
+          "type": "function",
+          "name": "hidden",
+          "defer_loading": true
+        }
+      ],
+      "input": [
+        {
+          "type": "tool_search_call",
+          "execution": "client",
+          "call_id": "search_1",
+          "arguments": {
+            "query": "lookup"
+          }
+        },
+        {
+          "type": "tool_search_output",
+          "call_id": "search_1",
+          "tools": [
+            {
+              "type": "function",
+              "name": "lookup",
+              "parameters": {
+                "type": "object"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "translated": {
+      "model": "claude",
+      "max_tokens": 32000,
+      "messages": [
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "search_1",
+              "name": "tool_search",
+              "input": {
+                "query": "lookup"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "search_1",
+              "content": [
+                {
+                  "type": "tool_reference",
+                  "tool_name": "lookup"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "user_id": "f03dda95431c8ab9349456f7ac2bb2d94f2cb11e3e4f4f0486d9782f0f0a2bf3"
+      },
+      "stream": true,
+      "tools": [
+        {
+          "name": "tool_search",
+          "description": "",
+          "input_schema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string",
+                "description": "Search query for deferred tools."
+              },
+              "limit": {
+                "type": "number",
+                "description": "Maximum number of tools to return."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "tool_search_deferred_anchor",
+          "description": "Placeholder that is never loaded; tool search returns the real tools.",
+          "input_schema": {
+            "type": "object",
+            "properties": {}
+          },
+          "defer_loading": true
+        },
+        {
+          "name": "lookup",
+          "description": "",
+          "input_schema": {
+            "properties": {},
+            "type": "object"
+          },
+          "defer_loading": true
+        }
+      ]
+    },
+    "message": {
+      "id": "msg_test",
+      "type": "message",
+      "role": "assistant",
+      "model": "claude",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "call_1",
+          "name": "tool_search",
+          "input": {
+            "query": "lookup"
+          }
+        }
+      ],
+      "stop_reason": "tool_use",
+      "usage": {
+        "input_tokens": 3,
+        "output_tokens": 4
+      }
+    },
+    "nonstream": {
+      "id": "msg_test",
+      "object": "response",
+      "created_at": 1796305086,
+      "status": "completed",
+      "background": false,
+      "error": null,
+      "incomplete_details": null,
+      "output": [
+        {
+          "id": "tsc_call_1",
+          "type": "tool_search_call",
+          "status": "completed",
+          "call_id": "call_1",
+          "execution": "client",
+          "arguments": {
+            "query": "lookup"
+          }
+        }
+      ],
+      "usage": {
+        "input_tokens": 3,
+        "input_tokens_details": {
+          "cached_tokens": 0
+        },
+        "output_tokens": 4,
+        "output_tokens_details": {},
+        "total_tokens": 7
+      },
+      "model": "claude",
+      "tools": [
+        {
+          "execution": "client",
+          "type": "tool_search"
+        },
+        {
+          "defer_loading": true,
+          "name": "hidden",
+          "type": "function"
+        }
+      ]
+    },
+    "events": [
+      {
+        "type": "message_start",
+        "message": {
+          "id": "msg_test",
+          "model": "claude",
+          "usage": {
+            "input_tokens": 3
+          }
+        }
+      },
+      {
+        "type": "content_block_start",
+        "index": 0,
+        "content_block": {
+          "type": "tool_use",
+          "id": "call_1",
+          "name": "tool_search",
+          "input": {}
+        }
+      },
+      {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {
+          "type": "input_json_delta",
+          "partial_json": "{\"query\":\"lookup\"}"
+        }
+      },
+      {
+        "type": "content_block_stop",
+        "index": 0
+      },
+      {
+        "type": "message_delta",
+        "delta": {
+          "stop_reason": "tool_use"
+        },
+        "usage": {
+          "output_tokens": 4
+        }
+      },
+      {
+        "type": "message_stop"
+      }
+    ],
+    "stream": [
+      [
+        {
+          "type": "response.created",
+          "sequence_number": 1,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "in_progress",
+            "background": false,
+            "error": null,
+            "output": [],
+            "model": "claude"
+          }
+        },
+        {
+          "type": "response.in_progress",
+          "sequence_number": 2,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "in_progress",
+            "output": [],
+            "model": "claude"
+          }
+        }
+      ],
+      [
+        {
+          "type": "response.output_item.added",
+          "sequence_number": 3,
+          "output_index": 0,
+          "item": {
+            "id": "tsc_call_1",
+            "type": "tool_search_call",
+            "status": "in_progress",
+            "call_id": "call_1",
+            "execution": "client",
+            "arguments": {}
+          }
+        }
+      ],
+      null,
+      null,
+      null,
+      [
+        {
+          "type": "response.output_item.done",
+          "sequence_number": 4,
+          "output_index": 0,
+          "item": {
+            "id": "tsc_call_1",
+            "type": "tool_search_call",
+            "status": "completed",
+            "call_id": "call_1",
+            "execution": "client",
+            "arguments": {
+              "query": "lookup"
+            }
+          }
+        },
+        {
+          "type": "response.completed",
+          "sequence_number": 5,
+          "response": {
+            "id": "msg_test",
+            "object": "response",
+            "created_at": 1796305086,
+            "status": "completed",
+            "background": false,
+            "error": null,
+            "model": "claude",
+            "tools": [
+              {
+                "execution": "client",
+                "type": "tool_search"
+              },
+              {
+                "defer_loading": true,
+                "name": "hidden",
+                "type": "function"
+              }
+            ],
+            "output": [
+              {
+                "id": "tsc_call_1",
+                "type": "tool_search_call",
+                "status": "completed",
+                "call_id": "call_1",
+                "execution": "client",
+                "arguments": {
+                  "query": "lookup"
+                }
+              }
+            ],
+            "usage": {
+              "input_tokens": 3,
+              "input_tokens_details": {
+                "cached_tokens": 0
+              },
+              "output_tokens": 4,
+              "output_tokens_details": {
+                "reasoning_tokens": 0
+              },
+              "total_tokens": 7
+            }
+          }
+        }
+      ]
+    ]
+  }
+]

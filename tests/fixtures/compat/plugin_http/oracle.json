@@ -1,0 +1,146 @@
+{
+  "responses": {
+    "binary": {
+      "body_base64": "AAEC/w==",
+      "headers": {
+        "Content-Type": [
+          "application/octet-stream"
+        ],
+        "Set-Cookie": [
+          "first=1",
+          "second=2"
+        ],
+        "X-Plugin": [
+          "high"
+        ],
+        "X-Registers": [
+          "1"
+        ]
+      },
+      "status": 200
+    },
+    "config_reserved": {
+      "body_base64": "",
+      "headers": {},
+      "status": 404
+    },
+    "dashboard": {
+      "body_base64": "PGgxPlJlc291cmNlPC9oMT4=",
+      "headers": {
+        "Content-Type": [
+          "text/html"
+        ],
+        "Set-Cookie": [
+          "first=1",
+          "second=2"
+        ],
+        "X-Plugin": [
+          "high"
+        ],
+        "X-Registers": [
+          "1"
+        ]
+      },
+      "status": 200
+    },
+    "error": {
+      "body_base64": "cGx1Z2luIG1hbmFnZW1lbnQgaGFuZGxlciBmYWlsZWQK",
+      "headers": {
+        "Content-Type": [
+          "text/plain; charset=utf-8"
+        ],
+        "X-Content-Type-Options": [
+          "nosniff"
+        ]
+      },
+      "status": 502
+    },
+    "head": {
+      "body_base64": "",
+      "headers": {},
+      "status": 404
+    },
+    "legacy": {
+      "body_base64": "PGgxPlJlc291cmNlPC9oMT4=",
+      "headers": {
+        "Content-Type": [
+          "text/html"
+        ],
+        "Set-Cookie": [
+          "first=1",
+          "second=2"
+        ],
+        "X-Plugin": [
+          "high"
+        ],
+        "X-Registers": [
+          "1"
+        ]
+      },
+      "status": 200
+    },
+    "legacy_management": {
+      "body_base64": "",
+      "headers": {},
+      "status": 404
+    },
+    "legacy_prefix": {
+      "body_base64": "PGgxPlJlc291cmNlPC9oMT4=",
+      "headers": {
+        "Content-Type": [
+          "text/html"
+        ],
+        "Set-Cookie": [
+          "first=1",
+          "second=2"
+        ],
+        "X-Plugin": [
+          "high"
+        ],
+        "X-Registers": [
+          "1"
+        ]
+      },
+      "status": 200
+    },
+    "run": {
+      "body_base64": "eyJCb2R5IjoiQUFILyIsIkhlYWRlcnMiOnsiQXV0aG9yaXphdGlvbiI6WyJCZWFyZXIgc2VjcmV0Il0sIlgtRXhhbXBsZSI6WyJvbmUiLCJ0d28iXX0sIk1ldGhvZCI6IlBPU1QiLCJQYXRoIjoiL3YwL21hbmFnZW1lbnQvcGx1Z2lucy9zaGFyZWQvcnVuIiwiUXVlcnkiOnsiYSI6WyJvbmUiLCJ0d28iXSwicGx1cyI6WyJhIGIiXX19",
+      "headers": {
+        "Content-Type": [
+          "application/json"
+        ],
+        "Set-Cookie": [
+          "first=1",
+          "second=2"
+        ],
+        "X-Plugin": [
+          "high"
+        ],
+        "X-Registers": [
+          "1"
+        ]
+      },
+      "status": 201
+    },
+    "status": {
+      "body_base64": "eyJ0ZXh0IjoiPHRhZz4mIn0=",
+      "headers": {
+        "Content-Type": [
+          "application/json"
+        ],
+        "Set-Cookie": [
+          "first=1",
+          "second=2"
+        ],
+        "X-Plugin": [
+          "high"
+        ],
+        "X-Registers": [
+          "1"
+        ]
+      },
+      "status": 200
+    }
+  },
+  "source": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

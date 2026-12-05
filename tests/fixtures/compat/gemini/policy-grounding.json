@@ -1,0 +1,310 @@
+{
+  "grounding": [
+    {
+      "calls": [
+        {
+          "authorization": "Bearer fixture-token",
+          "body": {
+            "originalUri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/fixture"
+          },
+          "method": "POST",
+          "path": "/v1internal:rewriteUri",
+          "protocol": "HTTP/1.1",
+          "user_agent": "antigravity/hub/2.37.0 custom"
+        }
+      ],
+      "input": {
+        "response": {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "rawThought": {
+                      "text": "unchanged"
+                    }
+                  }
+                ]
+              },
+              "groundingMetadata": {
+                "groundingChunks": [
+                  {
+                    "web": {
+                      "uri": " https://vertexaisearch.cloud.google.com/grounding-api-redirect/fixture "
+                    }
+                  },
+                  {
+                    "web": {
+                      "uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/fixture"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "output": {
+        "response": {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "rawThought": {
+                      "text": "unchanged"
+                    }
+                  }
+                ]
+              },
+              "groundingMetadata": {
+                "groundingChunks": [
+                  {
+                    "web": {
+                      "uri": "https://example.com/target"
+                    }
+                  },
+                  {
+                    "web": {
+                      "uri": "https://example.com/target"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "redirectUri": " https://example.com/target "
+      }
+    },
+    {
+      "calls": [
+        {
+          "authorization": "Bearer fixture-token",
+          "body": {
+            "originalUri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/fallback"
+          },
+          "method": "POST",
+          "path": "/v1internal:rewriteUri",
+          "protocol": "HTTP/1.1",
+          "user_agent": "antigravity/hub/2.37.0 custom"
+        }
+      ],
+      "input": {
+        "candidates": [
+          {
+            "groundingMetadata": {
+              "groundingChunks": [
+                {
+                  "web": {
+                    "uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/fallback"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "response": {}
+      },
+      "output": {
+        "candidates": [
+          {
+            "groundingMetadata": {
+              "groundingChunks": [
+                {
+                  "web": {
+                    "uri": "https://example.com/fallback"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "response": {}
+      },
+      "response": {
+        "redirectUri": "",
+        "redirect_uri": "https://example.com/fallback"
+      }
+    },
+    {
+      "calls": [
+        {
+          "authorization": "Bearer fixture-token",
+          "body": {
+            "originalUri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/reject"
+          },
+          "method": "POST",
+          "path": "/v1internal:rewriteUri",
+          "protocol": "HTTP/1.1",
+          "user_agent": "antigravity/hub/2.37.0 custom"
+        }
+      ],
+      "input": {
+        "candidates": [
+          {
+            "groundingMetadata": {
+              "groundingChunks": [
+                {
+                  "web": {
+                    "uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/reject"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "output": {
+        "candidates": [
+          {
+            "groundingMetadata": {
+              "groundingChunks": [
+                {
+                  "web": {
+                    "uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/reject"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "response": {
+        "redirectUri": "http://example.com/insecure"
+      }
+    }
+  ],
+  "policy": [
+    {
+      "credential_terminal": false,
+      "input": {
+        "error": {
+          "details": [
+            {
+              "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+              "reason": "AI_POLICY_REQUIRED"
+            }
+          ]
+        }
+      },
+      "reason": "AI_POLICY_REQUIRED",
+      "request_terminal": true
+    },
+    {
+      "credential_terminal": true,
+      "input": {
+        "error": {
+          "details": [
+            {
+              "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+              "reason": "INSUFFICIENT_G1_CREDITS_BALANCE"
+            }
+          ]
+        }
+      },
+      "reason": "INSUFFICIENT_G1_CREDITS_BALANCE",
+      "request_terminal": false
+    },
+    {
+      "credential_terminal": true,
+      "input": [
+        {
+          "response": {
+            "error": {
+              "details": [
+                {
+                  "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                  "reason": "ACCESS_TOKEN_EXPIRED"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "details": [
+            {
+              "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+              "reason": "TOS_VIOLATION"
+            }
+          ]
+        }
+      ],
+      "reason": "TOS_VIOLATION",
+      "request_terminal": true
+    },
+    {
+      "credential_terminal": true,
+      "input": {
+        "details": [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "metadata": {
+              "service_suspended_enforcement_id": " enforced "
+            },
+            "reason": " capacity "
+          }
+        ]
+      },
+      "reason": "SERVICE_SUSPENDED",
+      "request_terminal": false
+    },
+    {
+      "credential_terminal": false,
+      "input": {
+        "error": {
+          "details": [
+            {
+              "reason": "TOS_VIOLATION"
+            },
+            {
+              "@type": "attacker/google.rpc.ErrorInfo",
+              "reason": "ACCOUNT_SUSPENDED"
+            }
+          ]
+        }
+      },
+      "reason": "",
+      "request_terminal": false
+    },
+    {
+      "credential_terminal": true,
+      "input": {
+        "response": {
+          "error": {
+            "details": [
+              {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": " ai_policy_soft_block_cli "
+              },
+              {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "USER_DISABLED"
+              }
+            ]
+          }
+        }
+      },
+      "reason": "AI_POLICY_SOFT_BLOCK_CLI",
+      "request_terminal": true
+    },
+    {
+      "credential_terminal": false,
+      "input": {
+        "error": {
+          "details": [
+            {
+              "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+              "reason": "MODEL_CAPACITY_EXHAUSTED"
+            }
+          ]
+        }
+      },
+      "reason": "",
+      "request_terminal": false
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

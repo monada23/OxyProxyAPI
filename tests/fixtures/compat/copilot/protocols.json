@@ -1,0 +1,1175 @@
+{
+  "cases": [
+    {
+      "endpoint": "/chat/completions",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}",
+      "source": "openai",
+      "stream": false,
+      "target": "openai",
+      "upstream": "{\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}",
+      "wire": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "model": "claude-opus-5"
+      }
+    },
+    {
+      "endpoint": "/chat/completions",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":null}]}{\"id\":\"chat-1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}",
+      "source": "openai",
+      "stream": true,
+      "target": "openai",
+      "upstream": "data: {\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chat-1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\ndata: [DONE]\n\n",
+      "wire": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "model": "claude-opus-5",
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      }
+    },
+    {
+      "endpoint": "/v1/messages",
+      "headers": {
+        "Anthropic-Version": [
+          "2023-06-01"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"msg_1\",\"object\":\"chat.completion\",\"created\":1796308186,\"model\":\"claude-opus-5\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cached_creation_tokens\":0,\"cache_write_tokens\":0}}}",
+      "source": "openai",
+      "stream": false,
+      "target": "claude",
+      "upstream": "{\"id\":\"msg_1\",\"type\":\"message\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"success\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}",
+      "wire": {
+        "model": "claude-opus-5",
+        "max_tokens": 128000,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "stream": false
+      }
+    },
+    {
+      "endpoint": "/v1/messages",
+      "headers": {
+        "Anthropic-Version": [
+          "2023-06-01"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"msg_1\",\"object\":\"chat.completion.chunk\",\"created\":1796308186,\"model\":\"claude-opus-5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}{\"id\":\"msg_1\",\"object\":\"chat.completion.chunk\",\"created\":1796308186,\"model\":\"claude-opus-5\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"success\"},\"finish_reason\":null}]}{\"id\":\"msg_1\",\"object\":\"chat.completion.chunk\",\"created\":1796308186,\"model\":\"claude-opus-5\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cached_creation_tokens\":0,\"cache_write_tokens\":0}}}{\"id\":\"msg_1\",\"object\":\"chat.completion.chunk\",\"created\":1796308186,\"model\":\"claude-opus-5\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cached_creation_tokens\":0,\"cache_write_tokens\":0}}}",
+      "source": "openai",
+      "stream": true,
+      "target": "claude",
+      "upstream": "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":3}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"success\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+      "wire": {
+        "model": "claude-opus-5",
+        "max_tokens": 128000,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "stream": true
+      }
+    },
+    {
+      "endpoint": "/responses",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"resp_1\",\"object\":\"chat.completion\",\"created\":1796308186,\"model\":\"claude-opus-5\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"success\",\"reasoning_content\":null,\"tool_calls\":null},\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":1,\"total_tokens\":4,\"prompt_tokens\":3}}",
+      "source": "openai",
+      "stream": false,
+      "target": "openai-response",
+      "upstream": "{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"success\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"total_tokens\":4}}",
+      "wire": {
+        "model": "claude-opus-5",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "store": false
+      }
+    },
+    {
+      "endpoint": "/responses",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"resp_1\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"claude-opus-5\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":null,\"native_finish_reason\":null}]}{\"id\":\"resp_1\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"claude-opus-5\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":1,\"prompt_tokens\":3}}",
+      "source": "openai",
+      "stream": true,
+      "target": "openai-response",
+      "upstream": "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"in_progress\"}}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"success\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+      "wire": {
+        "stream": true,
+        "model": "claude-opus-5",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "store": false
+      }
+    },
+    {
+      "endpoint": "/chat/completions",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"chat-1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5\",\"content\":[{\"type\":\"text\",\"text\":\"success\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}",
+      "source": "claude",
+      "stream": false,
+      "target": "openai",
+      "upstream": "{\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}",
+      "wire": {
+        "model": "claude-opus-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "max_tokens": 128
+      }
+    },
+    {
+      "endpoint": "/chat/completions",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"chat-1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"success\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+      "source": "claude",
+      "stream": true,
+      "target": "openai",
+      "upstream": "data: {\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chat-1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\ndata: [DONE]\n\n",
+      "wire": {
+        "model": "claude-opus-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "max_tokens": 128,
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      }
+    },
+    {
+      "endpoint": "/v1/messages",
+      "headers": {
+        "Anthropic-Version": [
+          "2023-06-01"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"msg_1\",\"type\":\"message\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"success\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}",
+      "source": "claude",
+      "stream": false,
+      "target": "claude",
+      "upstream": "{\"id\":\"msg_1\",\"type\":\"message\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"success\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}",
+      "wire": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "model": "claude-opus-5",
+        "stream": false
+      }
+    },
+    {
+      "endpoint": "/v1/messages",
+      "headers": {
+        "Anthropic-Version": [
+          "2023-06-01"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":3}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"success\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+      "source": "claude",
+      "stream": true,
+      "target": "claude",
+      "upstream": "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":3}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"success\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+      "wire": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "model": "claude-opus-5",
+        "stream": true
+      }
+    },
+    {
+      "endpoint": "/responses",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "{\"id\":\"resp_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5\",\"content\":[{\"type\":\"text\",\"text\":\"success\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}",
+      "source": "claude",
+      "stream": false,
+      "target": "openai-response",
+      "upstream": "{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"success\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"total_tokens\":4}}",
+      "wire": {
+        "model": "claude-opus-5",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "max_output_tokens": 128,
+        "tools": [],
+        "store": false
+      }
+    },
+    {
+      "endpoint": "/responses",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "max_tokens": 128,
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      },
+      "output": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"resp_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":3,\"output_tokens\":0},\"content\":[],\"stop_reason\":null}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"success\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+      "source": "claude",
+      "stream": true,
+      "target": "openai-response",
+      "upstream": "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"in_progress\"}}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"success\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+      "wire": {
+        "model": "claude-opus-5",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "max_output_tokens": 128,
+        "stream": true,
+        "tools": [],
+        "store": false
+      }
+    },
+    {
+      "endpoint": "/chat/completions",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "input": "hello"
+      },
+      "output": "{\"id\":\"chat-1\",\"object\":\"response\",\"created_at\":1796308186,\"status\":\"completed\",\"background\":false,\"error\":null,\"incomplete_details\":null,\"model\":\"claude-opus-5\",\"output\":[{\"id\":\"msg_chat-1_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}],\"role\":\"assistant\"}],\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"total_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0},\"input_tokens_details\":{\"cached_tokens\":0}}}",
+      "source": "openai-response",
+      "stream": false,
+      "target": "openai",
+      "upstream": "{\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}",
+      "wire": {
+        "model": "claude-opus-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ]
+      }
+    },
+    {
+      "endpoint": "/chat/completions",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "input": "hello"
+      },
+      "output": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"chat-1\",\"object\":\"response\",\"created_at\":0,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"model\":\"claude-opus-5\"}}\n\nevent: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":2,\"response\":{\"id\":\"chat-1\",\"object\":\"response\",\"created_at\":0,\"status\":\"in_progress\",\"output\":[],\"model\":\"claude-opus-5\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"msg_chat-1_0\",\"type\":\"message\",\"status\":\"in_progress\",\"content\":[],\"role\":\"assistant\"}}\n\nevent: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"sequence_number\":4,\"item_id\":\"msg_chat-1_0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"\"}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":5,\"item_id\":\"msg_chat-1_0\",\"output_index\":0,\"content_index\":0,\"delta\":\"success\",\"logprobs\":[]}\n\nevent: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"sequence_number\":6,\"item_id\":\"msg_chat-1_0\",\"output_index\":0,\"content_index\":0,\"text\":\"success\",\"logprobs\":[]}\n\nevent: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"sequence_number\":7,\"item_id\":\"msg_chat-1_0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":8,\"output_index\":0,\"item\":{\"id\":\"msg_chat-1_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}],\"role\":\"assistant\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9,\"response\":{\"id\":\"chat-1\",\"object\":\"response\",\"created_at\":0,\"status\":\"completed\",\"background\":false,\"error\":null,\"output\":[{\"id\":\"msg_chat-1_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}],\"role\":\"assistant\"}],\"usage\":{\"input_tokens\":3,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":1,\"total_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n",
+      "source": "openai-response",
+      "stream": true,
+      "target": "openai",
+      "upstream": "data: {\"id\":\"chat-1\",\"model\":\"claude-opus-5\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"success\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chat-1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\ndata: [DONE]\n\n",
+      "wire": {
+        "model": "claude-opus-5",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello"
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      }
+    },
+    {
+      "endpoint": "/v1/messages",
+      "headers": {
+        "Anthropic-Version": [
+          "2023-06-01"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "input": "hello"
+      },
+      "output": "{\"id\":\"msg_1\",\"object\":\"response\",\"created_at\":1796308186,\"status\":\"completed\",\"background\":false,\"error\":null,\"incomplete_details\":null,\"output\":[{\"id\":\"msg_msg_1_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}],\"role\":\"assistant\"}],\"usage\":{\"input_tokens\":3,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":1,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":4},\"model\":\"claude-opus-5\"}",
+      "source": "openai-response",
+      "stream": false,
+      "target": "claude",
+      "upstream": "{\"id\":\"msg_1\",\"type\":\"message\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"success\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}",
+      "wire": {
+        "model": "claude-opus-5",
+        "max_tokens": 128000,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "stream": false
+      }
+    },
+    {
+      "endpoint": "/v1/messages",
+      "headers": {
+        "Anthropic-Version": [
+          "2023-06-01"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "input": "hello"
+      },
+      "output": "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"msg_1\",\"object\":\"response\",\"created_at\":1796308186,\"status\":\"in_progress\",\"background\":false,\"error\":null,\"output\":[],\"model\":\"claude-opus-5\"}}\n\nevent: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":2,\"response\":{\"id\":\"msg_1\",\"object\":\"response\",\"created_at\":1796308186,\"status\":\"in_progress\",\"output\":[],\"model\":\"claude-opus-5\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"msg_msg_1_0\",\"type\":\"message\",\"status\":\"in_progress\",\"content\":[],\"role\":\"assistant\"}}\n\nevent: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"sequence_number\":4,\"item_id\":\"msg_msg_1_0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"\"}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":5,\"item_id\":\"msg_msg_1_0\",\"output_index\":0,\"content_index\":0,\"delta\":\"success\",\"logprobs\":[]}\n\nevent: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"sequence_number\":6,\"item_id\":\"msg_msg_1_0\",\"output_index\":0,\"content_index\":0,\"text\":\"success\",\"logprobs\":[]}\n\nevent: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"sequence_number\":7,\"item_id\":\"msg_msg_1_0\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":8,\"output_index\":0,\"item\":{\"id\":\"msg_msg_1_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}],\"role\":\"assistant\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":9,\"response\":{\"id\":\"msg_1\",\"object\":\"response\",\"created_at\":1796308186,\"status\":\"completed\",\"background\":false,\"error\":null,\"output\":[{\"id\":\"msg_msg_1_0\",\"type\":\"message\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"logprobs\":[],\"text\":\"success\"}],\"role\":\"assistant\"}],\"usage\":{\"input_tokens\":3,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":1,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":4}}}\n\n",
+      "source": "openai-response",
+      "stream": true,
+      "target": "claude",
+      "upstream": "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":3}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"success\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+      "wire": {
+        "model": "claude-opus-5",
+        "max_tokens": 128000,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "stream": true
+      }
+    },
+    {
+      "endpoint": "/responses",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ]
+      },
+      "input": {
+        "input": "hello"
+      },
+      "output": "{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"success\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"total_tokens\":4,\"output_tokens_details\":{\"reasoning_tokens\":0},\"input_tokens_details\":{\"cached_tokens\":0}}}",
+      "source": "openai-response",
+      "stream": false,
+      "target": "openai-response",
+      "upstream": "{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"success\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"total_tokens\":4}}",
+      "wire": {
+        "input": "hello",
+        "model": "claude-opus-5",
+        "tools": [],
+        "store": false
+      }
+    },
+    {
+      "endpoint": "/responses",
+      "headers": {
+        "Accept": [
+          "application/json"
+        ],
+        "Authorization": [
+          "Bearer test-credential"
+        ],
+        "Content-Type": [
+          "application/json"
+        ],
+        "Copilot-Harness-Id": [
+          "copilot-sdk"
+        ],
+        "Copilot-Integration-Id": [
+          "copilot-developer-cli"
+        ],
+        "Editor-Version": [
+          "copilot-cli/1.0.117"
+        ],
+        "Openai-Intent": [
+          "conversation-agent"
+        ],
+        "User-Agent": [
+          "copilot/1.0.117 (darwin v24.22.3) term/unknown client/github/cli"
+        ],
+        "X-Github-Api-Version": [
+          "2026-08-01"
+        ],
+        "X-Initiator": [
+          "user"
+        ],
+        "X-Interaction-Type": [
+          "conversation-user"
+        ],
+        "X-Stainless-Helper-Method": [
+          "stream"
+        ]
+      },
+      "input": {
+        "input": "hello"
+      },
+      "output": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"in_progress\"}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"success\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+      "source": "openai-response",
+      "stream": true,
+      "target": "openai-response",
+      "upstream": "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"in_progress\"}}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"content_index\":0,\"delta\":\"success\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"claude-opus-5\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+      "wire": {
+        "input": "hello",
+        "model": "claude-opus-5",
+        "stream": true,
+        "tools": [],
+        "store": false
+      }
+    }
+  ],
+  "source_sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

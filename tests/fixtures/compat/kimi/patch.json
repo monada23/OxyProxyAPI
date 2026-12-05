@@ -1,0 +1,129 @@
+{
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "provenance": "Behavior cases derived from kimi_executor.go, kimi_executor_stream_test.go and the shared apply-patch bridge contract; not an exported Go oracle.",
+  "request": {
+    "input": [
+      {"type":"custom_tool_call","id":"patch_history","call_id":"call_history","name":"apply_patch","namespace":"functions","input":"*** Begin Patch\n*** End Patch"},
+      {"type":"custom_tool_call_output","call_id":"call_history","output":"Done"},
+      {"role":"user","content":"Update the README"}
+    ],
+    "tools": [{"type":"namespace","name":"functions","tools":[{"type":"custom","name":"apply_patch","format":{"type":"grammar","syntax":"lark","definition":"start: /.+/"}}]}]
+  },
+  "item": {"id":"patch_1","call_id":"call_1","type":"custom_tool_call","name":"apply_patch","namespace":"functions","status":"completed","input":"*** Begin Patch\n*** Update File: README.md\n@@\n-old\n+new\n*** End Patch"},
+  "nonstream": {
+    "id":"resp_patch", "object":"response", "status":"completed", "vendor_metadata":{"keep":true},
+    "output":[{"id":"patch_1","call_id":"call_1","type":"function_call","name":"functions__apply_patch","status":"completed","arguments":"{\"input\":\"*** Begin Patch\\n*** Update File: README.md\\n@@\\n-old\\n+new\\n*** End Patch\"}"}]
+  },
+  "streams": [
+    {
+      "name":"snapshot_only_namespace", "patch":true,
+      "events":[{"type":"response.completed","sequence_number":9,"response":{"id":"resp_patch","status":"completed","output":[{"id":"patch_1","call_id":"call_1","type":"function_call","name":"functions__apply_patch","status":"completed","arguments":"{\"input\":\"*** Begin Patch\\n*** Update File: README.md\\n@@\\n-old\\n+new\\n*** End Patch\"}"}]}}],
+      "types":["response.output_item.added","response.custom_tool_call_input.done","response.output_item.done","response.completed"],
+      "check_item":true
+    },
+    {
+      "name":"late_metadata_and_sparse_terminal", "patch":true,
+      "events":[
+        {"type":"response.created","sequence_number":1,"response":{"id":"resp_patch","output":[]}},
+        {"type":"response.function_call_arguments.delta","sequence_number":2,"item_id":"patch_1","output_index":0,"delta":"{\"input\":\"*** Begin Patch\\n"},
+        {"type":"response.output_item.added","sequence_number":3,"output_index":0,"item":{"type":"function_call","id":"patch_1","call_id":"call_1","name":"functions__apply_patch","arguments":""}},
+        {"type":"response.function_call_arguments.delta","sequence_number":4,"item_id":"patch_1","output_index":0,"delta":"*** End Patch\"}"},
+        {"type":"response.function_call_arguments.done","sequence_number":5,"item_id":"patch_1","call_id":"call_1","output_index":0,"arguments":"{\"input\":\"*** Begin Patch\\n*** End Patch\"}"},
+        {"type":"response.done","sequence_number":6,"response":{"id":"resp_patch","status":"completed","output":[]}}
+      ],
+      "types":["response.created","response.output_item.added","response.custom_tool_call_input.delta","response.custom_tool_call_input.delta","response.custom_tool_call_input.done","response.output_item.done","response.done"],
+      "input":"*** Begin Patch\n*** End Patch"
+    },
+    {
+      "name":"conflicting_call_identity", "patch":true,
+      "events":[
+        {"type":"response.created","sequence_number":1,"response":{"id":"resp_patch","output":[]}},
+        {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"patch_1","call_id":"call_1","name":"functions__apply_patch","arguments":""}},
+        {"type":"response.output_item.done","sequence_number":3,"output_index":0,"item":{"type":"function_call","id":"patch_1","call_id":"different_call","name":"functions__apply_patch","arguments":"{\"input\":\"patch\"}"}}
+      ],
+      "types":["response.created","response.output_item.added","response.failed"],
+      "error":"Invalid apply_patch tool arguments received from upstream."
+    },
+    {
+      "name":"invalid_snapshot_never_completes", "patch":true,
+      "events":[
+        {"type":"response.created","sequence_number":1,"response":{"id":"resp_patch","output":[]}},
+        {"type":"response.completed","sequence_number":2,"response":{"id":"resp_patch","status":"completed","output":[{"type":"function_call","id":"patch_1","call_id":"call_1","name":"functions__apply_patch","arguments":"{\"patch\":\"not an input field\"}"}]}}
+      ],
+      "types":["response.created","response.failed"],
+      "error":"Invalid apply_patch tool arguments received from upstream."
+    },
+    {
+      "name":"upstream_failure_after_partial_patch", "patch":true,
+      "events":[
+        {"type":"response.created","sequence_number":1,"response":{"id":"resp_patch","output":[]}},
+        {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"type":"function_call","id":"patch_1","call_id":"call_1","name":"functions__apply_patch","arguments":""}},
+        {"type":"response.failed","sequence_number":3,"response":{"id":"resp_patch","status":"failed","error":{"status_code":"429","code":"capacity","message":"upstream boom"}}}
+      ],
+      "types":["response.created","response.output_item.added","response.failed"],
+      "error":"upstream boom", "error_status":429, "upstream_failure":true
+    },
+    {
+      "name":"upstream_failure_passthrough", "patch":false,
+      "events":[
+        {"type":"response.output_text.delta","sequence_number":1,"delta":"kept"},
+        {"type":"response.failed","sequence_number":2,"response":{"id":"resp_patch","status":"failed","error":{"code":"server_error","message":"upstream boom"}}}
+      ],
+      "types":["response.output_text.delta","response.failed"],
+      "error":"upstream boom", "upstream_failure":true
+    },
+    {
+      "name":"native_custom_is_not_double_wrapped", "patch":true,
+      "events":[
+        {"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"type":"custom_tool_call","id":"patch_1","call_id":"call_1","name":"apply_patch","namespace":"functions","input":""}},
+        {"type":"response.custom_tool_call_input.done","sequence_number":2,"item_id":"patch_1","call_id":"call_1","output_index":0,"input":"patch"},
+        {"type":"response.done","sequence_number":3,"response":{"id":"resp_patch","status":"completed","output":[{"type":"custom_tool_call","id":"patch_1","call_id":"call_1","name":"apply_patch","namespace":"functions","input":"patch"}]}}
+      ],
+      "types":["response.output_item.added","response.custom_tool_call_input.done","response.done"],
+      "passthrough":true
+    },
+    {
+      "name":"incomplete_terminal_without_trailing_blank", "patch":true,
+      "events":[{"type":"response.incomplete","sequence_number":1,"response":{"id":"resp_patch","status":"incomplete","output":[],"incomplete_details":{"reason":"max_output_tokens"}}}],
+      "types":["response.incomplete"], "no_trailing_blank":true
+    },
+    {
+      "name":"terminal_header_after_data", "patch":false,
+      "raw":"data: {\"response\":{\"id\":\"resp_patch\",\"status\":\"completed\",\"output\":[]}}\nevent: response.done\n",
+      "types":[null]
+    },
+    {
+      "name":"header_only_error", "patch":false,
+      "raw":"event: response.error\n\n",
+      "types":[], "error":"upstream error event ended without data"
+    },
+    {
+      "name":"premature_done_cannot_publish_success", "patch":true,
+      "raw":"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"a\",\"call_id\":\"c\",\"name\":\"functions__apply_patch\",\"arguments\":\"\"}}\n\ndata: [DONE]\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n",
+      "types":["response.output_item.added","response.failed"],
+      "error":"Invalid apply_patch tool arguments received from upstream.", "done_count":0
+    },
+    {
+      "name":"completed_tool_still_requires_source_terminal", "patch":true,
+      "raw":"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"a\",\"call_id\":\"c\",\"name\":\"functions__apply_patch\",\"arguments\":\"\"}}\n\nevent: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"a\",\"arguments\":\"{\\\"input\\\":\\\"p\\\"}\"}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"a\",\"call_id\":\"c\",\"name\":\"functions__apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"p\\\"}\"}}\n\ndata: [DONE]\n\n",
+      "types":["response.output_item.added","response.custom_tool_call_input.done","response.output_item.done","response.failed"],
+      "error":"Invalid apply_patch tool arguments received from upstream.", "done_count":0
+    },
+    {
+      "name":"response_then_transport_terminal_fences_late_calls", "patch":true,
+      "raw":"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"a\",\"call_id\":\"c\",\"name\":\"functions__apply_patch\",\"arguments\":\"\"}}\n\nevent: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"a\",\"arguments\":\"{\\\"input\\\":\\\"p\\\"}\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\ndata: [DONE]\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"late\",\"name\":\"functions__apply_patch\",\"arguments\":\"{\\\"input\\\":\\\"late\\\"}\"}}\n\ndata: [DONE]\n\n",
+      "types":["response.output_item.added","response.custom_tool_call_input.done","response.output_item.done","response.completed"],
+      "done_count":1
+    },
+    {
+      "name":"terminal_header_without_data_is_truncated", "patch":false,
+      "raw":"event: response.done\n\n",
+      "types":[], "error":"upstream stream closed before terminal event", "truncated":true
+    },
+    {
+      "name":"missing_terminal_keeps_delta", "patch":false,
+      "events":[{"type":"response.output_text.delta","sequence_number":1,"delta":"kept"}],
+      "types":["response.output_text.delta"], "error":"upstream stream closed before terminal event", "truncated":true
+    }
+  ]
+}

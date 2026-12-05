@@ -1,0 +1,633 @@
+{
+  "cases": [
+    {
+      "alt": "",
+      "input": {
+        "model": "m",
+        "stream": true,
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "type": "object"
+            }
+          }
+        ],
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": "COBALT-731"
+          },
+          {
+            "type": "compaction_trigger"
+          }
+        ]
+      },
+      "name": "trigger",
+      "original": "",
+      "path": "/v1/chat/completions",
+      "request": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "COBALT-731"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Please provide a concise and comprehensive summary of the preceding conversation and task progress so far, including user goals, key findings, actions taken, and current status, so that work can continue smoothly."
+              }
+            ]
+          }
+        ],
+        "stream": false
+      },
+      "response": {
+        "created_at": 0,
+        "id": "\u003crandom-id\u003e",
+        "model": "m",
+        "object": "response.compaction",
+        "output": [
+          {
+            "encrypted_content": "\u003ccapsule:Summary retaining COBALT-731.\u003e",
+            "id": "\u003crandom-id\u003e",
+            "status": "completed",
+            "type": "compaction"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 12,
+          "input_tokens_details": {
+            "cached_tokens": 4
+          },
+          "output_tokens": 6,
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          },
+          "total_tokens": 18
+        }
+      },
+      "stream": false,
+      "upstream": {
+        "id": "chatcmpl-summary",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Summary retaining COBALT-731."
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 6,
+          "total_tokens": 18,
+          "prompt_tokens_details": {
+            "cached_tokens": 4
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "alt": "",
+      "events": [
+        {
+          "response": {
+            "background": false,
+            "created_at": 0,
+            "error": null,
+            "id": "\u003crandom-id\u003e",
+            "model": "m",
+            "object": "response",
+            "output": [],
+            "status": "in_progress"
+          },
+          "sequence_number": 0,
+          "type": "response.created"
+        },
+        {
+          "response": {
+            "background": false,
+            "created_at": 0,
+            "error": null,
+            "id": "\u003crandom-id\u003e",
+            "model": "m",
+            "object": "response",
+            "output": [],
+            "status": "in_progress"
+          },
+          "sequence_number": 1,
+          "type": "response.in_progress"
+        },
+        {
+          "item": {
+            "encrypted_content": "\u003ccapsule:Summary retaining COBALT-731.\u003e",
+            "id": "\u003crandom-id\u003e",
+            "status": "in_progress",
+            "type": "compaction"
+          },
+          "output_index": 0,
+          "sequence_number": 2,
+          "type": "response.output_item.added"
+        },
+        {
+          "item": {
+            "encrypted_content": "\u003ccapsule:Summary retaining COBALT-731.\u003e",
+            "id": "\u003crandom-id\u003e",
+            "status": "completed",
+            "type": "compaction"
+          },
+          "output_index": 0,
+          "sequence_number": 3,
+          "type": "response.output_item.done"
+        },
+        {
+          "response": {
+            "background": false,
+            "completed_at": 0,
+            "created_at": 0,
+            "error": null,
+            "id": "\u003crandom-id\u003e",
+            "model": "m",
+            "object": "response",
+            "output": [
+              {
+                "encrypted_content": "\u003ccapsule:Summary retaining COBALT-731.\u003e",
+                "id": "\u003crandom-id\u003e",
+                "status": "completed",
+                "type": "compaction"
+              }
+            ],
+            "status": "completed",
+            "usage": {
+              "input_tokens": 12,
+              "input_tokens_details": {
+                "cached_tokens": 4
+              },
+              "output_tokens": 6,
+              "output_tokens_details": {
+                "reasoning_tokens": 2
+              },
+              "total_tokens": 18
+            }
+          },
+          "sequence_number": 4,
+          "type": "response.completed"
+        }
+      ],
+      "input": {
+        "model": "m",
+        "stream": true,
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "type": "object"
+            }
+          }
+        ],
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": "COBALT-731"
+          },
+          {
+            "type": "compaction_trigger"
+          }
+        ]
+      },
+      "name": "trigger_stream",
+      "original": "",
+      "path": "/v1/chat/completions",
+      "request": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "COBALT-731"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Please provide a concise and comprehensive summary of the preceding conversation and task progress so far, including user goals, key findings, actions taken, and current status, so that work can continue smoothly."
+              }
+            ]
+          }
+        ],
+        "stream": false
+      },
+      "stream": true,
+      "upstream": {
+        "id": "chatcmpl-summary",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Summary retaining COBALT-731."
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 6,
+          "total_tokens": 18,
+          "prompt_tokens_details": {
+            "cached_tokens": 4
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "alt": "",
+      "input": {
+        "model": "m",
+        "input": "current"
+      },
+      "name": "trigger_original_only",
+      "original": "{\"model\":\"m\",\"stream\":true,\"tools\":[{\"type\":\"function\",\"name\":\"f\",\"parameters\":{\"type\":\"object\"}}],\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":\"COBALT-731\"},{\"type\":\"compaction_trigger\"}]}",
+      "path": "/v1/chat/completions",
+      "request": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "COBALT-731"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Please provide a concise and comprehensive summary of the preceding conversation and task progress so far, including user goals, key findings, actions taken, and current status, so that work can continue smoothly."
+              }
+            ]
+          }
+        ],
+        "stream": false
+      },
+      "response": {
+        "created_at": 0,
+        "id": "\u003crandom-id\u003e",
+        "model": "m",
+        "object": "response.compaction",
+        "output": [
+          {
+            "encrypted_content": "\u003ccapsule:Summary retaining COBALT-731.\u003e",
+            "id": "\u003crandom-id\u003e",
+            "status": "completed",
+            "type": "compaction"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 12,
+          "input_tokens_details": {
+            "cached_tokens": 4
+          },
+          "output_tokens": 6,
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          },
+          "total_tokens": 18
+        }
+      },
+      "stream": false,
+      "upstream": {
+        "id": "chatcmpl-summary",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Summary retaining COBALT-731."
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 6,
+          "total_tokens": 18,
+          "prompt_tokens_details": {
+            "cached_tokens": 4
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "alt": "responses/compact",
+      "input": {
+        "model": "alias",
+        "stream": true,
+        "input": [
+          {
+            "type": "compaction",
+            "encrypted_content": "foreign"
+          }
+        ]
+      },
+      "name": "native_compact",
+      "original": "",
+      "path": "/v1/responses/compact",
+      "request": {
+        "model": "m",
+        "input": [
+          {
+            "type": "compaction",
+            "encrypted_content": "foreign"
+          }
+        ]
+      },
+      "response": {
+        "object": "response.compaction",
+        "output": [
+          {
+            "encrypted_content": "foreign",
+            "type": "compaction"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 5,
+          "output_tokens": 3,
+          "total_tokens": 8
+        }
+      },
+      "stream": false,
+      "upstream": {
+        "id": "chatcmpl-summary",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Summary retaining COBALT-731."
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 6,
+          "total_tokens": 18,
+          "prompt_tokens_details": {
+            "cached_tokens": 4
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "alt": "",
+      "input": {
+        "input": [
+          {
+            "type": "compaction",
+            "encrypted_content": "cpa-ag-compact-v1:gIxDfCgaApAuvC-afNa4mRxuIu93cqQ-E3_xcOXUWi_cAKQ3kkJZGpg9jemCVgM4IhTkrRap91VjDbFjLSk_HzEuhGwdVcyLgGmQf1Y3ckwcKorNtSxezv6SNXEvXQ"
+          },
+          {
+            "type": "compaction",
+            "encrypted_content": "foreign"
+          },
+          {
+            "role": "user",
+            "content": "continue"
+          }
+        ]
+      },
+      "name": "capsule_replay",
+      "original": "",
+      "path": "/v1/chat/completions",
+      "request": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "developer",
+            "content": [
+              {
+                "type": "text",
+                "text": "Context summary from previous turns:\nportable history"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "continue"
+          }
+        ],
+        "stream": false
+      },
+      "response": {
+        "background": false,
+        "created_at": 0,
+        "error": null,
+        "id": "chatcmpl-summary",
+        "incomplete_details": null,
+        "model": "m",
+        "object": "response",
+        "output": [
+          {
+            "content": [
+              {
+                "annotations": [],
+                "logprobs": [],
+                "text": "Summary retaining COBALT-731.",
+                "type": "output_text"
+              }
+            ],
+            "id": "msg_chatcmpl-summary_0",
+            "role": "assistant",
+            "status": "completed",
+            "type": "message"
+          }
+        ],
+        "status": "completed",
+        "usage": {
+          "input_tokens": 12,
+          "input_tokens_details": {
+            "cached_tokens": 4
+          },
+          "output_tokens": 6,
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          },
+          "total_tokens": 18
+        }
+      },
+      "stream": false,
+      "upstream": {
+        "id": "chatcmpl-summary",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Summary retaining COBALT-731."
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 6,
+          "total_tokens": 18,
+          "prompt_tokens_details": {
+            "cached_tokens": 4
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "alt": "",
+      "error": "invalid compaction capsule: unrecognized compaction capsule format",
+      "input": {
+        "input": [
+          {
+            "type": "compaction",
+            "id": "cmp_ag_compact_invalid",
+            "encrypted_content": "foreign"
+          }
+        ]
+      },
+      "name": "invalid_capsule",
+      "original": "",
+      "path": "",
+      "stream": false,
+      "upstream": {
+        "id": "chatcmpl-summary",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Summary retaining COBALT-731."
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 6,
+          "total_tokens": 18,
+          "prompt_tokens_details": {
+            "cached_tokens": 4
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 2
+          }
+        }
+      }
+    },
+    {
+      "content_type": "multipart/form-data; boundary=fixture-boundary",
+      "input_base64": "LS1maXh0dXJlLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9Im1vZGVsIg0KDQphbGlhcw0KLS1maXh0dXJlLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9InN0cmVhbSINCg0KZmFsc2UNCi0tZml4dHVyZS1ib3VuZGFyeQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJ0YWciDQoNCm9uZQ0KLS1maXh0dXJlLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9InRhZyINCg0KdHdvDQotLWZpeHR1cmUtYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iaW1hZ2UiOyBmaWxlbmFtZT0iYmluYXJ5LnBuZyINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNCgD/gA0KQQ0KLS1maXh0dXJlLWJvdW5kYXJ5LS0NCg==",
+      "name": "multipart",
+      "override": false,
+      "parts": [
+        {
+          "content_type": "",
+          "data": "bQ==",
+          "filename": "",
+          "name": "model"
+        },
+        {
+          "content_type": "",
+          "data": "b25l",
+          "filename": "",
+          "name": "tag"
+        },
+        {
+          "content_type": "",
+          "data": "dHdv",
+          "filename": "",
+          "name": "tag"
+        },
+        {
+          "content_type": "application/octet-stream",
+          "data": "AP+ADQpB",
+          "filename": "binary.png",
+          "name": "image"
+        }
+      ]
+    },
+    {
+      "content_type": "multipart/form-data; boundary=fixture-boundary",
+      "input_base64": "LS1maXh0dXJlLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9Im1vZGVsIg0KDQphbGlhcw0KLS1maXh0dXJlLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9InN0cmVhbSINCg0KZmFsc2UNCi0tZml4dHVyZS1ib3VuZGFyeQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJ0YWciDQoNCm9uZQ0KLS1maXh0dXJlLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9InRhZyINCg0KdHdvDQotLWZpeHR1cmUtYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iaW1hZ2UiOyBmaWxlbmFtZT0iYmluYXJ5LnBuZyINCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtDQoNCgD/gA0KQQ0KLS1maXh0dXJlLWJvdW5kYXJ5LS0NCg==",
+      "name": "multipart",
+      "override": true,
+      "parts": [
+        {
+          "content_type": "application/octet-stream",
+          "data": "AP8=",
+          "filename": "edited.png",
+          "name": "image"
+        },
+        {
+          "content_type": "",
+          "data": "bQ==",
+          "filename": "",
+          "name": "model"
+        },
+        {
+          "content_type": "",
+          "data": "Y2hhbmdlZA==",
+          "filename": "",
+          "name": "tag"
+        },
+        {
+          "content_type": "",
+          "data": "YWdhaW4=",
+          "filename": "",
+          "name": "tag"
+        }
+      ]
+    }
+  ],
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

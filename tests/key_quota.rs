@@ -1,8 +1,8 @@
 use oxyproxy_api::{
     core::{Admission, AdmissionRequest, AttemptStart, ResetCommand, Settlement, UsageRecord},
     store::{
-        CredentialInfo, Inventory, KeyCreate, KeyPatch, PriceCreate, ProviderInfo, Store,
-        StoreError,
+        CredentialInfo, Inventory, KeyCreate, KeyPatch, PhaseCompletion, PhaseStart, PriceCreate,
+        ProviderInfo, Store, StoreError,
     },
     usage::{self, MetricRate, PriceSpec, PricingMode, TokenRates},
 };
@@ -553,6 +553,62 @@ async fn media_only_local_rules_and_unlimited_unpriced_are_not_fake_free_usage()
 }
 
 #[tokio::test]
+async fn short_managed_and_config_secrets_are_masked_in_storage_and_resources() {
+    let (dir, s) = setup().await;
+    let managed = s
+        .create_key(
+            KeyCreate {
+                name: "short-managed".into(),
+                key: Some("abc123".into()),
+                ..Default::default()
+            },
+            NOW,
+        )
+        .await
+        .unwrap();
+    assert_eq!(managed.resource.key_prefix, "[redacted]");
+    s.upsert_config_keys(vec![("cfg123".into(), Some("short-config".into()))], NOW)
+        .await
+        .unwrap();
+    let configured = s
+        .keys(None, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|key| key.name == "short-config")
+        .unwrap();
+    assert_eq!(configured.key_prefix, "[redacted]");
+    s.shutdown().await.unwrap();
+
+    let db = rusqlite::Connection::open(dir.path().join("ledger.sqlite3")).unwrap();
+    for (id, secret) in [(managed.resource.id, "abc123"), (configured.id, "cfg123")] {
+        let (hash, prefix): (Vec<u8>, String) = db
+            .query_row(
+                "SELECT key_hash,key_prefix FROM client_keys WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(hash.len(), 32);
+        assert_eq!(prefix, "[redacted]");
+        assert_ne!(prefix, secret);
+    }
+    let bytes = std::fs::read(dir.path().join("ledger.sqlite3")).unwrap();
+    assert!(!bytes.windows(6).any(|v| v == b"abc123"));
+    assert!(!bytes.windows(6).any(|v| v == b"cfg123"));
+    db.execute(
+        "UPDATE client_keys SET key_prefix=CASE id WHEN ?1 THEN 'abc123' ELSE 'cfg123' END",
+        rusqlite::params![managed.resource.id],
+    )
+    .unwrap();
+    drop(db);
+    let reopened = Store::open(dir.path().join("ledger.sqlite3")).unwrap();
+    assert_eq!(reopened.key(managed.resource.id).await.unwrap().key_prefix, "[redacted]");
+    assert_eq!(reopened.key(configured.id).await.unwrap().key_prefix, "[redacted]");
+    reopened.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn authority_lock_and_hash_only_storage() {
     let (dir, s) = setup().await;
     assert!(Store::open(dir.path().join("ledger.sqlite3")).is_err());
@@ -1083,6 +1139,41 @@ fn upstream_number_lexemes_survive_json_parsing_and_usage_projection() {
 }
 
 #[tokio::test]
+async fn one_sided_terminal_usage_remains_pending_for_nonzero_missing_side_rates() {
+    let (_dir, s) = setup().await;
+    let mut price = local("m");
+    price.spec.token_rates = Some(TokenRates {
+        input_uncached: "0".into(),
+        input_cache_read: "0".into(),
+        input_cache_write: "0".into(),
+        output_non_reasoning: "2".into(),
+        output_reasoning: "0".into(),
+        unclassified: "0".into(),
+    });
+    s.create_price(price).await.unwrap();
+    let key = key(&s, "1").await;
+    let start = attempt(&s, admit(&s, key, NOW).await, NOW).await;
+    let terminal = usage::parse_openai(&json!({"usage":{"prompt_tokens":100}})).unwrap();
+    s.settle(settlement(&start, vec![record(&start, terminal)], NOW))
+        .await
+        .unwrap();
+    let rows = s.usage_records(key, None, 100).await.unwrap();
+    assert_eq!(rows[0].billing_status, "pending");
+    assert_eq!(rows[0].cost_usd, None);
+    assert_eq!(s.usage(key, None, None, NOW).await.unwrap().unresolved_attempts, 1);
+    assert!(matches!(
+        s.admit(AdmissionRequest {
+            request_id: Uuid::new_v4(),
+            key_id: key,
+            now: NOW,
+        })
+        .await,
+        Err(StoreError::PendingReconciliation)
+    ));
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn accepted_missing_final_is_unknown_even_under_an_explicit_zero_price() {
     let (_dir, s) = setup().await;
     let mut price = local("m");
@@ -1150,5 +1241,718 @@ async fn accepted_missing_final_is_unknown_even_under_an_explicit_zero_price() {
         0
     );
     admit(&s, key, NOW).await;
+    s.shutdown().await.unwrap();
+}
+
+fn phase(start: &AttemptStart, model: &str) -> PhaseStart {
+    PhaseStart {
+        execution_id: Uuid::new_v4(),
+        parent_attempt_id: start.attempt_id,
+        model: model.into(),
+        service_tier: start.service_tier.clone(),
+        operation: start.operation.clone(),
+        now: NOW,
+    }
+}
+
+fn phase_completion(phase: &PhaseStart, primary: bool) -> PhaseCompletion {
+    PhaseCompletion {
+        execution_id: phase.execution_id,
+        accepted: true,
+        terminal: true,
+        failed: false,
+        primary,
+        additional_execution_ids: vec![],
+    }
+}
+
+fn phase_record(start: &AttemptStart, phase: &PhaseStart, primary: bool) -> UsageRecord {
+    let mut part = record(start, detail());
+    part.execution_id = phase.execution_id;
+    part.model = phase.model.clone();
+    part.service_tier = phase.service_tier.clone();
+    part.operation = phase.operation.clone();
+    part.pricing_revision = None;
+    part.additional = !primary;
+    part
+}
+
+#[tokio::test]
+async fn dynamic_phases_select_different_model_primary_and_freeze_all_prices_before_wire() {
+    let (_dir, s) = setup().await;
+    let mut prices = vec![];
+    for (model, rate) in [("m", "1"), ("review", "3"), ("final", "5")] {
+        let mut price = local(model);
+        price.spec.token_rates.as_mut().unwrap().input_uncached = rate.into();
+        prices.push(s.create_price(price).await.unwrap());
+    }
+    let a = key(&s, "1").await;
+    let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let draft = phase(&start, "m");
+    s.begin_phase(draft.clone()).await.unwrap();
+    for price in &prices {
+        let mut replacement = local(&price.upstream_model);
+        replacement
+            .spec
+            .token_rates
+            .as_mut()
+            .unwrap()
+            .input_uncached = "999".into();
+        s.replace_price(price.id, replacement).await.unwrap();
+    }
+    s.delete_price(prices[2].id).await.unwrap();
+    let review = phase(&start, "review");
+    let final_phase = phase(&start, "final");
+    s.begin_phase(review.clone()).await.unwrap();
+    s.begin_phase(final_phase.clone()).await.unwrap();
+    let mut review_result = phase_completion(&review, false);
+    review_result.failed = true;
+    let completions = vec![
+        phase_completion(&draft, false),
+        review_result,
+        phase_completion(&final_phase, true),
+    ];
+    let delivery = settlement(
+        &start,
+        vec![
+            phase_record(&start, &draft, false),
+            phase_record(&start, &review, false),
+            phase_record(&start, &final_phase, true),
+        ],
+        NOW,
+    );
+    s.settle_phases(delivery.clone(), completions.clone())
+        .await
+        .unwrap();
+    let mut reordered = completions;
+    reordered.reverse();
+    s.settle_phases(delivery, reordered).await.unwrap();
+    let rows = s.usage_records(a, None, 100).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    for (model, cost, additional, failed) in [
+        ("m", "0.00018200", true, false),
+        ("review", "0.00038200", true, true),
+        ("final", "0.00058200", false, false),
+    ] {
+        let part = rows.iter().find(|r| r.model == model).unwrap();
+        assert_eq!(part.cost_usd.as_deref(), Some(cost));
+        assert_eq!(part.additional, additional);
+        assert_eq!(part.failed, failed);
+        assert_eq!(part.pricing_revision.unwrap().1, 1);
+    }
+    let summary = s.usage(a, None, None, NOW).await.unwrap();
+    assert_eq!(summary.quota.used_usd, "0.00114600");
+    assert_eq!(summary.totals.requests, 1);
+    assert_eq!(summary.totals.attempts, 1);
+    assert_eq!(summary.totals.successes, 1);
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn phase_registration_rejects_missing_captured_price_and_duplicate_or_wrong_first_ids() {
+    let (dir, s) = setup().await;
+    s.create_price(local("m")).await.unwrap();
+    let a = key(&s, "1").await;
+    let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    assert!(matches!(
+        s.begin_phase(phase(&start, "other")).await,
+        Err(StoreError::Conflict(_))
+    ));
+    let first = phase(&start, "m");
+    s.begin_phase(first.clone()).await.unwrap();
+    assert!(matches!(
+        s.begin_phase(first.clone()).await,
+        Err(StoreError::Conflict(_))
+    ));
+    // A price introduced after attempt start cannot authorize an already frozen price book.
+    s.create_price(local("other")).await.unwrap();
+    assert!(matches!(
+        s.begin_phase(phase(&start, "other")).await,
+        Err(StoreError::PricingUnavailable)
+    ));
+    let mut wrong_primary = phase_record(&start, &first, true);
+    wrong_primary.model = "other".into();
+    assert!(matches!(
+        s.settle(settlement(&start, vec![wrong_primary], NOW)).await,
+        Err(StoreError::Conflict(_))
+    ));
+    s.settle_phases(
+        settlement(&start, vec![phase_record(&start, &first, true)], NOW),
+        vec![phase_completion(&first, true)],
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        s.begin_phase(phase(&start, "m")).await,
+        Err(StoreError::Conflict(_))
+    ));
+    s.shutdown().await.unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("ledger.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM execution_phases", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn missing_and_omitted_phase_usage_is_unknown_even_when_every_rate_is_zero() {
+    let (_dir, s) = setup().await;
+    let mut price = local("m");
+    price.spec.token_rates = Some(TokenRates {
+        input_uncached: "0".into(),
+        input_cache_read: "0".into(),
+        input_cache_write: "0".into(),
+        output_non_reasoning: "0".into(),
+        output_reasoning: "0".into(),
+        unclassified: "0".into(),
+    });
+    s.create_price(price).await.unwrap();
+    for (cap, status, terminal) in [("1", "pending", false), ("0", "unpriced", true)] {
+        let a = key(&s, cap).await;
+        let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+        let draft = phase(&start, "m");
+        let final_phase = phase(&start, "m");
+        let omitted = phase(&start, "m");
+        for p in [&draft, &final_phase, &omitted] {
+            s.begin_phase(p.clone()).await.unwrap();
+        }
+        let mut final_result = phase_completion(&final_phase, true);
+        final_result.terminal = terminal;
+        final_result.failed = true;
+        let completions = vec![phase_completion(&draft, false), final_result];
+        let delivery = settlement(&start, vec![phase_record(&start, &draft, false)], NOW);
+        s.settle_phases(delivery.clone(), completions.clone())
+            .await
+            .unwrap();
+        s.settle_phases(delivery.clone(), completions.clone())
+            .await
+            .unwrap();
+        let rows = s.usage_records(a, None, 100).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        let observed = rows
+            .iter()
+            .find(|r| r.execution_id == draft.execution_id)
+            .unwrap();
+        assert_eq!(observed.billing_status, "zero");
+        assert_eq!(observed.cost_usd.as_deref(), Some("0.00000000"));
+        assert!(!rows.iter().any(|r| r.execution_id == start.attempt_id));
+        for id in [final_phase.execution_id, omitted.execution_id] {
+            let row = rows.iter().find(|r| r.execution_id == id).unwrap();
+            assert_eq!(row.billing_status, status);
+            assert_eq!(row.cost_usd, None);
+        }
+        assert!(
+            !rows
+                .iter()
+                .find(|r| r.execution_id == final_phase.execution_id)
+                .unwrap()
+                .additional
+        );
+        let mut known = delivery;
+        known.records.push(phase_record(&start, &final_phase, true));
+        let mut changed = completions;
+        changed[1].terminal = true;
+        assert!(matches!(
+            s.settle_phases(known, changed).await,
+            Err(StoreError::Conflict(_))
+        ));
+        let summary = s.usage(a, None, None, NOW).await.unwrap();
+        assert_eq!(summary.unresolved_attempts, 1);
+        assert_eq!(summary.quota.used_usd, "0.00000000");
+        let next = s
+            .admit(AdmissionRequest {
+                request_id: Uuid::new_v4(),
+                key_id: a,
+                now: NOW,
+            })
+            .await;
+        if cap == "1" {
+            assert!(matches!(next, Err(StoreError::PendingReconciliation)));
+        } else {
+            next.unwrap();
+        }
+    }
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn restart_recovers_exact_begun_phase_ids_and_frozen_models_without_parent_duplicate() {
+    let (dir, s) = setup().await;
+    let first_price = s.create_price(local("m")).await.unwrap();
+    let second_price = s.create_price(local("review")).await.unwrap();
+    let a = key(&s, "1").await;
+    let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let first = phase(&start, "m");
+    let second = phase(&start, "review");
+    s.begin_phase(first.clone()).await.unwrap();
+    s.delete_price(second_price.id).await.unwrap();
+    s.begin_phase(second.clone()).await.unwrap();
+    s.shutdown().await.unwrap();
+    let s = Store::open(dir.path().join("ledger.sqlite3")).unwrap();
+    let rows = s.usage_records(a, None, 100).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    for (p, price) in [(&first, first_price), (&second, second_price)] {
+        let row = rows
+            .iter()
+            .find(|r| r.execution_id == p.execution_id)
+            .unwrap();
+        assert_eq!(row.model, &*p.model);
+        assert_eq!(row.pricing_revision, Some((price.id, 1)));
+        assert_eq!(row.billing_status, "pending");
+    }
+    assert!(!rows.iter().any(|r| r.execution_id == start.attempt_id));
+    let summary = s.usage(a, None, None, NOW).await.unwrap();
+    assert_eq!(summary.totals.attempts, 1);
+    assert_eq!(summary.totals.requests, 1);
+    s.reset(ResetCommand {
+        key_id: a,
+        counters: vec!["quota".into()],
+        now: NOW,
+    })
+    .await
+    .unwrap();
+    for (i, p) in [&first, &second].iter().enumerate() {
+        s.reconcile(
+            a,
+            p.execution_id,
+            "0.001".into(),
+            "verified statement".into(),
+            NOW,
+        )
+        .await
+        .unwrap();
+        if i == 0 {
+            assert!(matches!(
+                s.admit(AdmissionRequest {
+                    request_id: Uuid::new_v4(),
+                    key_id: a,
+                    now: NOW
+                })
+                .await,
+                Err(StoreError::PendingReconciliation)
+            ));
+        }
+    }
+    let summary = s.usage(a, None, None, NOW).await.unwrap();
+    assert_eq!(summary.quota.generation, 1);
+    assert_eq!(summary.quota.used_usd, "0.00200000");
+    assert_eq!(summary.unresolved_attempts, 0);
+    admit(&s, a, NOW).await;
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn later_phase_revalidates_scope_and_inventory_but_not_postcharge_balance() {
+    let (_dir, s) = setup().await;
+    s.create_price(local("m")).await.unwrap();
+    let a = key(&s, "0.0001").await;
+    let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let other = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let first = phase(&start, "m");
+    s.begin_phase(first.clone()).await.unwrap();
+    s.settle(settlement(&other, vec![record(&other, detail())], NOW))
+        .await
+        .unwrap();
+    let second = phase(&start, "m");
+    s.begin_phase(second.clone()).await.unwrap();
+    let unaccepted = phase(&start, "m");
+    s.begin_phase(unaccepted.clone()).await.unwrap();
+    let mut refused = phase_completion(&unaccepted, false);
+    refused.accepted = false;
+    refused.terminal = false;
+    refused.failed = true;
+    s.settle_phases(
+        settlement(
+            &start,
+            vec![
+                phase_record(&start, &first, false),
+                phase_record(&start, &second, true),
+            ],
+            NOW,
+        ),
+        vec![
+            phase_completion(&first, false),
+            phase_completion(&second, true),
+            refused,
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        s.usage(a, None, None, NOW).await.unwrap().quota.used_usd,
+        "0.00054600"
+    );
+    assert!(
+        !s.usage_records(a, None, 100)
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.execution_id == unaccepted.execution_id)
+    );
+
+    let b = key(&s, "1").await;
+    let group = s
+        .create_provider_group("allowed".into(), vec!["codex".into()])
+        .await
+        .unwrap();
+    s.patch_key(
+        b,
+        KeyPatch {
+            provider_group_id: Some(Some(group.id)),
+            ..Default::default()
+        },
+        NOW,
+    )
+    .await
+    .unwrap();
+    let start = attempt(&s, admit(&s, b, NOW).await, NOW).await;
+    let first = phase(&start, "m");
+    s.begin_phase(first.clone()).await.unwrap();
+    s.patch_provider_group(group.id, None, Some(vec![]))
+        .await
+        .unwrap();
+    assert!(matches!(
+        s.begin_phase(phase(&start, "m")).await,
+        Err(StoreError::PolicyChanged)
+    ));
+    s.settle_phases(
+        settlement(&start, vec![phase_record(&start, &first, true)], NOW),
+        vec![phase_completion(&first, true)],
+    )
+    .await
+    .unwrap();
+
+    let c = key(&s, "1").await;
+    let start = attempt(&s, admit(&s, c, NOW).await, NOW).await;
+    let first = phase(&start, "m");
+    s.begin_phase(first.clone()).await.unwrap();
+    s.set_inventory(Inventory::default()).await.unwrap();
+    assert!(matches!(
+        s.begin_phase(phase(&start, "m")).await,
+        Err(StoreError::PolicyChanged)
+    ));
+    s.settle_phases(
+        settlement(&start, vec![phase_record(&start, &first, true)], NOW),
+        vec![phase_completion(&first, true)],
+    )
+    .await
+    .unwrap();
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn reported_coverage_belongs_to_originating_phase_not_selected_primary() {
+    let (dir, s) = setup().await;
+    let mut reported = local("m");
+    reported.spec = PriceSpec {
+        mode: PricingMode::Reported,
+        reported_field: Some("cost".into()),
+        token_rates: None,
+        metric_rates: vec![],
+    };
+    s.create_price(reported).await.unwrap();
+    s.create_price(local("review")).await.unwrap();
+    s.create_price(local("image")).await.unwrap();
+    let a = key(&s, "1").await;
+    let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let draft = phase(&start, "m");
+    let review = phase(&start, "review");
+    s.begin_phase(draft.clone()).await.unwrap();
+    s.begin_phase(review.clone()).await.unwrap();
+    let mut draft_part = phase_record(&start, &draft, false);
+    draft_part.detail = json!({"cost_details":{"cost":0.1}});
+    let mut draft_child = record(&start, detail());
+    draft_child.model = "image".into();
+    draft_child.pricing_revision = None;
+    draft_child.additional = true;
+    let mut review_child = draft_child.clone();
+    review_child.execution_id = Uuid::new_v4();
+    let draft_child_id = draft_child.execution_id;
+    let review_child_id = review_child.execution_id;
+    let mut draft_result = phase_completion(&draft, false);
+    draft_result.additional_execution_ids.push(draft_child_id);
+    let mut review_result = phase_completion(&review, true);
+    review_result.additional_execution_ids.push(review_child_id);
+    let delivery = settlement(
+        &start,
+        vec![
+            draft_part,
+            phase_record(&start, &review, true),
+            draft_child,
+            review_child,
+        ],
+        NOW,
+    );
+    let results = vec![draft_result, review_result];
+    s.settle_phases(delivery.clone(), results.clone())
+        .await
+        .unwrap();
+    s.settle_phases(delivery.clone(), results.clone())
+        .await
+        .unwrap();
+    let mut wrong_origin = results;
+    wrong_origin[0].additional_execution_ids = vec![review_child_id];
+    wrong_origin[1].additional_execution_ids = vec![draft_child_id];
+    assert!(matches!(
+        s.settle_phases(delivery, wrong_origin).await,
+        Err(StoreError::Conflict(_))
+    ));
+    let rows = s.usage_records(a, None, 100).await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.execution_id == draft.execution_id)
+            .unwrap()
+            .billing_status,
+        "charged"
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.execution_id == draft_child_id)
+            .unwrap()
+            .billing_status,
+        "covered_by_parent"
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.execution_id == review_child_id)
+            .unwrap()
+            .billing_status,
+        "charged"
+    );
+    assert_eq!(
+        s.usage(a, None, None, NOW).await.unwrap().quota.used_usd,
+        "0.10036400"
+    );
+    s.shutdown().await.unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("ledger.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT phase_execution_id FROM execution_phase_children WHERE execution_id=?",
+            [draft_child_id.to_string()],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        draft.execution_id.to_string()
+    );
+}
+
+#[tokio::test]
+async fn phase_settlement_validates_registered_identity_role_price_and_children() {
+    let (_dir, s) = setup().await;
+    s.create_price(local("m")).await.unwrap();
+    s.create_price(local("review")).await.unwrap();
+    let a = key(&s, "1").await;
+    let legacy = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let mut changed = record(&legacy, detail());
+    changed.model = "review".into();
+    changed.pricing_revision = None;
+    assert!(matches!(
+        s.settle(settlement(&legacy, vec![changed], NOW)).await,
+        Err(StoreError::Conflict(_))
+    ));
+    let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let draft = phase(&start, "m");
+    let review = phase(&start, "review");
+    s.begin_phase(draft.clone()).await.unwrap();
+    s.begin_phase(review.clone()).await.unwrap();
+    let delivery = settlement(
+        &start,
+        vec![
+            phase_record(&start, &draft, false),
+            phase_record(&start, &review, true),
+        ],
+        NOW,
+    );
+    let completions = vec![
+        phase_completion(&draft, false),
+        phase_completion(&review, true),
+    ];
+    for change in 0..8 {
+        let mut bad = delivery.clone();
+        let mut outcomes = completions.clone();
+        match change {
+            0 => bad.records[1].model = "m".into(),
+            1 => bad.records[1].execution_id = Uuid::new_v4(),
+            2 => bad.records[0].additional = false,
+            3 => bad.records[1].pricing_revision = Some((999, 1)),
+            4 => outcomes.push(outcomes[0].clone()),
+            5 => outcomes[0].primary = true,
+            6 => outcomes[1].terminal = false,
+            7 => outcomes[0]
+                .additional_execution_ids
+                .push(review.execution_id),
+            _ => unreachable!(),
+        }
+        assert!(
+            matches!(
+                s.settle_phases(bad, outcomes).await,
+                Err(StoreError::Conflict(_))
+            ),
+            "case {change}"
+        );
+    }
+    let mut child = record(&start, detail());
+    child.additional = true;
+    let mut with_child = delivery.clone();
+    with_child.records.push(child.clone());
+    let mut duplicate_child = completions.clone();
+    duplicate_child[0]
+        .additional_execution_ids
+        .push(child.execution_id);
+    duplicate_child[1]
+        .additional_execution_ids
+        .push(child.execution_id);
+    assert!(matches!(
+        s.settle_phases(with_child, duplicate_child).await,
+        Err(StoreError::Conflict(_))
+    ));
+    let mut missing_child = completions.clone();
+    missing_child[0]
+        .additional_execution_ids
+        .push(child.execution_id);
+    assert!(matches!(
+        s.settle_phases(delivery.clone(), missing_child).await,
+        Err(StoreError::Conflict(_))
+    ));
+    let mut duplicate_record = delivery.clone();
+    duplicate_record
+        .records
+        .push(duplicate_record.records[0].clone());
+    assert!(matches!(
+        s.settle_phases(duplicate_record, completions.clone()).await,
+        Err(StoreError::Conflict(_))
+    ));
+    assert!(s.usage_records(a, None, 100).await.unwrap().is_empty());
+    s.settle_phases(delivery, completions).await.unwrap();
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn phase_accounting_failure_keeps_all_ids_unknown_usage_and_origin_coverage_durable() {
+    let (dir, s) = setup().await;
+    let mut price = local("m");
+    price.spec.token_rates.as_mut().unwrap().input_uncached = "92233720368.54775807".into();
+    s.create_price(price).await.unwrap();
+    let mut reported = local("review");
+    reported.spec = PriceSpec {
+        mode: PricingMode::Reported,
+        reported_field: Some("cost".into()),
+        token_rates: None,
+        metric_rates: vec![],
+    };
+    s.create_price(reported).await.unwrap();
+    let a = key(&s, "1").await;
+    let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+    let draft = phase(&start, "m");
+    let review = phase(&start, "review");
+    let missing = phase(&start, "review");
+    for p in [&draft, &review, &missing] {
+        s.begin_phase(p.clone()).await.unwrap();
+    }
+    let mut huge = phase_record(&start, &draft, false);
+    huge.detail = usage::parse_openai(
+        &json!({"usage":{"prompt_tokens":i64::MAX,"completion_tokens":0,"total_tokens":i64::MAX}}),
+    )
+    .unwrap();
+    huge.detail["authorization"] = json!("must-not-persist");
+    let mut selected = phase_record(&start, &review, true);
+    selected.detail = json!({"cost_details":{"cost":0.1}});
+    let mut child = record(&start, json!({"image_count":1}));
+    child.additional = true;
+    child.model = "image".into();
+    child.pricing_revision = None;
+    let child_id = child.execution_id;
+    let mut selected_result = phase_completion(&review, true);
+    selected_result.additional_execution_ids.push(child_id);
+    assert!(matches!(
+        s.settle_phases(
+            settlement(&start, vec![huge, selected, child], NOW),
+            vec![phase_completion(&draft, false), selected_result]
+        )
+        .await,
+        Err(StoreError::Accounting)
+    ));
+    s.shutdown().await.unwrap();
+    let s = Store::open(dir.path().join("ledger.sqlite3")).unwrap();
+    let rows = s.usage_records(a, None, 100).await.unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(!rows.iter().any(|r| r.execution_id == start.attempt_id));
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.execution_id == child_id)
+            .unwrap()
+            .billing_status,
+        "covered_by_parent"
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.billing_status == "pending")
+            .count(),
+        3
+    );
+    let draft_part = rows
+        .iter()
+        .find(|r| r.execution_id == draft.execution_id)
+        .unwrap();
+    assert_eq!(
+        draft_part.detail["token_breakdown"]["input"]["uncached_tokens"],
+        i64::MAX
+    );
+    assert!(draft_part.detail.get("authorization").is_none());
+    assert!(rows.iter().any(|r| r.execution_id == missing.execution_id));
+    s.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn canceled_phase_begin_legacy_settlement_recovers_registered_ids_not_parent() {
+    let (_dir, s) = setup().await;
+    s.create_price(local("m")).await.unwrap();
+    s.create_price(local("review")).await.unwrap();
+    for mixed_legacy_detail in [false, true] {
+        let a = key(&s, "1").await;
+        let start = attempt(&s, admit(&s, a, NOW).await, NOW).await;
+        let first = phase(&start, "m");
+        let second = phase(&start, "review");
+        s.begin_phase(first.clone()).await.unwrap();
+        s.begin_phase(second.clone()).await.unwrap();
+        let mut parts = vec![];
+        let mut child = record(&start, detail());
+        child.additional = true;
+        let child_id = child.execution_id;
+        if mixed_legacy_detail {
+            parts.push(record(&start, detail()));
+            parts.push(child);
+        }
+        let delivery = settlement(&start, parts, NOW);
+        s.settle(delivery.clone()).await.unwrap();
+        s.settle(delivery).await.unwrap();
+        let rows = s.usage_records(a, None, 100).await.unwrap();
+        assert_eq!(rows.len(), if mixed_legacy_detail { 3 } else { 2 });
+        assert!(!rows.iter().any(|r| r.execution_id == start.attempt_id));
+        for p in [&first, &second] {
+            assert_eq!(
+                rows.iter()
+                    .find(|r| r.execution_id == p.execution_id)
+                    .unwrap()
+                    .billing_status,
+                "pending"
+            );
+        }
+        if mixed_legacy_detail {
+            assert_eq!(
+                rows.iter()
+                    .find(|r| r.execution_id == child_id)
+                    .unwrap()
+                    .billing_status,
+                "charged"
+            );
+        }
+        let summary = s.usage(a, None, None, NOW).await.unwrap();
+        assert_eq!(summary.totals.attempts, 1);
+        assert_eq!(summary.totals.requests, 1);
+        assert_eq!(summary.unresolved_attempts, 1);
+    }
     s.shutdown().await.unwrap();
 }

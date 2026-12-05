@@ -1,0 +1,31 @@
+{
+  "input": "{\"type\":\"codex\",\"email\":\"projection@example.invalid\",\"access_token\":\"private\",\"refresh_token\":\"refresh\",\"priority\":7,\"weight\":3,\"websockets\":true,\"request_retry\":2,\"note\":\"operator note\"}",
+  "list": {
+    "files": [
+      {
+        "account": "projection@example.invalid",
+        "account_type": "oauth",
+        "disabled": false,
+        "email": "projection@example.invalid",
+        "name": "projection.json",
+        "note": "operator note",
+        "priority": 7,
+        "provider": "codex",
+        "quota": {
+          "signals": {}
+        },
+        "request_retry": 2,
+        "runtime_only": false,
+        "size": 187,
+        "source": "file",
+        "type": "codex",
+        "websockets": true,
+        "weight": 3
+      }
+    ],
+    "has_more": false,
+    "page": 1,
+    "page_size": 1,
+    "total": 1
+  }
+}

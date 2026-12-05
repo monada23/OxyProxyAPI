@@ -62,6 +62,11 @@ fn is_config_path(path: &str) -> bool {
 }
 
 async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Response<Body> {
+    let identity = request
+        .extensions()
+        .get::<super::AuthenticatedManagement>()
+        .cloned();
+    let authenticated = identity.is_some();
     let path = request.uri().path().to_owned();
     let is_v8 = path.starts_with("/v8/");
     let yaml_endpoint =
@@ -94,6 +99,26 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
             );
         }
         if method == Method::GET {
+            let layout = match Config::project_v8_layout(&snapshot.bytes, &config_key_path(&path)) {
+                Ok(layout) => layout,
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "invalid_config", None),
+            };
+            let (projected, server_id) = match Config::project_server_id(
+                &layout,
+                identity
+                    .as_ref()
+                    .and_then(|identity| identity.server_id.as_deref())
+                    .unwrap_or(""),
+            ) {
+                Ok(projected) => projected,
+                Err(error) => {
+                    return json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "invalid_config",
+                        Some(&error.to_string()),
+                    );
+                }
+            };
             if yaml_endpoint {
                 let content_type = if snapshot.bytes.starts_with(&[0xff, 0xfe])
                     || snapshot.bytes.starts_with(&[0xfe, 0xff])
@@ -102,17 +127,29 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                 } else {
                     "application/yaml; charset=utf-8"
                 };
-                return Response::builder()
-                    .status(StatusCode::OK)
-                    .header(header::CONTENT_TYPE, content_type)
-                    .header(header::CACHE_CONTROL, "no-store")
-                    .header(header::ETAG, &etag)
-                    .body(Body::from(snapshot.bytes.to_vec()))
-                    .expect("valid response");
+                return config_identity(
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, content_type)
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .header(header::ETAG, &etag)
+                        .body(Body::from(projected))
+                        .expect("valid response"),
+                    authenticated,
+                    Some(&server_id),
+                );
             }
-            let value = Config::document_value(&snapshot.bytes)
-                .unwrap_or_else(|_| snapshot.config.value.clone());
-            let value = redact_config(value);
+            let value = match Config::document_value(&projected) {
+                Ok(value) => value,
+                Err(error) => {
+                    return json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "invalid_config",
+                        Some(&error.to_string()),
+                    );
+                }
+            };
+            let value = state.operations.decorate_config(redact_config(value));
             let config_path = config_key_path(&path);
             let Some(result) = lookup_path(&value, &config_path).cloned() else {
                 return etag_error(StatusCode::NOT_FOUND, "not_found", &etag);
@@ -125,7 +162,7 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
             response
                 .headers_mut()
                 .insert(header::ETAG, etag.parse().expect("valid ETag"));
-            return response;
+            return config_identity(response, authenticated, Some(&server_id));
         }
 
         if yaml_endpoint && method != Method::PUT {
@@ -135,25 +172,41 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
         if method != Method::DELETE {
             match to_bytes(request.into_body(), usize::MAX).await {
                 Ok(bytes) => body.extend_from_slice(&bytes),
-                Err(_) => return json_error(StatusCode::BAD_REQUEST, "invalid_body", None),
+                Err(failure) => {
+                    return json_error(
+                        if crate::runtime::http::body_limit::is_too_large(&failure) {
+                            StatusCode::PAYLOAD_TOO_LARGE
+                        } else {
+                            StatusCode::BAD_REQUEST
+                        },
+                        "invalid_body",
+                        None,
+                    );
+                }
             }
         }
         let updated = if yaml_endpoint {
-            if let Err(error) = Config::parse_yaml(&body) {
-                return json_error(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_body",
-                    Some(&error.to_string()),
-                );
-            }
-            replace(state.config.clone(), Some(&snapshot.etag), &body).await
+            body = match Config::prepare_v8_management(&body) {
+                Ok(body) => body,
+                Err(error) => {
+                    return json_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_body",
+                        Some(&error.to_string()),
+                    );
+                }
+            };
+            replace(&state, Some(&snapshot.etag), &body).await
         } else {
             let config_path = config_key_path(&path);
             let update = if method == Method::DELETE {
                 None
             } else {
                 match serde_json::from_slice::<Value>(&body) {
-                    Ok(value) => Some(value),
+                    Ok(mut value) => {
+                        super::config_operations::strip_auth_indexes(&config_path, &mut value);
+                        Some(value)
+                    }
                     Err(_) => return json_error(StatusCode::BAD_REQUEST, "invalid_json", None),
                 }
             };
@@ -167,9 +220,9 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                 return method_not_allowed();
             }
             edit(
-                state.config.clone(),
-                Some(&snapshot.etag),
-                &path_as_config_key(&config_path),
+                &state,
+                &snapshot,
+                &config_path,
                 update.as_ref(),
                 method == Method::PATCH,
             )
@@ -195,6 +248,11 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                     .unwrap_or(etag);
                 return etag_error(status, code, &current);
             }
+            Err(ConfigWriteError::Invalid(crate::config::ConfigError::InvalidConfig(error)))
+                if method == Method::DELETE && error == "not_found" =>
+            {
+                return json_error(StatusCode::NOT_FOUND, "not_found", None);
+            }
             Err(ConfigWriteError::Invalid(error)) => {
                 return json_error(
                     StatusCode::BAD_REQUEST,
@@ -210,21 +268,15 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                 );
             }
         };
-        if let Err(error) = state.operations.config_changed(snapshot.clone()).await {
-            tracing::error!(%error, "legacy management config reload failed");
-            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "reload_failed", None);
-        }
         let etag = format!("\"{}\"", snapshot.etag);
-        let server_id = state
-            .server_id
-            .as_deref()
-            .or_else(|| {
-                snapshot
-                    .config
-                    .get("server.server-id")
-                    .and_then(Value::as_str)
-            })
-            .unwrap_or("");
+        let server_id = snapshot
+            .config
+            .get("server.server-id")
+            .and_then(Value::as_str)
+            .and_then(|id| uuid::Uuid::parse_str(id.trim()).ok())
+            .filter(|id| !id.is_nil())
+            .map(|id| id.to_string())
+            .unwrap_or_default();
         let mut response = json_response(
             StatusCode::OK,
             serde_json::json!({"status":"ok","config-version":8,"server-id":server_id}),
@@ -232,7 +284,7 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
         response
             .headers_mut()
             .insert(header::ETAG, etag.parse().expect("valid ETag"));
-        return response;
+        return config_identity(response, authenticated, Some(&server_id));
     }
 
     match (method, path.as_str()) {
@@ -266,15 +318,25 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                     );
                 }
             };
-            if let Err(error) = Config::parse_yaml(&bytes) {
-                return json_error(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_yaml",
-                    Some(&error.to_string()),
-                );
-            }
-            snapshot = match replace(state.config.clone(), None, &bytes).await {
-                Ok(snapshot) => snapshot,
+            let bytes = match Config::parse_yaml(&bytes).and_then(|config| {
+                match config.get("server.server-id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => {
+                        Config::project_server_id(&bytes, "").map(|(bytes, _)| bytes)
+                    }
+                    _ => Config::ensure_management_server_id(&bytes),
+                }
+            }) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return json_error(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_yaml",
+                        Some(&error.to_string()),
+                    );
+                }
+            };
+            match replace(&state, None, &bytes).await {
+                Ok(_) => {}
                 Err(ConfigWriteError::Invalid(error)) => {
                     return json_error(
                         StatusCode::UNPROCESSABLE_ENTITY,
@@ -293,14 +355,6 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                     );
                 }
             };
-            if let Err(error) = state.operations.config_changed(snapshot).await {
-                tracing::error!(%error, "legacy management config reload failed");
-                return json_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "reload_failed",
-                    Some("failed to reload config"),
-                );
-            }
             json_response(
                 StatusCode::OK,
                 serde_json::json!({"ok":true,"changed":["config"]}),
@@ -308,6 +362,19 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
         }
         _ => method_not_allowed(),
     }
+}
+
+fn config_identity(
+    mut response: Response<Body>,
+    authenticated: bool,
+    server_id: Option<&str>,
+) -> Response<Body> {
+    if authenticated && let Some(server_id) = server_id {
+        response
+            .extensions_mut()
+            .insert(super::ConfigServerIdentity(server_id.into()));
+    }
+    response
 }
 
 async fn read_snapshot(manager: ConfigManager) -> Result<ConfigSnapshot, String> {
@@ -318,32 +385,36 @@ async fn read_snapshot(manager: ConfigManager) -> Result<ConfigSnapshot, String>
 }
 
 async fn replace(
-    manager: ConfigManager,
+    state: &LegacyState,
     expected: Option<&str>,
     bytes: &[u8],
 ) -> Result<ConfigSnapshot, ConfigWriteError> {
-    let expected = expected.map(str::to_owned);
-    let bytes = bytes.to_vec();
-    tokio::task::spawn_blocking(move || manager.replace(expected.as_deref(), &bytes))
+    state
+        .operations
+        .commit_config(expected.map(str::to_owned), bytes.to_vec())
         .await
-        .map_err(|error| ConfigWriteError::Io(std::io::Error::other(error.to_string())))?
 }
 
 async fn edit(
-    manager: ConfigManager,
-    expected: Option<&str>,
-    path: &str,
+    state: &LegacyState,
+    snapshot: &ConfigSnapshot,
+    path: &[String],
     value: Option<&Value>,
     merge: bool,
 ) -> Result<ConfigSnapshot, ConfigWriteError> {
-    let expected = expected.map(str::to_owned);
-    let path = path.to_owned();
+    let expected = snapshot.etag.clone();
+    let original = snapshot.bytes.clone();
+    let path = path.to_vec();
     let value = value.cloned();
-    tokio::task::spawn_blocking(move || {
-        manager.edit(expected.as_deref(), &path, value.as_ref(), merge)
+    let bytes = tokio::task::spawn_blocking(move || {
+        Config::edit_v8_management(&original, &path, value.as_ref(), merge)
     })
     .await
-    .map_err(|error| ConfigWriteError::Io(std::io::Error::other(error.to_string())))?
+    .map_err(|error| ConfigWriteError::Io(std::io::Error::other(error.to_string())))??;
+    state
+        .operations
+        .commit_config(Some(expected), bytes)
+        .await
 }
 
 fn config_key_path(path: &str) -> Vec<String> {
@@ -357,9 +428,6 @@ fn config_key_path(path: &str) -> Vec<String> {
     suffix.split('/').map(percent_decode).collect()
 }
 
-fn path_as_config_key(path: &[String]) -> String {
-    path.join("/")
-}
 
 fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
@@ -470,7 +538,7 @@ fn json_response(status: StatusCode, value: Value) -> Response<Body> {
     let body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec());
     Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
         .body(Body::from(body))
         .expect("valid response")
 }
@@ -488,7 +556,7 @@ fn etag_error(status: StatusCode, code: &str, etag: &str) -> Response<Body> {
     Response::builder()
         .status(status)
         .header(header::ETAG, etag)
-        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
         .body(Body::from(serde_json::json!({"error":code}).to_string()))
         .expect("valid response")
 }
@@ -634,8 +702,8 @@ fn operation_for(path: &str, method: &Method) -> Option<LegacyOperation> {
                     GetPluginQuota
                 } else if id.ends_with("/quota") && method == Method::POST {
                     FetchPluginQuota
-                } else if (id.ends_with("/quota") || id.ends_with("/quota/reset"))
-                    && method == Method::DELETE
+                } else if (id.ends_with("/quota") && method == Method::DELETE)
+                    || (id.ends_with("/quota/reset") && method == Method::POST)
                 {
                     ResetPluginQuota
                 } else if !id.contains('/') && method == Method::DELETE {
@@ -648,9 +716,13 @@ fn operation_for(path: &str, method: &Method) -> Option<LegacyOperation> {
                 && method == Method::POST
             {
                 InstallPluginFromStore
-            } else if v0.starts_with("/request-error-logs/") && method == Method::GET {
+            } else if v0.starts_with("/request-error-logs/")
+                && matches!(method, &Method::GET | &Method::HEAD)
+            {
                 DownloadRequestErrorLog
-            } else if v0.starts_with("/request-log-by-id/") && method == Method::GET {
+            } else if v0.starts_with("/request-log-by-id/")
+                && matches!(method, &Method::GET | &Method::HEAD)
+            {
                 GetRequestLogByID
             } else if v0.starts_with("/model-definitions/") && method == Method::GET {
                 GetStaticModelDefinitions
@@ -700,9 +772,13 @@ fn operation_v8(path: &str, method: &Method) -> Option<LegacyOperation> {
         ("/plugins", &Method::GET) => ListPlugins,
         ("/plugins/store", &Method::GET) => ListPluginStore,
         _ => {
-            if rest.starts_with("/observability/logs/errors/") && method == &Method::GET {
+            if rest.starts_with("/observability/logs/errors/")
+                && matches!(method, &Method::GET | &Method::HEAD)
+            {
                 DownloadRequestErrorLog
-            } else if rest.starts_with("/observability/logs/requests/") && method == &Method::GET {
+            } else if rest.starts_with("/observability/logs/requests/")
+                && matches!(method, &Method::GET | &Method::HEAD)
+            {
                 GetRequestLogByID
             } else if rest.starts_with("/routing/model-definitions/") && method == &Method::GET {
                 GetStaticModelDefinitions
@@ -733,4 +809,17 @@ fn operation_v8(path: &str, method: &Method) -> Option<LegacyOperation> {
             }
         }
     })
+}
+
+pub(super) fn is_builtin_route(path: &str, method: &str) -> bool {
+    let config_route = match path {
+        "/v0/management/config" => method == "GET",
+        "/v0/management/config.yaml" => matches!(method, "GET" | "PUT"),
+        _ => is_config_path(path),
+    };
+    config_route
+        || path.starts_with("/v8/management/oxyproxy/")
+        || Method::from_bytes(method.as_bytes())
+            .ok()
+            .is_some_and(|method| operation_for(path, &method).is_some())
 }

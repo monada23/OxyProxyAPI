@@ -1,0 +1,413 @@
+{
+  "cases": [
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "ns__f"
+          },
+          {
+            "type": "namespace",
+            "name": "ns",
+            "tools": [
+              {
+                "type": "function",
+                "name": "f"
+              }
+            ]
+          }
+        ]
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "ns__f",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "namespace",
+            "name": "ns",
+            "tools": [
+              {
+                "type": "function",
+                "name": "f"
+              }
+            ]
+          },
+          {
+            "type": "function",
+            "name": "ns__f"
+          }
+        ]
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "ns__f",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "type": "object",
+              "anyOf": [
+                {
+                  "properties": {
+                    "x": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "type": "object",
+              "anyOf": [
+                {
+                  "properties": {
+                    "x": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        ],
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "strict": true,
+            "parameters": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "strict": false,
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": true
+            }
+          }
+        ],
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "type": "object",
+              "$defs": {
+                "unused": {
+                  "type": "string"
+                }
+              },
+              "properties": {
+                "x": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "type": "object",
+              "$defs": {
+                "unused": {
+                  "type": "string"
+                }
+              },
+              "properties": {
+                "x": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ],
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "type": "object",
+              "$defs": {
+                "x": {
+                  "type": "string"
+                }
+              },
+              "properties": {
+                "x": {
+                  "$ref": "#/$defs/x"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "parameters": {
+              "properties": {
+                "x": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          }
+        ],
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "web_search"
+          },
+          {
+            "type": "function",
+            "name": "clientfn_web_search"
+          },
+          {
+            "type": "web_search"
+          }
+        ],
+        "tool_choice": {
+          "type": "function",
+          "name": "web_search"
+        }
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "clientfn_web_search_1",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          {
+            "type": "function",
+            "name": "clientfn_web_search",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          {
+            "type": "web_search"
+          }
+        ],
+        "tool_choice": {
+          "type": "function",
+          "name": "clientfn_web_search_1"
+        },
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    },
+    {
+      "input": {
+        "model": "grok-4.6",
+        "input": [
+          {
+            "type": "additional_tools",
+            "tools": [
+              {
+                "type": "function",
+                "name": "f",
+                "description": "history"
+              },
+              {
+                "type": "function",
+                "name": "g"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "description": "current"
+          }
+        ]
+      },
+      "output": {
+        "model": "grok-4.6",
+        "input": [],
+        "tools": [
+          {
+            "type": "function",
+            "name": "f",
+            "description": "current",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          {
+            "type": "function",
+            "name": "g",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "stream": true,
+        "store": false,
+        "parallel_tool_calls": true,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "instructions": ""
+      }
+    }
+  ],
+  "source_revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

@@ -136,7 +136,9 @@ impl OAuthManager {
             .get(state)
             .filter(|flow| flow.expires > tokio::time::Instant::now())
             .ok_or_else(|| RuntimeError::Invalid("OAuth state not found or expired".into()))?;
-        Ok(flow.status.clone())
+        let mut status = flow.status.clone();
+        status.credential = None;
+        Ok(status)
     }
     pub async fn callback(
         &self,

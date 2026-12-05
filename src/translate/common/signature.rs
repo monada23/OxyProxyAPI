@@ -10,11 +10,175 @@ use std::{
 pub const MAX_SIGNATURE_LEN: usize = 32 * 1024 * 1024;
 pub const GEMINI_BYPASS: &str = "skip_thought_signature_validator";
 pub const SIGNATURE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub fn normalize_meta(raw: &str) -> Option<String> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let signature = raw.trim();
+    if signature.len() > MAX_SIGNATURE_LEN || !signature.starts_with("Q-PaDg") {
+        return None;
+    }
+    let native = if let Some((native, suffix)) = signature.split_once('.') {
+        if suffix.is_empty()
+            || suffix.len() > 128
+            || !suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        native
+    } else {
+        signature
+    };
+    let remainder = native.len() % 4;
+    if remainder == 1 {
+        return None;
+    }
+    let decoded_len = native.len() / 4 * 3
+        + match remainder {
+            2 => 1,
+            3 => 2,
+            _ => 0,
+        };
+    let payload = decoded_len.checked_sub(45)?;
+    if payload < 1024
+        || !payload.is_power_of_two()
+        || !native
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let mut header = [0; 6];
+    URL_SAFE_NO_PAD
+        .decode_slice(&native[..8], &mut header)
+        .ok()?;
+    if header[..5] != [0x43, 0xe3, 0xda, 0x0e, 0x01] {
+        return None;
+    }
+    let last = *native.as_bytes().last()?;
+    let last = match last {
+        b'A'..=b'Z' => last - b'A',
+        b'a'..=b'z' => last - b'a' + 26,
+        b'0'..=b'9' => last - b'0' + 52,
+        b'-' => 62,
+        b'_' => 63,
+        _ => return None,
+    };
+    if (remainder == 2 && last & 15 != 0) || (remainder == 3 && last & 3 != 0) {
+        return None;
+    }
+    Some(signature.into())
+}
+
+#[cfg(test)]
+mod meta_tests {
+    use super::*;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    #[test]
+    fn native_buckets_router_suffix_and_canonical_bits() {
+        for payload in [1024, 2048, 4096] {
+            let mut bytes = vec![0; 45 + payload];
+            bytes[..5].copy_from_slice(&[0x43, 0xe3, 0xda, 0x0e, 1]);
+            let signature = URL_SAFE_NO_PAD.encode(&bytes);
+            assert_eq!(
+                normalize_meta(&format!(" {signature}.Route1 ")).unwrap(),
+                format!("{signature}.Route1")
+            );
+            for suffix in [".", ".a-b", ".a.b", "="] {
+                assert!(normalize_meta(&format!("{signature}{suffix}")).is_none());
+            }
+            bytes[4] = 2;
+            assert!(normalize_meta(&URL_SAFE_NO_PAD.encode(&bytes)).is_none());
+        }
+        let mut bytes = vec![0; 1069];
+        bytes[..5].copy_from_slice(&[0x43, 0xe3, 0xda, 0x0e, 1]);
+        let mut signature = URL_SAFE_NO_PAD.encode(&bytes);
+        signature.pop();
+        signature.push('B');
+        assert!(normalize_meta(&signature).is_none());
+        bytes.push(0);
+        assert!(normalize_meta(&URL_SAFE_NO_PAD.encode(bytes)).is_none());
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Provider {
     Claude,
     Gemini,
+    Gpt,
+    Grok,
+    Kimi,
+    Meta,
+    Swe,
     Unknown,
+}
+
+pub fn provider_for_model(model: &str) -> Provider {
+    let model = super::thinking::parse_suffix(model).model.trim();
+    let model = if model.chars().any(char::is_uppercase) {
+        std::borrow::Cow::Owned(model.to_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(model)
+    };
+    let classify = |name: &str| {
+        if name.contains("claude")
+            || name.starts_with("anthropic/")
+            || name.contains("/anthropic/")
+            || ["fable-", "opus-", "sonnet-", "haiku-"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        {
+            Provider::Claude
+        } else if name.contains("gemini") {
+            Provider::Gemini
+        } else if ["gpt", "openai", "codex"]
+            .iter()
+            .any(|part| name.contains(part))
+            || ["o1", "o3", "o4"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        {
+            Provider::Gpt
+        } else if name.contains("kimi")
+            || name.contains("moonshot")
+            || name.starts_with("k2")
+            || name.starts_with("k3")
+        {
+            Provider::Kimi
+        } else if name.contains("grok") {
+            Provider::Grok
+        } else if name == "muse"
+            || name.starts_with("muse-")
+            || name.starts_with("muse_")
+            || name.ends_with("/muse")
+            || name.contains("/muse-")
+            || name.contains("/muse_")
+            || ["meta-muse", "meta_muse"].iter().any(|prefix| {
+                name.find(prefix).is_some_and(|index| {
+                    let rest = &name[index + prefix.len()..];
+                    rest.is_empty() || rest.starts_with(['-', '_', '.', ':'])
+                })
+            })
+        {
+            Provider::Meta
+        } else if name.contains("swe-") {
+            Provider::Swe
+        } else {
+            Provider::Unknown
+        }
+    };
+    let tail = model
+        .rsplit('/')
+        .next()
+        .filter(|tail| !tail.is_empty())
+        .unwrap_or(&model);
+    tail.rsplit(':')
+        .map(classify)
+        .find(|provider| *provider != Provider::Unknown)
+        .unwrap_or_else(|| {
+            if tail != model {
+                classify(&model)
+            } else {
+                Provider::Unknown
+            }
+        })
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlockKind {

@@ -72,6 +72,17 @@ async fn authoritative_git_journal_survives_disposable_mirror_and_never_replays(
     let journal = Arc::new(RefreshJournal::from_git(store));
     let key = "e".repeat(64);
     assert!(journal.claim(&key).await.unwrap());
+    let claim_ref = format!("refs/tags/cliproxy-refresh/claim/{key}");
+    let receipt_ref = format!("refs/tags/cliproxy-refresh/receipt/{key}");
+    let (claim_oid, claim_message) = {
+        let repo = git2::Repository::open_bare(&remote).unwrap();
+        let oid = repo.find_reference(&claim_ref).unwrap().target().unwrap();
+        let commit = repo.find_commit(oid).unwrap();
+        assert_eq!(commit.parent_count(), 0);
+        assert_eq!(commit.tree().unwrap().len(), 0);
+        assert!(commit.message_bytes().starts_with(b"refresh claim "));
+        (oid, commit.message_bytes().to_vec())
+    };
     journal.mark_dispatched(&key).await.unwrap();
     let second = tokio::task::spawn_blocking({
         let config = config("two");
@@ -87,20 +98,26 @@ async fn authoritative_git_journal_survives_disposable_mirror_and_never_replays(
         b"{\"stage\":\"dispatched\"}"
     );
     assert!(second.release_before_send(&key).await.is_err());
-    journal
-        .complete(
-            &key,
-            b"{\"value\":{\"access_token\":\"fixture\",\"refresh_token\":\"rotated\"}}",
-        )
-        .await
-        .unwrap();
+    let receipt = b"{\"value\":{\"access_token\":\"fixture\",\"refresh_token\":\"rotated\"}}";
+    journal.complete(&key, receipt).await.unwrap();
+    let receipt_oid = {
+        let repo = git2::Repository::open_bare(&remote).unwrap();
+        let oid = repo.find_reference(&receipt_ref).unwrap().target().unwrap();
+        let commit = repo.find_commit(oid).unwrap();
+        assert_eq!(commit.parent_count(), 0);
+        assert_eq!(commit.tree().unwrap().len(), 0);
+        assert_eq!(commit.message_bytes(), receipt);
+        oid
+    };
+    let mirrored_receipt = second.read(&key).await.unwrap().unwrap();
+    assert_eq!(mirrored_receipt, receipt);
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&second.read(&key).await.unwrap().unwrap())
+        serde_json::from_slice::<serde_json::Value>(&mirrored_receipt)
             .unwrap()["value"]["refresh_token"],
         "rotated"
     );
     assert!(journal.complete(&key, b"{}").await.is_err());
-    let repo = git2::Repository::open_bare(remote).unwrap();
+    let repo = git2::Repository::open_bare(&remote).unwrap();
     assert!(
         repo.find_reference(&format!("refs/tags/cliproxy-refresh/claim/{key}"))
             .is_ok()
@@ -108,5 +125,27 @@ async fn authoritative_git_journal_survives_disposable_mirror_and_never_replays(
     assert!(
         repo.find_reference(&format!("refs/tags/cliproxy-refresh/receipt/{key}"))
             .is_ok()
+    );
+    assert_eq!(
+        repo.find_reference(&claim_ref).unwrap().target(),
+        Some(claim_oid)
+    );
+    assert_eq!(
+        repo.find_commit(claim_oid).unwrap().message_bytes(),
+        claim_message
+    );
+    assert_eq!(
+        repo.find_reference(&receipt_ref).unwrap().target(),
+        Some(receipt_oid)
+    );
+    assert_eq!(repo.find_commit(receipt_oid).unwrap().message_bytes(), receipt);
+    let mirror = git2::Repository::open(root.path().join("two")).unwrap();
+    assert_eq!(
+        mirror.find_reference(&receipt_ref).unwrap().target(),
+        Some(receipt_oid)
+    );
+    assert_eq!(
+        mirror.find_commit(receipt_oid).unwrap().message_bytes(),
+        receipt
     );
 }

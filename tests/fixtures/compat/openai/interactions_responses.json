@@ -1,0 +1,462 @@
+{
+  "count": {
+    "usage": {
+      "prompt_tokens": 13,
+      "completion_tokens": 0,
+      "total_tokens": 13
+    },
+    "unknown": {
+      "keep": true
+    }
+  },
+  "count_input": {
+    "usage": {
+      "prompt_tokens": 13,
+      "completion_tokens": 0,
+      "total_tokens": 13
+    },
+    "unknown": {
+      "keep": true
+    }
+  },
+  "events": [
+    {
+      "interaction": {
+        "id": "resp_1",
+        "status": "in_progress",
+        "object": "interaction",
+        "model": "m"
+      },
+      "event_type": "interaction.created"
+    },
+    {
+      "interaction_id": "resp_1",
+      "status": "in_progress",
+      "event_type": "interaction.status_update"
+    },
+    {
+      "index": 0,
+      "step": {
+        "type": "model_output"
+      },
+      "event_type": "step.start"
+    },
+    {
+      "index": 0,
+      "delta": {
+        "text": "answer",
+        "type": "text"
+      },
+      "event_type": "step.delta"
+    },
+    {
+      "index": 0,
+      "event_type": "step.stop"
+    },
+    {
+      "index": 1,
+      "step": {
+        "type": "thought"
+      },
+      "event_type": "step.start"
+    },
+    {
+      "index": 1,
+      "delta": {
+        "content": {
+          "text": "deliberate",
+          "type": "text"
+        },
+        "type": "thought_summary"
+      },
+      "event_type": "step.delta"
+    },
+    {
+      "index": 1,
+      "delta": {
+        "content": {
+          "text": "deliberate",
+          "type": "text"
+        },
+        "type": "thought_summary"
+      },
+      "event_type": "step.delta"
+    },
+    {
+      "index": 1,
+      "event_type": "step.stop"
+    },
+    {
+      "index": 2,
+      "step": {
+        "type": "function_call",
+        "id": "call_1",
+        "call_id": "call_1",
+        "name": "lookup",
+        "arguments": {}
+      },
+      "event_type": "step.start"
+    },
+    {
+      "index": 2,
+      "delta": {
+        "arguments": "{\"q\":",
+        "type": "arguments_delta"
+      },
+      "event_type": "step.delta"
+    },
+    {
+      "index": 2,
+      "delta": {
+        "arguments": "\"x\"}",
+        "type": "arguments_delta"
+      },
+      "event_type": "step.delta"
+    },
+    {
+      "index": 2,
+      "event_type": "step.stop"
+    },
+    {
+      "interaction": {
+        "id": "resp_1",
+        "status": "completed",
+        "usage": {
+          "input_tokens": 11,
+          "total_input_tokens": 11,
+          "output_tokens": 7,
+          "total_output_tokens": 7,
+          "total_tokens": 18,
+          "cached_tokens": 3,
+          "total_cached_tokens": 3,
+          "reasoning_tokens": 2,
+          "total_thought_tokens": 2
+        },
+        "created": "2026-12-04T14:23:50Z",
+        "updated": "2026-12-04T14:23:50Z",
+        "service_tier": "standard",
+        "object": "interaction",
+        "model": "m"
+      },
+      "event_type": "interaction.completed"
+    },
+    "[DONE]"
+  ],
+  "frames": [
+    "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"response-model\",\"created_at\":1700000000}}",
+    "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}",
+    "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"answer\"}",
+    "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"answer\"}]}}",
+    "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"reason_1\",\"type\":\"reasoning\",\"summary\":[]}}",
+    "data: {\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"reason_1\",\"output_index\":1,\"delta\":\"deliberate\"}",
+    "data: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"reason_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"deliberate\"}]}}",
+    "data: {\"type\":\"response.output_item.added\",\"output_index\":2,\"item\":{\"id\":\"item_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":\"\"}}",
+    "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"item_1\",\"output_index\":2,\"delta\":\"{\\\"q\\\":\"}",
+    "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"item_1\",\"output_index\":2,\"delta\":\"\\\"x\\\"}\"}",
+    "data: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"id\":\"item_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":\"{\\\"q\\\":\\\"x\\\"}\"}}",
+    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"model\":\"response-model\",\"service_tier\":\"priority\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"answer\"}]},{\"id\":\"reason_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"deliberate\"}]},{\"id\":\"item_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":\"{\\\"q\\\":\\\"x\\\"}\"}],\"usage\":{\"input_tokens\":11,\"output_tokens\":7,\"total_tokens\":18,\"input_tokens_details\":{\"cached_tokens\":3},\"output_tokens_details\":{\"reasoning_tokens\":2}}}}",
+    "data: [DONE]"
+  ],
+  "input": {
+    "model": "m",
+    "system_instruction": {
+      "parts": [
+        {
+          "text": "system"
+        },
+        {
+          "text": " rules"
+        }
+      ]
+    },
+    "input": [
+      {
+        "type": "user_input",
+        "content": "hello"
+      },
+      {
+        "type": "thought",
+        "content": [
+          {
+            "text": "consider"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "lookup",
+        "arguments": {
+          "q": "x"
+        }
+      },
+      {
+        "type": "function_result",
+        "call_id": "call_1",
+        "name": "lookup",
+        "result": {
+          "ok": true
+        }
+      },
+      {
+        "type": "model_output",
+        "content": "ready"
+      }
+    ],
+    "tools": [
+      {
+        "function_declarations": [
+          {
+            "name": "lookup",
+            "description": "Find",
+            "parameters": {
+              "type": "object"
+            }
+          }
+        ]
+      }
+    ],
+    "unknown": {
+      "keep": true
+    }
+  },
+  "nonstream": {
+    "id": "resp_1",
+    "object": "interaction",
+    "status": "completed",
+    "model": "m",
+    "steps": [
+      {
+        "type": "model_output",
+        "content": [
+          {
+            "type": "text",
+            "text": "answer"
+          }
+        ]
+      },
+      {
+        "type": "thought",
+        "content": [
+          {
+            "type": "text",
+            "text": "deliberate"
+          }
+        ]
+      },
+      {
+        "type": "function_call",
+        "name": "lookup",
+        "arguments": {
+          "q": "x"
+        },
+        "call_id": "call_1"
+      }
+    ],
+    "usage": {
+      "input_tokens": 11,
+      "total_input_tokens": 11,
+      "output_tokens": 7,
+      "total_output_tokens": 7,
+      "total_tokens": 18,
+      "cached_tokens": 3,
+      "total_cached_tokens": 3,
+      "reasoning_tokens": 2,
+      "total_thought_tokens": 2
+    }
+  },
+  "raw_events": [
+    "event: interaction.created\ndata: {\"interaction\":{\"id\":\"resp_1\",\"status\":\"in_progress\",\"object\":\"interaction\",\"model\":\"m\"},\"event_type\":\"interaction.created\"}\n\n",
+    "event: interaction.status_update\ndata: {\"interaction_id\":\"resp_1\",\"status\":\"in_progress\",\"event_type\":\"interaction.status_update\"}\n\n",
+    "event: step.start\ndata: {\"index\":0,\"step\":{\"type\":\"model_output\"},\"event_type\":\"step.start\"}\n\n",
+    "event: step.delta\ndata: {\"index\":0,\"delta\":{\"text\":\"answer\",\"type\":\"text\"},\"event_type\":\"step.delta\"}\n\n",
+    "event: step.stop\ndata: {\"index\":0,\"event_type\":\"step.stop\"}\n\n",
+    "event: step.start\ndata: {\"index\":1,\"step\":{\"type\":\"thought\"},\"event_type\":\"step.start\"}\n\n",
+    "event: step.delta\ndata: {\"index\":1,\"delta\":{\"content\":{\"text\":\"deliberate\",\"type\":\"text\"},\"type\":\"thought_summary\"},\"event_type\":\"step.delta\"}\n\n",
+    "event: step.delta\ndata: {\"index\":1,\"delta\":{\"content\":{\"text\":\"deliberate\",\"type\":\"text\"},\"type\":\"thought_summary\"},\"event_type\":\"step.delta\"}\n\n",
+    "event: step.stop\ndata: {\"index\":1,\"event_type\":\"step.stop\"}\n\n",
+    "event: step.start\ndata: {\"index\":2,\"step\":{\"type\":\"function_call\",\"id\":\"call_1\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":{}},\"event_type\":\"step.start\"}\n\n",
+    "event: step.delta\ndata: {\"index\":2,\"delta\":{\"arguments\":\"{\\\"q\\\":\",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+    "event: step.delta\ndata: {\"index\":2,\"delta\":{\"arguments\":\"\\\"x\\\"}\",\"type\":\"arguments_delta\"},\"event_type\":\"step.delta\"}\n\n",
+    "event: step.stop\ndata: {\"index\":2,\"event_type\":\"step.stop\"}\n\n",
+    "event: interaction.completed\ndata: {\"interaction\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":11,\"total_input_tokens\":11,\"output_tokens\":7,\"total_output_tokens\":7,\"total_tokens\":18,\"cached_tokens\":3,\"total_cached_tokens\":3,\"reasoning_tokens\":2,\"total_thought_tokens\":2},\"created\":\"2026-12-04T14:23:50Z\",\"updated\":\"2026-12-04T14:23:50Z\",\"service_tier\":\"standard\",\"object\":\"interaction\",\"model\":\"m\"},\"event_type\":\"interaction.completed\"}\n\n",
+    "event: done\ndata: [DONE]\n\n"
+  ],
+  "requests": [
+    {
+      "request": {
+        "model": "m",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          },
+          {
+            "type": "reasoning",
+            "summary": [
+              {
+                "type": "summary_text",
+                "text": "consider"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "lookup",
+            "arguments": "{\"q\":\"x\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_1",
+            "output": "{\"ok\":true}",
+            "name": "lookup"
+          },
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "ready"
+              }
+            ]
+          }
+        ],
+        "instructions": "system rules",
+        "tools": [
+          {
+            "type": "function",
+            "name": "lookup",
+            "description": "Find",
+            "parameters": {
+              "type": "object"
+            }
+          }
+        ]
+      },
+      "stream": false
+    },
+    {
+      "request": {
+        "model": "m",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          },
+          {
+            "type": "reasoning",
+            "summary": [
+              {
+                "type": "summary_text",
+                "text": "consider"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "lookup",
+            "arguments": "{\"q\":\"x\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_1",
+            "output": "{\"ok\":true}",
+            "name": "lookup"
+          },
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "ready"
+              }
+            ]
+          }
+        ],
+        "stream": true,
+        "instructions": "system rules",
+        "tools": [
+          {
+            "type": "function",
+            "name": "lookup",
+            "description": "Find",
+            "parameters": {
+              "type": "object"
+            }
+          }
+        ]
+      },
+      "stream": true
+    }
+  ],
+  "response_input": {
+    "id": "resp_1",
+    "status": "completed",
+    "model": "response-model",
+    "service_tier": "priority",
+    "output": [
+      {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "output_text",
+            "text": "answer"
+          }
+        ]
+      },
+      {
+        "id": "reason_1",
+        "type": "reasoning",
+        "summary": [
+          {
+            "type": "summary_text",
+            "text": "deliberate"
+          }
+        ]
+      },
+      {
+        "id": "item_1",
+        "type": "function_call",
+        "call_id": "call_1",
+        "name": "lookup",
+        "arguments": "{\"q\":\"x\"}"
+      },
+      {
+        "type": "future_item",
+        "unknown": {
+          "keep": true
+        }
+      }
+    ],
+    "usage": {
+      "input_tokens": 11,
+      "output_tokens": 7,
+      "total_tokens": 18,
+      "input_tokens_details": {
+        "cached_tokens": 3
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 2
+      }
+    }
+  },
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

@@ -1,0 +1,267 @@
+{
+  "continuation": {
+    "base": {
+      "model": "gemini-2.5-flash",
+      "request": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "continuation_token": "old"
+      }
+    },
+    "result": {
+      "model": "gemini-2.5-flash",
+      "request": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "continuationToken": "next-token"
+      }
+    },
+    "token": "next-token"
+  },
+  "requests": [
+    {
+      "headers": {},
+      "input": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "generationConfig": {
+            "maxOutputTokens": 64
+          },
+          "labels": {
+            "team": "fixture"
+          },
+          "sessionId": "123"
+        }
+      },
+      "request": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "hi"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 64
+        },
+        "labels": {
+          "team": "fixture"
+        },
+        "model": "gemini-2.5-flash",
+        "sessionId": "123"
+      },
+      "v1internal": {
+        "model": "gemini-2.5-flash",
+        "project": "fixture-project",
+        "request": {
+          "contents": [
+            {
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "generationConfig": {
+            "maxOutputTokens": 64
+          },
+          "labels": {
+            "team": "fixture"
+          },
+          "sessionId": "123"
+        }
+      }
+    },
+    {
+      "headers": {},
+      "input": {
+        "model": "gemini-2.5-flash",
+        "request": {
+          "aicode": {
+            "experience": "GEMINI_FLASH"
+          },
+          "contents": [],
+          "enabledCreditTypes": [
+            "GOOGLE_ONE_AI"
+          ],
+          "entitlement": {
+            "userTier": "paid-tier"
+          }
+        }
+      },
+      "request": {
+        "aicode": {
+          "enabledCredits": [
+            "GOOGLE_ONE_AI"
+          ],
+          "experience": "GEMINI_FLASH"
+        },
+        "contents": [],
+        "entitlement": {
+          "userTier": "paid-tier"
+        }
+      },
+      "v1internal": {
+        "enabledCreditTypes": [
+          "GOOGLE_ONE_AI"
+        ],
+        "model": "gemini-2.5-flash",
+        "request": {
+          "contents": []
+        }
+      }
+    }
+  ],
+  "responses": [
+    {
+      "input": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "hello"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": 1,
+            "index": 0
+          }
+        ],
+        "responseId": "fixed",
+        "usageMetadata": {
+          "candidatesTokenCount": 4,
+          "promptTokenCount": 11,
+          "totalTokenCount": 15
+        }
+      },
+      "response": {
+        "response": {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ],
+                "role": "model"
+              },
+              "finishReason": "STOP",
+              "index": 0
+            }
+          ],
+          "responseId": "fixed",
+          "usageMetadata": {
+            "candidatesTokenCount": 4,
+            "promptTokenCount": 11,
+            "totalTokenCount": 15
+          }
+        }
+      }
+    },
+    {
+      "input": {
+        "candidates": [
+          {
+            "finishReason": 10
+          }
+        ],
+        "creditUsageMetadata": {
+          "consumedCredits": 1,
+          "remainingCredits": 9
+        },
+        "metadata": {
+          "fixed": true
+        }
+      },
+      "response": {
+        "consumedCredits": 1,
+        "metadata": {
+          "fixed": true
+        },
+        "remainingCredits": 9,
+        "response": {
+          "candidates": [
+            {
+              "finishReason": "IMAGE_SAFETY"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "sha": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd",
+  "usage": {
+    "current": {
+      "cachedContentTokenCount": 2,
+      "candidatesTokenCount": 4,
+      "candidatesTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 4
+        }
+      ],
+      "promptTokenCount": 12,
+      "thoughtsTokenCount": 1
+    },
+    "previous": {
+      "candidatesTokenCount": 3,
+      "candidatesTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 3
+        }
+      ],
+      "promptTokenCount": 10,
+      "thoughtsTokenCount": 2,
+      "totalTokenCount": 15
+    },
+    "result": {
+      "cachedContentTokenCount": 2,
+      "candidatesTokenCount": 7,
+      "candidatesTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 7
+        }
+      ],
+      "promptTokenCount": 12,
+      "thoughtsTokenCount": 3,
+      "totalTokenCount": 22
+    }
+  }
+}

@@ -14,6 +14,8 @@ pub struct PostgresStore {
     client: Mutex<Client>,
     schema: String,
     claims: Mutex<HashSet<String>>,
+    config_gate: Mutex<()>,
+    cooldown_versions: Mutex<BTreeMap<(String, String), String>>,
 }
 fn error(error: tokio_postgres::Error) -> RuntimeError {
     RuntimeError::Storage(error.to_string())
@@ -45,6 +47,8 @@ impl PostgresStore {
             client: Mutex::new(client),
             schema,
             claims: Mutex::new(HashSet::new()),
+            config_gate: Mutex::new(()),
+            cooldown_versions: Mutex::new(BTreeMap::new()),
         });
         store.ensure_schema().await?;
         Ok(store)
@@ -59,6 +63,8 @@ impl PostgresStore {
             client: Mutex::new(client),
             schema,
             claims: Mutex::new(HashSet::new()),
+            config_gate: Mutex::new(()),
+            cooldown_versions: Mutex::new(BTreeMap::new()),
         });
         store.ensure_schema().await?;
         Ok(store)
@@ -101,27 +107,68 @@ impl PostgresStore {
         tx.commit().await.map_err(error)
     }
     pub async fn bootstrap(&self, seed: Option<&[u8]>) -> Result<()> {
+        self.bootstrap_optional(seed, false).await
+    }
+    pub async fn bootstrap_optional(&self, seed: Option<&[u8]>, optional: bool) -> Result<()> {
+        let _gate = self.config_gate.lock().await;
+        let local = match self.mirror.config_snapshot() {
+            Err(RuntimeError::Io(error))
+                if optional && error.kind() == std::io::ErrorKind::IsADirectory =>
+            {
+                return Ok(());
+            }
+            value => value?,
+        };
         let client = self.client.lock().await;
         let query = format!(
             "SELECT content FROM {} WHERE id='config'",
             self.table("config_store")
         );
-        let remote = client.query_opt(&query, &[]).await.map_err(error)?;
-        let bytes = if let Some(row) = remote {
-            row.get::<_, String>(0).into_bytes()
-        } else if let Some(seed) = seed {
-            let content = std::str::from_utf8(seed)
-                .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
-            client.execute(&format!("INSERT INTO {} (id,content) VALUES ('config',$1) ON CONFLICT(id) DO NOTHING", self.table("config_store")), &[&content]).await.map_err(error)?;
-            client
-                .query_one(&query, &[])
+        let mut winner = None;
+        let mut synchronized = false;
+        for _ in 0..5 {
+            let remote = client
+                .query_opt(&query, &[])
                 .await
                 .map_err(error)?
-                .get::<_, String>(0)
-                .into_bytes()
-        } else {
-            return Err(RuntimeError::Storage("remote configuration missing".into()));
-        };
+                .map(|row| row.get::<_, String>(0).into_bytes());
+            let input = remote
+                .as_deref()
+                .or(local.as_deref())
+                .or(seed)
+                .unwrap_or_default();
+            let prepared = crate::config::Config::prepare_upload_optional(input, optional)
+                .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
+            let Some(prepared) = prepared else {
+                winner = remote;
+                synchronized = true;
+                break;
+            };
+            let text = std::str::from_utf8(&prepared)
+                .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
+            let count = if let Some(before) = remote.as_deref() {
+                if before == prepared {
+                    winner = Some(prepared);
+                    synchronized = true;
+                    break;
+                }
+                let before = std::str::from_utf8(before)
+                    .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
+                client.execute(&format!("UPDATE {} SET content=$1,updated_at=NOW() WHERE id='config' AND content=$2", self.table("config_store")), &[&text,&before]).await.map_err(error)?
+            } else {
+                client.execute(&format!("INSERT INTO {} (id,content) VALUES ('config',$1) ON CONFLICT(id) DO NOTHING", self.table("config_store")), &[&text]).await.map_err(error)?
+            };
+            if count == 1 {
+                winner = Some(prepared);
+                synchronized = true;
+                break;
+            }
+        }
+        if !synchronized {
+            return Err(RuntimeError::Storage(
+                "remote configuration changed during synchronization".into(),
+            ));
+        }
         let mut auths = BTreeMap::new();
         for row in client
             .query(
@@ -136,36 +183,38 @@ impl PostgresStore {
         {
             auths.insert(row.get::<_, String>(0), row.get::<_, Value>(1));
         }
-        drop(client);
-        self.mirror.install_config(&bytes)?;
+        if let Some(bytes) = winner {
+            self.mirror
+                .install_snapshot_if_unchanged(&bytes, local.as_deref(), optional)?;
+        }
         self.mirror.install_auths(auths)
     }
     pub async fn save_config(&self, bytes: &[u8]) -> Result<()> {
-        let text = std::str::from_utf8(bytes)
+        let bytes = crate::config::Config::prepare_upload(bytes)
+            .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
+        let _gate = self.config_gate.lock().await;
+        let local = self.mirror.config_snapshot()?;
+        let text = std::str::from_utf8(&bytes)
             .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
-        let observed = self
-            .mirror
-            .observed_config()
-            .ok_or_else(|| RuntimeError::Storage("config has not been loaded".into()))?;
-        let observed = std::str::from_utf8(&observed)
-            .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
-        let count = self
-            .client
-            .lock()
-            .await
-            .execute(
-                &format!(
-                    "UPDATE {} SET content=$1,updated_at=NOW() WHERE id='config' AND content=$2",
-                    self.table("config_store")
-                ),
+        let client = self.client.lock().await;
+        let count = if let Some(observed) = self.mirror.observed_config() {
+            let observed = std::str::from_utf8(&observed)
+                .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
+            client.execute(
+                &format!("UPDATE {} SET content=$1,updated_at=NOW() WHERE id='config' AND content=$2", self.table("config_store")),
                 &[&text, &observed],
-            )
-            .await
-            .map_err(error)?;
+            ).await.map_err(error)?
+        } else {
+            client.execute(
+                &format!("INSERT INTO {} (id,content) VALUES ('config',$1) ON CONFLICT(id) DO NOTHING", self.table("config_store")),
+                &[&text],
+            ).await.map_err(error)?
+        };
         if count != 1 {
             return Err(RuntimeError::Storage("remote configuration changed".into()));
         }
-        self.mirror.install_config(bytes)
+        self.mirror
+            .install_config_if_unchanged(&bytes, local.as_deref())
     }
     pub async fn save_auth(&self, name: &str, value: &Value) -> Result<()> {
         let path = self.mirror.auth_path(name)?;
@@ -217,7 +266,78 @@ impl PostgresStore {
         content: &Value,
         deleted: bool,
     ) -> Result<()> {
-        self.client.lock().await.execute(&format!("INSERT INTO {} (auth_id,model,content,deleted) VALUES ($1,$2,$3,$4) ON CONFLICT(auth_id,model) DO UPDATE SET content=EXCLUDED.content,deleted=EXCLUDED.deleted,updated_at=NOW()", self.table("cooldown_store")), &[&id,&model,content,&deleted]).await.map_err(error)?;
+        let updated = content
+            .get("updated_at")
+            .and_then(Value::as_str)
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .filter(|value| value.timestamp() > -62135596800)
+            .map(|value| value.to_rfc3339())
+            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+        self.client.lock().await.execute(&format!("INSERT INTO {} AS target (auth_id,model,content,deleted,updated_at) VALUES ($1,$2,$3,$4,$5::text::timestamptz) ON CONFLICT(auth_id,model) DO UPDATE SET content=EXCLUDED.content,deleted=EXCLUDED.deleted,updated_at=EXCLUDED.updated_at WHERE target.updated_at <= EXCLUDED.updated_at", self.table("cooldown_store")), &[&id,&model,content,&deleted,&updated]).await.map_err(error)?;
+        Ok(())
+    }
+    pub async fn load_cooldown_state(&self) -> Result<Vec<Value>> {
+        let mut previous = self.cooldown_versions.lock().await;
+        let client = self.client.lock().await;
+        let rows = client.query(&format!("SELECT auth_id,model,content,updated_at::text FROM {} WHERE deleted=FALSE ORDER BY auth_id,model", self.table("cooldown_store")), &[]).await.map_err(error)?;
+        let mut next = BTreeMap::new();
+        let mut records = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: String = row.get(0);
+            let model: String = row.get(1);
+            let content: Value = row.get(2);
+            if id.trim().is_empty()
+                || content["auth_id"].as_str() != Some(id.as_str())
+                || content.get("model").and_then(Value::as_str).unwrap_or("") != model
+            {
+                return Err(RuntimeError::Invalid(
+                    "invalid persisted cooldown identity".into(),
+                ));
+            }
+            next.insert((id, model), row.get::<_, String>(3));
+            records.push(content);
+        }
+        *previous = next;
+        Ok(records)
+    }
+    /// Replace this instance's observed snapshot without deleting a peer's newer state.
+    pub async fn save_cooldown_state(&self, records: &[Value]) -> Result<()> {
+        let mut previous = self.cooldown_versions.lock().await;
+        let mut client = self.client.lock().await;
+        let tx = client.transaction().await.map_err(error)?;
+        let mut current = BTreeMap::new();
+        for record in records {
+            let id = record
+                .get("auth_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| RuntimeError::Invalid("cooldown auth ID is empty".into()))?;
+            let model = record
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let updated = record
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .filter(|value| value.timestamp() > -62135596800)
+                .map(|value| value.to_rfc3339())
+                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+            let mut content = record.clone();
+            content["updated_at"] = Value::String(updated.clone());
+            tx.execute(&format!("INSERT INTO {} AS target (auth_id,model,content,deleted,updated_at) VALUES ($1,$2,$3,FALSE,$4::text::timestamptz) ON CONFLICT(auth_id,model) DO UPDATE SET content=EXCLUDED.content,deleted=FALSE,updated_at=EXCLUDED.updated_at WHERE target.updated_at <= EXCLUDED.updated_at", self.table("cooldown_store")), &[&id,&model,&content,&updated]).await.map_err(error)?;
+            current.insert((id.to_owned(), model.to_owned()), updated);
+        }
+        for ((id, model), version) in previous.iter() {
+            if current.contains_key(&(id.clone(), model.clone())) {
+                continue;
+            }
+            tx.execute(&format!("UPDATE {} SET content='{{}}'::jsonb,deleted=TRUE,updated_at=GREATEST(NOW(),updated_at+INTERVAL '1 microsecond') WHERE auth_id=$1 AND model=$2 AND NOT deleted AND updated_at <= $3::text::timestamptz", self.table("cooldown_store")), &[&id,&model,&version]).await.map_err(error)?;
+        }
+        tx.commit().await.map_err(error)?;
+        *previous = current;
         Ok(())
     }
     pub async fn refresh_claim(&self, key: &str) -> Result<bool> {

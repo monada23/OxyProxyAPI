@@ -30,9 +30,42 @@ fn stable_ids_and_compatible_provider_identity() {
         ids.next("codex:apikey", &["key", "base"]),
         format!("{first}-1")
     );
-    let auth=synthesize_config(&json!({"openai-compatibility":[{"name":"Example","base-url":"http://localhost","api-key-entries":[{"api-key":"secret"}]}]})).unwrap();
+    let config = json!({"openai-compatibility":[{"name":"Example","base-url":"http://localhost","api-key-entries":[{"api-key":"secret"}]}]});
+    let auth = synthesize_config(&config).unwrap();
     assert_eq!(auth[0].provider.as_ref(), "openai-compatible-example");
     assert_eq!(auth[0].attributes["api_key"], "secret");
+    let mut nullable = config;
+    nullable["openai-compatibility"][0]["api-key-entries"][0]["connection-pool"] =
+        serde_json::Value::Null;
+    let inherited = synthesize_config(&nullable).unwrap();
+    assert_eq!(inherited[0].id, auth[0].id);
+    assert_eq!(inherited[0].auth_index, auth[0].auth_index);
+    nullable["openai-compatibility"][0]["connection-pool"] = json!({"enabled": true});
+    let inherited = synthesize_config(&nullable).unwrap();
+    nullable["openai-compatibility"][0]["api-key-entries"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection-pool");
+    let provider_pool = synthesize_config(&nullable).unwrap();
+    assert_eq!(inherited[0].id, provider_pool[0].id);
+    assert_eq!(inherited[0].auth_index, provider_pool[0].auth_index);
+}
+
+#[test]
+fn stable_auth_indices_match_pinned_credential_identity() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("runtime_fixtures/auth_index.json")).unwrap();
+    assert_eq!(fixture["source"], oxyproxy_api::core::UPSTREAM_REVISION);
+    for case in fixture["cases"].as_array().unwrap() {
+        let mut auth: oxyproxy_api::core::CredentialSnapshot =
+            serde_json::from_value(case["input"].clone()).unwrap();
+        assert_eq!(
+            auth.ensure_index(),
+            case["expected"].as_str().unwrap(),
+            "{}",
+            case["name"]
+        );
+    }
 }
 #[test]
 fn malformed_watcher_read_retains_previous() {
@@ -79,8 +112,8 @@ async fn refresh_journal_crash_claim_never_replays() {
     );
     assert!(journal.release_before_send(&key).await.is_err());
 }
-#[test]
-fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
+#[tokio::test]
+async fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
     use oxyproxy_api::runtime::credentials::CodexRefreshPatch;
     let root = tempfile::tempdir().unwrap();
     let store = Credentials::open(root.path().into()).unwrap();
@@ -98,7 +131,7 @@ fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
     disk["siwc"]["access_token"] = json!("concurrent-login");
     disk["siwc"]["refresh_token"] = json!("concurrent-refresh");
     store.save("codex.json", &disk).unwrap();
-    let result = store.apply_codex_patch("codex.json", &patch).unwrap();
+    let result = store.apply_codex_patch("codex.json", &patch).await.unwrap();
     assert_eq!(result.metadata["access_token"], "outer-new");
     assert_eq!(result.metadata["siwc"], disk["siwc"]);
     assert_eq!(result.metadata["custom"], before["custom"]);
@@ -108,6 +141,7 @@ fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
     assert_eq!(
         store
             .apply_codex_patch("codex.json", &patch)
+            .await
             .unwrap()
             .generation,
         version
@@ -117,11 +151,10 @@ fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
     assert_eq!(nested["siwc"]["extra"], "keep");
     assert_eq!(nested["access_token"], "outer-old");
     store.remove("codex.json").unwrap();
-    assert!(store.apply_codex_patch("codex.json", &patch).is_err());
+    assert!(store.apply_codex_patch("codex.json", &patch).await.is_err());
     assert!(!root.path().join("codex.json").exists());
 }
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL OXY_TEST_PG_DSN; run explicitly with --ignored"]
 async fn postgres_multihost_connector_and_channel_binding() {
     use oxyproxy_api::{
         runtime::backends::postgres::tls::Connector,
@@ -226,7 +259,13 @@ fn real_go_bbolt_bidirectional() {
         assert!(status.success());
     };
     run("seed");
-    let store = BoltStore::open(&path).unwrap();
+    let clock = Arc::new(AtomicI64::new(2_499_999_999));
+    let now = clock.clone();
+    let store = BoltStore::open_with_clock(
+        &path,
+        Arc::new(move || now.load(Ordering::Relaxed)),
+    )
+    .unwrap();
     assert_eq!(store.get("go-key").unwrap(), Some(b"go-value".to_vec()));
     assert!(
         store
@@ -236,8 +275,47 @@ fn real_go_bbolt_bidirectional() {
     store
         .set("rust-key", b"rust-created", SetOptions::default())
         .unwrap();
+    assert_eq!(store.get("go-ttl").unwrap(), Some(b"go-expiring".to_vec()));
+    clock.store(2_500_000_000, Ordering::Relaxed);
+    assert!(
+        store
+            .set(
+                "go-ttl",
+                b"rust-replaced",
+                SetOptions {
+                    px: Duration::from_millis(1500),
+                    nx: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    );
+    assert_eq!(store.get("go-ttl").unwrap(), Some(b"rust-replaced".to_vec()));
+    assert!(
+        store
+            .set(
+                "rust-ttl",
+                b"rust-expiring",
+                SetOptions {
+                    px: Duration::from_millis(1500),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    );
     store.close();
     run("verify");
+    clock.store(5_499_999_999, Ordering::Relaxed);
+    let now = clock.clone();
+    let store = BoltStore::open_with_clock(
+        &path,
+        Arc::new(move || now.load(Ordering::Relaxed)),
+    )
+    .unwrap();
+    assert_eq!(store.get("rust-ttl").unwrap(), Some(b"go-replaced".to_vec()));
+    assert_eq!(store.get("go-key").unwrap(), Some(b"rust-value".to_vec()));
+    assert_eq!(store.get("rust-key").unwrap(), Some(b"rust-created".to_vec()));
+    store.close();
 }
 #[test]
 fn resp_binary_and_fragmented_frames() {
@@ -447,5 +525,7 @@ mod home_refresh_interop;
 mod journal_interop;
 #[path = "runtime_fixtures/lifecycle.rs"]
 mod lifecycle_interop;
+#[path = "runtime_fixtures/refresh_candidate.rs"]
+mod refresh_candidate_interop;
 #[path = "runtime_fixtures/wsrelay.rs"]
 mod wsrelay_interop;

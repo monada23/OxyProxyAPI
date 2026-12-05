@@ -2,7 +2,7 @@ use super::{OAuthManager, OAuthSpec, OAuthStatus, random};
 use crate::{
     core::CredentialSnapshot,
     runtime::{
-        Result, RuntimeError, atomic_write,
+        Result, RuntimeError,
         credentials::{Credentials, validate_file_name},
         secure_options,
     },
@@ -627,7 +627,7 @@ impl OAuthManager {
 }
 
 impl Credentials {
-    pub fn bind_siwc(&self, target: &str, siwc: &Value) -> Result<Arc<CredentialSnapshot>> {
+    pub async fn bind_siwc(&self, target: &str, siwc: &Value) -> Result<Arc<CredentialSnapshot>> {
         let root = self.directory().canonicalize()?;
         let path = std::path::Path::new(target);
         let path = if path.is_absolute() {
@@ -653,7 +653,11 @@ impl Credentials {
             .read(true)
             .write(true)
             .open(path.with_extension("json.lock"))?;
-        lock.lock()?;
+        let lock = tokio::task::spawn_blocking(move || {
+            lock.lock()?;
+            Ok::<_, std::io::Error>(lock)
+        })
+        .await??;
         let mut disk: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
         if disk["type"].as_str() != Some("codex")
             || ["access_token", "refresh_token"].iter().any(|field| {
@@ -678,7 +682,7 @@ impl Credentials {
         }
         disk["use_siwc"] = json!(true);
         disk["siwc"] = siwc.clone();
-        atomic_write(&path, &serde_json::to_vec(&disk)?)?;
+        self.save_authoritative(name, &disk).await?;
         self.scan()?;
         drop(lock);
         self.snapshot()
@@ -687,7 +691,7 @@ impl Credentials {
             .cloned()
             .ok_or(RuntimeError::StaleCredential)
     }
-    pub fn save_login(
+    pub async fn save_login(
         &self,
         mut value: Value,
         proxy: Option<&str>,
@@ -746,7 +750,7 @@ impl Credentials {
                 format!("{provider}-{identity}.json")
             }
         };
-        self.save(&name, &value)?;
+        self.save_authoritative(&name, &value).await?;
         self.snapshot()
             .iter()
             .find(|auth| auth.file_name.as_ref() == name)

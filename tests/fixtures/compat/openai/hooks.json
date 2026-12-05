@@ -1,0 +1,151 @@
+{
+  "cases": [
+    {
+      "calls": [
+        "request.normalize",
+        "response.normalize_before",
+        "response.normalize_after"
+      ],
+      "input": {
+        "model": "alias",
+        "messages": [
+          {
+            "role": "user",
+            "content": "original"
+          }
+        ],
+        "max_tokens": 32
+      },
+      "normalized_requests": [
+        {
+          "model": "m",
+          "messages": [
+            {
+              "role": "user",
+              "content": "original"
+            }
+          ],
+          "max_tokens": 32,
+          "stream": false
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "original"
+          }
+        ],
+        "max_tokens": 32,
+        "stream": false
+      },
+      "response": {
+        "id": "chatcmpl-fixed",
+        "type": "message",
+        "role": "assistant",
+        "model": "m",
+        "content": [
+          {
+            "type": "text",
+            "text": "answer"
+          }
+        ],
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "usage": {
+          "input_tokens": 2,
+          "output_tokens": 1
+        }
+      },
+      "source": "claude",
+      "upstream": {
+        "id": "chatcmpl-fixed",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "answer"
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2,
+          "completion_tokens": 1,
+          "total_tokens": 3
+        }
+      }
+    },
+    {
+      "calls": [
+        "request.normalize",
+        "request.translate",
+        "response.normalize_before",
+        "response.translate",
+        "response.normalize_after"
+      ],
+      "input": {
+        "model": "alias",
+        "messages": [
+          {
+            "role": "user",
+            "content": "original"
+          }
+        ],
+        "max_tokens": 32
+      },
+      "normalized_requests": [
+        {
+          "model": "m",
+          "messages": [
+            {
+              "role": "user",
+              "content": "original"
+            }
+          ],
+          "max_tokens": 32
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "plugin"
+          }
+        ]
+      },
+      "response": {
+        "plugin": true
+      },
+      "source": "unavailable",
+      "upstream": {
+        "id": "chatcmpl-fixed",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "m",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "answer"
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 2,
+          "completion_tokens": 1,
+          "total_tokens": 3
+        }
+      }
+    }
+  ],
+  "revision": "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd"
+}

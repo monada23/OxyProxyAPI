@@ -61,6 +61,10 @@ static void join_worker(void) {
  running = 0;
 }
 static int call(const char *method, const uint8_t *request, size_t len, buffer *out) {
+ if (!strcmp(method,"fixture.join")) {
+  join_worker(); out->len=2; out->ptr=malloc(2); if (!out->ptr) return 1;
+  memcpy(out->ptr,"{}",2); return 0;
+ }
  if (strcmp(method,"executor.execute_stream")) return 1;
  if (running || len > 65536) return 1;
  char *text = malloc(len + 1); if (!text) return 1;
