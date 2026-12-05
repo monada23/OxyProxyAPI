@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    if: github.repository == 'monada23/OxyProxyAPI'
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            os: linux
+            arch: x86_64
+          - platform: macos-aarch64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            os: macos
+            arch: aarch64
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate stable tag and main ancestry
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+
+      - name: Install Linux native build prerequisites
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential clang cmake libclang-dev perl pkg-config
+
+      - name: Install macOS native build prerequisites
+        if: matrix.os == 'macos'
+        run: |
+          brew install cmake llvm
+          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+
+      - name: Set up pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Build release binary
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_SHA: ${{ github.sha }}
+          TARGET: ${{ matrix.target }}
+          OS_NAME: ${{ matrix.os }}
+          ARCH_NAME: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          commit="$(git rev-parse --short "$RELEASE_SHA")"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          OXY_VERSION="$version" OXY_COMMIT="$commit" OXY_BUILD_DATE="$built_at" \
+            cargo build --locked --release --target "$TARGET"
+
+          stage="OxyProxyAPI_${version}_${OS_NAME}_${ARCH_NAME}"
+          mkdir -p "dist/$stage"
+          cp "target/$TARGET/release/oxyproxy-api" "dist/$stage/oxyproxy-api"
+          cp LICENSE README.md "dist/$stage/"
+          tar -C dist -czf "$GITHUB_WORKSPACE/dist/${stage}.tar.gz" "$stage"
+
+      - name: Store release archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.repository == 'monada23/OxyProxyAPI'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Collect release archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          archives=(OxyProxyAPI_*.tar.gz)
+          [[ ${#archives[@]} -eq 2 ]]
+          sha256sum "${archives[@]}" | sort -k2 > checksums.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: OxyProxyAPI ${{ github.ref_name }}
+          files: |
+            dist/OxyProxyAPI_*.tar.gz
+            dist/checksums.txt
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          generate_release_notes: true
+          make_latest: true
+          draft: false
+          prerelease: false

@@ -48,7 +48,7 @@ cd OxyProxyAPI
 cargo build --locked --release
 ```
 
-以下示例使用 Unix shell 与 `target/release/oxyproxy-api`。请先准备工具链；此处不提供未经验证的跨平台预编译包承诺。
+稳定 tag（`vMAJOR.MINOR.PATCH`）会触发 GitHub Actions 发布 Linux x86_64 与 macOS arm64 归档及校验和；其他平台请从源码构建。发行包可从 [GitHub Releases](https://github.com/monada23/OxyProxyAPI/releases) 获取。
 
 ### 2. 创建本地配置
 
