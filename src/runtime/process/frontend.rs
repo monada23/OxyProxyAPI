@@ -22,8 +22,7 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-const RELEASE: &str =
-    "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center/releases/latest";
+const RELEASE: &str = "https://api.github.com/repos/monada23/OxyProxyAPI-WebUI/releases/latest";
 const FALLBACK: &str = "https://cpamc.router-for.me/";
 const MAX: usize = 50 << 20;
 pub struct Frontend {
@@ -219,9 +218,11 @@ impl Frontend {
             .pointer("/remote-management/panel-github-repository")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        self.sync_asset(&config, &release_url(repo), FALLBACK).await;
+        let release = release_url(repo);
+        self.sync_asset(&config, &release, release_fallback(&release))
+            .await;
     }
-    async fn sync_asset(&self, config: &Config, release_url: &str, fallback: &str) {
+    async fn sync_asset(&self, config: &Config, release_url: &str, fallback: Option<&str>) {
         let mut last = self.sync.lock().await;
         if last.is_some_and(|time| time.elapsed() < Duration::from_secs(30)) {
             return;
@@ -281,6 +282,9 @@ impl Frontend {
                 if !missing {
                     return;
                 }
+                let Some(fallback) = fallback else {
+                    return;
+                };
                 match self.fetch(fallback, config, false).await {
                     Ok(bytes) => {
                         tracing::warn!(
@@ -411,6 +415,22 @@ fn disabled(config: &Config) -> bool {
             .pointer("/remote-management/disable-control-panel")
             == Some(&Value::Bool(true))
 }
+fn release_fallback(release: &str) -> Option<&'static str> {
+    let endpoint = release
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(release)
+        .trim_end_matches('/');
+    let endpoint = endpoint
+        .strip_prefix("https://")
+        .or_else(|| endpoint.strip_prefix("http://"))
+        .unwrap_or(endpoint);
+    let default = RELEASE
+        .strip_prefix("https://")
+        .expect("HTTPS release default");
+    (!endpoint.eq_ignore_ascii_case(default)).then_some(FALLBACK)
+}
+
 pub fn release_url(repo: &str) -> String {
     let Ok(mut url) = url::Url::parse(repo.trim()) else {
         return RELEASE.into();

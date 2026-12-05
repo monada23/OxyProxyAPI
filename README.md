@@ -48,7 +48,7 @@ cd OxyProxyAPI
 cargo build --locked --release
 ```
 
-以下示例使用 Unix shell 与 `target/release/oxyproxy-api`。请先准备工具链；此处不提供未经验证的跨平台预编译包承诺。
+稳定 tag（`vMAJOR.MINOR.PATCH`）会触发 GitHub Actions 发布 Linux x86_64 与 macOS arm64 归档及校验和；其他平台请从源码构建。发行包可从 [GitHub Releases](https://github.com/monada23/OxyProxyAPI/releases) 获取。
 
 ### 2. 创建本地配置
 
@@ -90,9 +90,9 @@ curl http://127.0.0.1:8317/v1/models \
 
 ### 3. 添加上游凭证
 
-打开 **http://127.0.0.1:8317/management.html**，使用配置中的管理密码登录，通过原管理界面上传凭证、配置供应商或完成 OAuth 登录。
+打开 **http://127.0.0.1:8317/management.html**，使用配置中的管理密码登录，通过管理界面上传凭证、配置供应商或完成 OAuth 登录，并管理 OxyProxyAPI 的分组、下游 Key、价格与用量。
 
-管理 HTML 沿用原资源下载与服务机制，并未嵌入二进制。首次获取需要访问资源源；离线部署可预先放置 `static/management.html`，并将 `disable-auto-update-panel` 设为 `true`。管理密码与下游 Key 用途不同，请勿互换。
+管理 HTML 默认从 [OxyProxyAPI-WebUI](https://github.com/monada23/OxyProxyAPI-WebUI/releases/latest) 的稳定发布下载，并未嵌入二进制。显式配置的 `management.panel-github-repository`（兼容旧版 `remote-management.panel-github-repository`）继续优先，留空则使用新默认源。首次获取需要访问资源源；新默认源下载失败时保留已有本地页面，不会静默换成旧版托管界面。离线部署可预先放置 `static/management.html`，并将 `disable-auto-update-panel` 设为 `true`。管理密码与下游 Key 用途不同，请勿互换。
 
 也可以先停止服务，再使用相同配置执行登录命令，完成后重新启动：
 

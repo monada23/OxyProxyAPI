@@ -232,6 +232,9 @@ pub struct KeyResource {
     pub expires_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub revoked: bool,
+    pub config_present: bool,
+    pub policy_managed: bool,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -389,6 +392,7 @@ pub struct PriceResource {
     pub upstream_model: String,
     pub service_tier: String,
     pub operation: String,
+    pub active: bool,
     #[serde(flatten)]
     pub spec: PriceSpec,
 }
@@ -1735,7 +1739,7 @@ fn serialize_optional_time<S: serde::Serializer>(
 }
 
 fn row_key(conn: &Connection, id: i64) -> Result<KeyResource, StoreError> {
-    conn.query_row("SELECT c.id,c.name,c.key_prefix,c.source,c.status,p.provider_group_id,p.credential_group_id,p.quota_usd,p.limit_5h_usd,p.limit_1d_usd,p.limit_7d_usd,c.expires_at,c.created_at,c.updated_at FROM client_keys c JOIN key_policy p ON p.key_id=c.id WHERE c.id=?", [id], |r| key_from_row(r)).optional()?.ok_or(StoreError::NotFound)
+    conn.query_row("SELECT c.id,c.name,c.key_prefix,c.source,c.status,p.provider_group_id,p.credential_group_id,p.quota_usd,p.limit_5h_usd,p.limit_1d_usd,p.limit_7d_usd,c.expires_at,c.created_at,c.updated_at,c.revoked,c.config_present,c.policy_managed FROM client_keys c JOIN key_policy p ON p.key_id=c.id WHERE c.id=?", [id], |r| key_from_row(r)).optional()?.ok_or(StoreError::NotFound)
 }
 fn key_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KeyResource> {
     let expires: Option<i64> = r.get(11)?;
@@ -1754,6 +1758,9 @@ fn key_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KeyResource> {
         expires_at: expires.map(format_time),
         created_at: format_time(r.get(12)?),
         updated_at: format_time(r.get(13)?),
+        revoked: r.get(14)?,
+        config_present: r.get(15)?,
+        policy_managed: r.get(16)?,
     })
 }
 fn key_resource(conn: &Connection, id: i64) -> Result<KeyResource, StoreError> {
@@ -1765,7 +1772,7 @@ fn list_keys(
     limit: i64,
 ) -> Result<Vec<KeyResource>, StoreError> {
     let after = check_after(after)?;
-    let mut stmt=conn.prepare("SELECT c.id,c.name,c.key_prefix,c.source,c.status,p.provider_group_id,p.credential_group_id,p.quota_usd,p.limit_5h_usd,p.limit_1d_usd,p.limit_7d_usd,c.expires_at,c.created_at,c.updated_at FROM client_keys c JOIN key_policy p ON p.key_id=c.id WHERE (?1 IS NULL OR c.id>?1) ORDER BY c.id LIMIT ?2")?;
+    let mut stmt=conn.prepare("SELECT c.id,c.name,c.key_prefix,c.source,c.status,p.provider_group_id,p.credential_group_id,p.quota_usd,p.limit_5h_usd,p.limit_1d_usd,p.limit_7d_usd,c.expires_at,c.created_at,c.updated_at,c.revoked,c.config_present,c.policy_managed FROM client_keys c JOIN key_policy p ON p.key_id=c.id WHERE (?1 IS NULL OR c.id>?1) ORDER BY c.id LIMIT ?2")?;
     Ok(stmt
         .query_map(params![after, check_limit(limit)], key_from_row)?
         .collect::<Result<Vec<_>, _>>()?)
@@ -2383,7 +2390,7 @@ fn validate_price_input(input: &PriceCreate) -> Result<(), StoreError> {
     Ok(())
 }
 fn price_resource(conn: &Connection, id: i64) -> Result<PriceResource, StoreError> {
-    conn.query_row("SELECT p.id,p.current_revision,p.provider_id,p.upstream_model,p.service_tier,p.operation,r.spec FROM prices p JOIN price_revisions r ON r.price_id=p.id AND r.revision=p.current_revision WHERE p.id=?",[id],|r|{let spec:String=r.get(6)?;Ok(PriceResource{id:r.get(0)?,revision:r.get(1)?,provider_id:r.get(2)?,upstream_model:r.get(3)?,service_tier:r.get(4)?,operation:r.get(5)?,spec:serde_json::from_str(&spec).map_err(|e|rusqlite::Error::FromSqlConversionFailure(6,rusqlite::types::Type::Text,Box::new(e)))?})}).optional()?.ok_or(StoreError::NotFound)
+    conn.query_row("SELECT p.id,p.current_revision,p.provider_id,p.upstream_model,p.service_tier,p.operation,r.spec,p.active FROM prices p JOIN price_revisions r ON r.price_id=p.id AND r.revision=p.current_revision WHERE p.id=?",[id],|r|{let spec:String=r.get(6)?;Ok(PriceResource{id:r.get(0)?,revision:r.get(1)?,provider_id:r.get(2)?,upstream_model:r.get(3)?,service_tier:r.get(4)?,operation:r.get(5)?,active:r.get(7)?,spec:serde_json::from_str(&spec).map_err(|e|rusqlite::Error::FromSqlConversionFailure(6,rusqlite::types::Type::Text,Box::new(e)))?})}).optional()?.ok_or(StoreError::NotFound)
 }
 fn list_prices(
     conn: &Connection,

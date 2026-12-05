@@ -4,7 +4,6 @@ use axum::{body::Body, extract::OriginalUri};
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Mutex as StdMutex};
 use tokio::{net::TcpListener, task::JoinHandle};
-use tracing::instrument::WithSubscriber;
 use tracing_subscriber::prelude::*;
 
 const HTML: &[u8] =
@@ -115,7 +114,7 @@ async fn release_redirect_persists_original_bytes_and_frontend_serves_get_only()
         .sync_asset(
             &config,
             &format!("{}/metadata", peer.base),
-            &format!("{}/fallback", peer.base),
+            Some(&format!("{}/fallback", peer.base)),
         )
         .await;
     assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
@@ -411,7 +410,7 @@ async fn source_ensure_throttle_digest_and_old_file_fallback_rules() {
         .sync_asset(
             &config,
             &format!("{}/metadata", peer.base),
-            &format!("{}/fallback", peer.base),
+            Some(&format!("{}/fallback", peer.base)),
         )
         .await;
     assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
@@ -421,8 +420,22 @@ async fn source_ensure_throttle_digest_and_old_file_fallback_rules() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn fallback_and_digest_rejection_reach_real_app_logger_without_secrets() {
+    // Tracing callsite interests are process-global; concurrent updater tests must not filter this capture.
+    if std::env::var_os("OXY_PANEL_LOGGER_TEST_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runtime::process::frontend::tests::fallback_and_digest_rejection_reach_real_app_logger_without_secrets",
+                "--nocapture",
+            ])
+            .env("OXY_PANEL_LOGGER_TEST_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "isolated updater logging test failed");
+        return;
+    }
     let peer = Peer::start().await;
     let directory = tempfile::tempdir().unwrap();
     let frontend = frontend(directory.path());
@@ -434,20 +447,21 @@ async fn fallback_and_digest_rejection_reach_real_app_logger_without_secrets() {
     assert!(bridge.bind(logger.clone(), frontend.config.clone()));
     let (hook, guard) = logger.install_tui_hook();
     let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(bridge));
+    // Keep fixture setup and every updater poll in the same thread-local logging scope.
+    let _dispatch_guard = tracing::dispatcher::set_default(&dispatch);
     *peer.fixture.release.lock().unwrap() = Value::Null;
     frontend
         .sync_asset(
             &config,
             &format!("{}/metadata", peer.base),
-            &format!("{}/fallback", peer.base),
+            Some(&format!("{}/fallback", peer.base)),
         )
-        .with_subscriber(dispatch.clone())
         .await;
     assert_eq!(std::fs::read(&frontend.path).unwrap(), FALLBACK_HTML);
     assert_eq!(peer.paths(), ["/metadata", "/fallback"]);
     let log = std::fs::read_to_string(directory.path().join("logs/main.log")).unwrap();
-    assert!(log.contains("management asset update failed"));
-    assert!(log.contains("fallback without digest verification"));
+    assert!(log.contains("management asset update failed"), "{log:?}");
+    assert!(log.contains("fallback without digest verification"), "{log:?}");
     assert!(
         !hook.drain().is_empty(),
         "updater warnings reach the TUI hook instead of stderr"
@@ -471,9 +485,8 @@ async fn fallback_and_digest_rejection_reach_real_app_logger_without_secrets() {
         .sync_asset(
             &config,
             &format!("{}/metadata", peer.base),
-            &format!("{}/fallback", peer.base),
+            Some(&format!("{}/fallback", peer.base)),
         )
-        .with_subscriber(dispatch)
         .await;
     assert!(
         !frontend.path.exists(),
@@ -610,9 +623,107 @@ async fn source_accepts_assets_without_published_digest() {
         .sync_asset(
             &config,
             &format!("{}/metadata", peer.base),
-            &format!("{}/fallback", peer.base),
+            Some(&format!("{}/fallback", peer.base)),
         )
         .await;
     assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
     assert_eq!(peer.paths(), ["/metadata", "/download", "/original"]);
+}
+
+#[test]
+fn effective_panel_source_selects_fork_without_changing_explicit_repositories() {
+    let upstream = "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center/releases/latest";
+    let custom = "https://api.github.com/repos/example/custom-panel/releases/latest";
+    for (repo, expected, fallback) in [
+        ("", RELEASE, None),
+        (" \t", RELEASE, None),
+        ("not a URL", RELEASE, None),
+        ("https://example.com/panel", RELEASE, None),
+        ("https://github.com/monada23", RELEASE, None),
+        (
+            "https://github.com/monada23/OxyProxyAPI-WebUI",
+            RELEASE,
+            None,
+        ),
+        (
+            "https://github.com/monada23/OxyProxyAPI-WebUI.git",
+            RELEASE,
+            None,
+        ),
+        (
+            "https://api.github.com/repos/monada23/OxyProxyAPI-WebUI",
+            RELEASE,
+            None,
+        ),
+        (
+            "http://API.GITHUB.COM/repos/MONADA23/OXYPROXYAPI-WEBUI/releases/latest/?source=panel#asset",
+            "http://api.github.com/repos/MONADA23/OXYPROXYAPI-WEBUI/releases/latest/?source=panel#asset",
+            None,
+        ),
+        (
+            "https://github.com/router-for-me/Cli-Proxy-API-Management-Center",
+            upstream,
+            Some(FALLBACK),
+        ),
+        (upstream, upstream, Some(FALLBACK)),
+        (
+            "https://github.com/example/custom-panel.git",
+            custom,
+            Some(FALLBACK),
+        ),
+        (
+            "http://api.github.com",
+            "http://api.github.com/releases/latest",
+            Some(FALLBACK),
+        ),
+    ] {
+        let release = release_url(repo);
+        assert_eq!(release, expected, "repository {repo:?}");
+        assert_eq!(release_fallback(&release), fallback, "repository {repo:?}");
+    }
+}
+
+#[tokio::test]
+async fn fork_source_recovers_from_release_failure_and_preserves_cached_asset() {
+    let peer = Peer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let frontend = frontend(directory.path());
+    let config = frontend.config.read().unwrap().clone();
+    let release = peer.fixture.release.lock().unwrap().clone();
+    let fallback = release_fallback(&release_url(""));
+    assert_eq!(fallback, None);
+    *peer.fixture.release.lock().unwrap() = Value::Null;
+    frontend
+        .sync_asset(&config, &format!("{}/metadata", peer.base), fallback)
+        .await;
+    assert!(!frontend.path.exists());
+    assert_eq!(peer.paths(), ["/metadata"]);
+
+    *peer.fixture.release.lock().unwrap() = release;
+    *frontend.sync.lock().await = None;
+    frontend
+        .sync_asset(&config, &format!("{}/metadata", peer.base), fallback)
+        .await;
+    assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
+    assert_eq!(
+        peer.paths(),
+        ["/metadata", "/metadata", "/download", "/original"]
+    );
+
+    *peer.fixture.release.lock().unwrap() = Value::Null;
+    *frontend.sync.lock().await = None;
+    frontend
+        .sync_asset(&config, &format!("{}/metadata", peer.base), fallback)
+        .await;
+    assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
+    assert_eq!(
+        peer.paths(),
+        [
+            "/metadata",
+            "/metadata",
+            "/download",
+            "/original",
+            "/metadata"
+        ]
+    );
 }

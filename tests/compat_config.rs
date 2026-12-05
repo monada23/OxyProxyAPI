@@ -2,6 +2,44 @@ use oxyproxy_api::config::{Config, ConfigManager, ConfigWriteError};
 use std::fs;
 
 #[test]
+fn panel_repository_defaults_preserve_explicit_v8_and_legacy_sources() {
+    let fork = "https://github.com/monada23/OxyProxyAPI-WebUI";
+    let upstream = "https://github.com/router-for-me/Cli-Proxy-API-Management-Center";
+    let custom = "https://github.com/example/custom-panel";
+    for yaml in [
+        "{}",
+        "management: {panel-github-repository: ' '}",
+        "remote-management: {panel-github-repository: ' '}",
+    ] {
+        let config = Config::parse_yaml(yaml.as_bytes()).expect(yaml);
+        assert_eq!(
+            config.value["remote-management"]["panel-github-repository"],
+            fork
+        );
+    }
+    for source in [upstream, custom] {
+        for section in ["management", "remote-management"] {
+            let yaml = format!("{section}: {{panel-github-repository: ' {source} '}}");
+            let config = Config::parse_yaml(yaml.as_bytes()).unwrap();
+            assert_eq!(
+                config.value["remote-management"]["panel-github-repository"],
+                source
+            );
+        }
+    }
+    for (selected, expected) in [(custom, custom), (" ", fork)] {
+        let yaml = format!(
+            "remote-management: {{panel-github-repository: '{upstream}'}}\nmanagement: {{panel-github-repository: '{selected}'}}\n"
+        );
+        let config = Config::parse_yaml(yaml.as_bytes()).unwrap();
+        assert_eq!(
+            config.value["remote-management"]["panel-github-repository"],
+            expected
+        );
+    }
+}
+
+#[test]
 fn parses_presence_precedence_and_v8_group_inheritance() {
     let fixture = include_bytes!("fixtures/config/presence.yaml");
     let config = Config::parse_yaml(fixture).expect("fixture config");

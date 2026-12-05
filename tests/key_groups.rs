@@ -378,7 +378,7 @@ async fn group_tombstones_empty_groups_and_no_cross_scope_pinned_fallback() {
 
 #[tokio::test]
 async fn config_shadow_adoption_removal_restore_revocation_and_no_anonymous_bypass() {
-    let (_dir, s, _scheduler, _app) = setup().await;
+    let (_dir, s, _scheduler, app) = setup().await;
     assert!(!s.authentication_required().await.unwrap());
     s.upsert_config_keys(vec![("legacy-secret".into(), None)], NOW)
         .await
@@ -389,6 +389,10 @@ async fn config_shadow_adoption_removal_restore_revocation_and_no_anonymous_bypa
         .unwrap()
         .unwrap();
     assert_eq!(old.resource.name, format!("key-{}", old.resource.id));
+    let (_, initial_api) = request(&app, "GET", "/client-keys", Value::Null).await;
+    assert_eq!(initial_api["items"][0]["revoked"], false);
+    assert_eq!(initial_api["items"][0]["config_present"], true);
+    assert_eq!(initial_api["items"][0]["policy_managed"], false);
     let adopted = s
         .create_key(
             KeyCreate {
@@ -403,7 +407,26 @@ async fn config_shadow_adoption_removal_restore_revocation_and_no_anonymous_bypa
         .unwrap();
     assert_eq!(adopted.resource.id, old.resource.id);
     assert_eq!(adopted.resource.source, "config");
+    let (_, adopted_api) = request(
+        &app,
+        "GET",
+        &format!("/client-keys/{}", old.resource.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(adopted_api["revoked"], false);
+    assert_eq!(adopted_api["config_present"], true);
+    assert_eq!(adopted_api["policy_managed"], true);
     s.upsert_config_keys(vec![], NOW + 1).await.unwrap();
+    let (_, removed_api) = request(
+        &app,
+        "GET",
+        &format!("/client-keys/{}", old.resource.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(removed_api["config_present"], false);
+    assert_eq!(removed_api["policy_managed"], true);
     assert!(matches!(
         s.authenticate("legacy-secret", NOW + 1, false).await,
         Err(StoreError::Disabled)
@@ -420,20 +443,38 @@ async fn config_shadow_adoption_removal_restore_revocation_and_no_anonymous_bypa
             .quota_usd,
         "1.00000000"
     );
+    let (_, restored_api) = request(
+        &app,
+        "GET",
+        &format!("/client-keys/{}", old.resource.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(restored_api["config_present"], true);
     s.delete_key(old.resource.id, NOW).await.unwrap();
     s.upsert_config_keys(vec![("legacy-secret".into(), None)], NOW)
         .await
         .unwrap();
+    let (_, revoked_api) = request(
+        &app,
+        "GET",
+        &format!("/client-keys/{}", old.resource.id),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(revoked_api["status"], "disabled");
+    assert_eq!(revoked_api["revoked"], true);
+    assert_eq!(revoked_api["config_present"], true);
+    assert_eq!(revoked_api["policy_managed"], true);
     assert!(matches!(
         s.authenticate("legacy-secret", NOW, false).await,
         Err(StoreError::Disabled)
     ));
-    assert!(
-        s.authenticate("legacy-secret", NOW, true)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(s
+        .authenticate("legacy-secret", NOW, true)
+        .await
+        .unwrap()
+        .is_none());
     assert!(matches!(
         s.create_key(
             KeyCreate {
@@ -449,6 +490,7 @@ async fn config_shadow_adoption_removal_restore_revocation_and_no_anonymous_bypa
     assert!(s.authentication_required().await.unwrap());
     s.shutdown().await.unwrap();
 }
+ 
 
 #[tokio::test]
 async fn extension_validation_pagination_nullable_patch_and_self_usage_candidates() {
@@ -568,11 +610,17 @@ async fn prices_crud_exact_tier_fallback_unknown_fields_and_revision_fencing() {
     let price = json!({"provider_id":"p1","upstream_model":"m","service_tier":"*","operation":"generate","mode":"reported","reported_field":"cost"});
     let (status, wildcard) = request(&app, "POST", "/prices", price.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(wildcard["active"], true);
     let wildcard = wildcard["id"].as_i64().unwrap();
+    let (_, wildcard_list) = request(&app, "GET", "/prices", Value::Null).await;
+    assert_eq!(wildcard_list["items"][0]["active"], true);
     let mut exact = price.clone();
     exact["service_tier"] = json!("priority");
     let (_, resource) = request(&app, "POST", "/prices", exact.clone()).await;
     let exact_id = resource["id"].as_i64().unwrap();
+    assert_eq!(resource["active"], true);
+    let (_, exact_get) = request(&app, "GET", &format!("/prices/{exact_id}"), Value::Null).await;
+    assert_eq!(exact_get["active"], true);
     let book = s.price_book().await.unwrap();
     assert_eq!(
         book.find("p1", "m", "priority", "generate").unwrap().id,
@@ -627,6 +675,8 @@ async fn prices_crud_exact_tier_fallback_unknown_fields_and_revision_fencing() {
             .0,
         StatusCode::OK
     );
+    let (_, replaced) = request(&app, "GET", &format!("/prices/{exact_id}"), Value::Null).await;
+    assert_eq!(replaced["active"], true);
     assert!(matches!(
         s.start_attempt_with_prices(start, book).await,
         Err(StoreError::PolicyChanged)
@@ -643,6 +693,10 @@ async fn prices_crud_exact_tier_fallback_unknown_fields_and_revision_fencing() {
             .0,
         StatusCode::NO_CONTENT
     );
+    let (_, retired) = request(&app, "GET", &format!("/prices/{wildcard}"), Value::Null).await;
+    assert_eq!(retired["active"], false);
+    let (_, all_prices) = request(&app, "GET", "/prices", Value::Null).await;
+    assert_eq!(all_prices["items"][0]["active"], false);
     assert_eq!(
         request(&app, "POST", "/prices", price).await.0,
         StatusCode::CREATED
