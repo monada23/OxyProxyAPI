@@ -678,6 +678,104 @@ async fn legacy_port_is_projected_and_conditionally_deleted_through_authenticate
     app.shutdown().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management() {
+    for empty_sections in ["", "tls:\nplugins: {}\n"] {
+        let initial = format!(
+            "host: 127.0.0.1\nport: 8317\nauth-dir: auth\napi-keys:\n  - bootstrap-client\nremote-management:\n  allow-remote: false\n  secret-key: config-management-secret\n  disable-control-panel: false\n  disable-auto-update-panel: true\nrouting:\n  strategy: round-robin\n{empty_sections}"
+        );
+        let (router, app, temp) = authenticated_config_server(initial.as_bytes()).await;
+        let file = temp.path().join("config.yaml");
+        let manager = app.config_manager.as_ref().unwrap();
+        let before = manager.snapshot().unwrap();
+        assert_eq!(before.bytes.as_ref(), initial.as_bytes());
+        let mut etag = format!("\"{}\"", before.etag);
+        let (status, body, headers) = management_config_request(
+            &router, "GET", "/v8/management/config.yaml", "", None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["content-type"], "application/yaml; charset=utf-8");
+        assert_eq!(headers["cache-control"], "no-store");
+        assert_eq!(headers["etag"], etag);
+        let server_id = headers["x-cpa-server-id"].to_str().unwrap().to_owned();
+        assert!(!uuid::Uuid::parse_str(&server_id).unwrap().is_nil());
+        let published_yaml = std::str::from_utf8(&body).unwrap().to_owned();
+        let published: Value = serde_saphyr::from_str(&published_yaml).unwrap();
+        let mut expected = json!({
+            "config-version": 8,
+            "server": {"host":"127.0.0.1", "port":8317, "server-id":server_id},
+            "oauth": {"auth-dir":"auth"},
+            "access": {"api-keys":["bootstrap-client"]},
+            "management": {
+                "allow-remote":false,
+                "secret-key":"config-management-secret",
+                "disable-control-panel":false,
+                "disable-auto-update-panel":true,
+            },
+            "routing": {"strategy":"round-robin"},
+        });
+        if !empty_sections.is_empty() {
+            expected["server"]["tls"] = json!({});
+            expected["plugins"] = json!({});
+        }
+        assert_eq!(published, expected);
+        assert_eq!(std::fs::read(&file).unwrap(), before.bytes.as_ref());
+        assert_eq!(manager.snapshot().unwrap().etag, before.etag);
+
+        for (method, path, strategy) in [
+            ("PUT", "/v8/management/config.yaml", "fill-first"),
+            ("PATCH", "/v8/management/config/routing", "round-robin"),
+        ] {
+            expected["routing"]["strategy"] = json!(strategy);
+            let update = if method == "PUT" {
+                published_yaml.replacen("strategy: round-robin", "strategy: fill-first", 1)
+            } else {
+                expected["routing"].to_string()
+            };
+            let (status, body, headers) = management_config_request(
+                &router, method, path, &update, Some(&etag),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{method} {path} with sections {empty_sections:?}: {}",
+                String::from_utf8_lossy(&body)
+            );
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({
+                "status":"ok", "config-version":8, "server-id":server_id,
+            }));
+            assert_eq!(headers["x-cpa-server-id"], server_id.as_str());
+            let saved = manager.snapshot().unwrap();
+            let saved_etag = format!("\"{}\"", saved.etag);
+            assert_ne!(saved_etag, etag);
+            assert_eq!(headers["etag"], saved_etag);
+            assert_eq!(std::fs::read(&file).unwrap(), saved.bytes.as_ref());
+            let persisted: Value = serde_saphyr::from_str(std::str::from_utf8(&saved.bytes).unwrap()).unwrap();
+            assert_eq!(persisted, expected);
+            assert_eq!(app.config.read().unwrap().get("routing.strategy"), Some(&json!(strategy)));
+            assert_eq!(app.config.read().unwrap().get("host"), Some(&json!("127.0.0.1")));
+            assert_eq!(app.config.read().unwrap().get("auth-dir"), Some(&json!("auth")));
+            assert_eq!(app.config.read().unwrap().get("api-keys"), Some(&json!(["bootstrap-client"])));
+
+            let (status, body, headers) = management_config_request(
+                &router, "GET", "/v8/management/config.yaml", "", None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers["etag"], saved_etag);
+            assert_eq!(headers["x-cpa-server-id"], server_id.as_str());
+            let published: Value = serde_saphyr::from_str(std::str::from_utf8(&body).unwrap()).unwrap();
+            assert_eq!(published, expected);
+            assert_eq!(manager.snapshot().unwrap().bytes, saved.bytes);
+            assert_eq!(std::fs::read(&file).unwrap(), saved.bytes.as_ref());
+            etag = saved_etag;
+        }
+        app.shutdown().await.unwrap();
+    }
+}
+
 #[test]
 fn v8_projection_preserves_positive_pinned_upload_values_and_encodings() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};

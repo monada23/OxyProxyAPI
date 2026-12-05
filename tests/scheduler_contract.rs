@@ -116,6 +116,44 @@ fn weighted_candidate_sets_and_scopes_have_independent_credit() {
 }
 
 #[test]
+fn dynamic_weighted_pool_preserves_credit_through_membership_and_weight_changes() {
+    let scheduler = Scheduler::new(SchedulerConfig {
+        strategy: Strategy::WeightedRoundRobin,
+        ..Default::default()
+    });
+    let initial = ["b", "d", "f"]
+        .map(|id| credential(id, "p"))
+        .into_iter()
+        .chain(
+            (3..=oxyproxy_api::scheduler::MAX_WEIGHTED_MEMBERS)
+                .map(|i| credential(&format!("z{i}"), "p")),
+        );
+    scheduler.replace(initial.collect()).unwrap();
+    let mut request = request("p");
+    let now = Instant::now();
+    assert_eq!(pick(&scheduler, &request, now), "b");
+
+    scheduler
+        .replace(["a", "b", "c", "d", "f"].map(|id| credential(id, "p")).into())
+        .unwrap();
+    request.pinned = Some(Arc::from("c"));
+    assert_eq!(pick(&scheduler, &request, now), "c");
+    request.pinned = None;
+    assert_eq!(pick(&scheduler, &request, now), "d");
+
+    let mut heavier = credential("d", "p");
+    Arc::make_mut(&mut heavier).weight = 2;
+    scheduler.register(Arc::clone(&heavier)).unwrap();
+    assert_eq!(pick(&scheduler, &request, now), "d");
+
+    scheduler.remove("d");
+    scheduler
+        .replace(vec![heavier, credential("f", "p")])
+        .unwrap();
+    assert_eq!(pick(&scheduler, &request, now), "d");
+}
+
+#[test]
 fn scope_intersection_is_enforced_for_pin_sticky_retry_and_models() {
     let scheduler = Scheduler::new(SchedulerConfig {
         affinity: AffinityConfig {

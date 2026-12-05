@@ -3,7 +3,11 @@ use crate::core::{AttemptOutcome, CredentialLease, CredentialSnapshot};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    sync::Arc,
+    ops::Deref,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -37,8 +41,50 @@ pub struct CooldownRecord {
     pub sequence: u64,
 }
 #[derive(Default)]
+pub(super) struct RuntimeState {
+    inner: Mutex<CredentialState>,
+    may_block: AtomicBool,
+}
+
+impl RuntimeState {
+    pub fn may_block(&self) -> bool {
+        self.may_block.load(Ordering::Acquire)
+    }
+
+    pub fn read(&self) -> impl Deref<Target = CredentialState> + '_ {
+        self.inner.lock().unwrap()
+    }
+
+    // A named mutation changes at most this model and the credential-wide layer.
+    pub fn update<R>(
+        &self,
+        model: Option<&str>,
+        change: impl FnOnce(&mut CredentialState) -> R,
+    ) -> R {
+        let mut state = self.inner.lock().unwrap();
+        let previously_blocked =
+            model.is_some_and(|id| state.models.get(id).is_some_and(Layer::has_deadline));
+        let result = change(&mut state);
+        state.blocking_models = match model {
+            Some(id) => {
+                state.blocking_models - usize::from(previously_blocked)
+                    + usize::from(state.models.get(id).is_some_and(Layer::has_deadline))
+            }
+            None => state.models.values().filter(|layer| layer.has_deadline()).count(),
+        };
+        let blocked =
+            state.terminal || state.blocking_models != 0 || state.credential.has_deadline();
+        if self.may_block.load(Ordering::Relaxed) != blocked {
+            self.may_block.store(blocked, Ordering::Release);
+        }
+        result
+    }
+}
+
+#[derive(Default)]
 pub(super) struct CredentialState {
     pub models: HashMap<Arc<str>, Layer>,
+    blocking_models: usize,
     credential: Layer,
     pub terminal: bool,
     reset_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -59,7 +105,10 @@ pub(super) struct Layer {
     source: Option<super::source_state::SourceRecord>,
 }
 impl Layer {
-    fn deadline(&self, now: Instant) -> Option<Instant> {
+    fn has_deadline(&self) -> bool {
+        self.deadlines().next().is_some()
+    }
+    fn deadlines(&self) -> impl Iterator<Item = Instant> {
         [
             self.quota,
             self.non_quota,
@@ -69,7 +118,9 @@ impl Layer {
         ]
         .into_iter()
         .flatten()
-        .filter(|t| *t > now)
+    }
+    fn deadline(&self, now: Instant) -> Option<Instant> {
+        self.deadlines().filter(|t| *t > now)
         .max()
     }
     fn quota_active(&self, now: Instant) -> bool {

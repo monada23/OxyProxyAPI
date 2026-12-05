@@ -102,7 +102,7 @@ impl SelectionError {
 struct Slot {
     credential: Arc<CredentialSnapshot>,
     in_flight: Arc<AtomicUsize>,
-    state: Arc<Mutex<cooldown::CredentialState>>,
+    state: Arc<cooldown::RuntimeState>,
     refresh: Arc<tokio::sync::Mutex<()>>,
     observations: Arc<Mutex<observations::Observations>>,
     websocket: bool,
@@ -214,7 +214,7 @@ impl Scheduler {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(disable_cooling)
             {
-                slot.state.lock().unwrap().disable_ordinary();
+                slot.state.update(None, cooldown::CredentialState::disable_ordinary);
             }
         }
     }
@@ -302,10 +302,7 @@ impl Scheduler {
                 || Arc::new(AtomicUsize::new(0)),
                 |s| Arc::clone(&s.in_flight),
             ),
-            state: previous.map_or_else(
-                || Arc::new(Mutex::new(Default::default())),
-                |s| Arc::clone(&s.state),
-            ),
+            state: previous.map(|s| Arc::clone(&s.state)).unwrap_or_default(),
             refresh: previous.map_or_else(
                 || Arc::new(tokio::sync::Mutex::new(())),
                 |s| Arc::clone(&s.refresh),
@@ -373,10 +370,7 @@ impl Scheduler {
                         || Arc::new(AtomicUsize::new(0)),
                         |s| Arc::clone(&s.in_flight),
                     ),
-                    state: old.map_or_else(
-                        || Arc::new(Mutex::new(Default::default())),
-                        |s| Arc::clone(&s.state),
-                    ),
+                    state: old.map(|s| Arc::clone(&s.state)).unwrap_or_default(),
                     refresh: old.map_or_else(
                         || Arc::new(tokio::sync::Mutex::new(())),
                         |s| Arc::clone(&s.refresh),
@@ -612,6 +606,8 @@ impl Scheduler {
         let mut earliest: Option<Instant> = None;
         let mut total = 0;
         let mut cooling = 0;
+        let mut highest_priority = i64::MIN;
+        let mut lowest_priority = i64::MAX;
         for (index, slot) in bucket.slots.iter().enumerate() {
             let c = &slot.credential;
             if !scope_allows_credential(&request.scope, &c.id)
@@ -623,23 +619,28 @@ impl Scheduler {
                 continue;
             }
             total += 1;
-            let runtime = slot.state.lock().unwrap();
-            if runtime.terminal {
-                continue;
-            }
-            if let Some((deadline, quota)) = runtime.blocked_until(model, now) {
-                earliest = Some(earliest.map_or(deadline, |old| old.min(deadline)));
-                if quota {
-                    cooling += 1;
+            // A completion can install a cooldown just before its lease frees capacity.
+            if c.capacity != 0 || c.unavailable || slot.state.may_block() {
+                let runtime = slot.state.read();
+                if runtime.terminal {
+                    continue;
                 }
-                continue;
+                if let Some((deadline, quota)) = runtime.blocked_until(model, now) {
+                    earliest = Some(earliest.map_or(deadline, |old| old.min(deadline)));
+                    if quota {
+                        cooling += 1;
+                    }
+                    continue;
+                }
+                if c.unavailable && runtime.models.is_empty() {
+                    continue;
+                }
+                if c.capacity != 0 && slot.in_flight.load(Ordering::Acquire) >= c.capacity {
+                    continue;
+                }
             }
-            if c.unavailable && runtime.models.is_empty() {
-                continue;
-            }
-            if c.capacity > 0 && slot.in_flight.load(Ordering::Acquire) >= c.capacity {
-                continue;
-            }
+            highest_priority = highest_priority.max(c.priority);
+            lowest_priority = lowest_priority.min(c.priority);
             state.ready.push(index);
         }
         if state.ready.is_empty() {
@@ -722,8 +723,7 @@ impl Scheduler {
                 if !slot.credential.disabled
                     && !slot
                         .state
-                        .lock()
-                        .unwrap()
+                        .read()
                         .blocked_by_quota_or_auth(model, now)
                 {
                     return Err(SelectionError::SessionRetry);
@@ -750,17 +750,10 @@ impl Scheduler {
         let bound_index = chosen_index.or(bound_index);
         let priority = bound_index
             .map(|index| bucket.slots[index].credential.priority)
-            .unwrap_or_else(|| {
-                state
-                    .ready
-                    .iter()
-                    .map(|index| bucket.slots[*index].credential.priority)
-                    .max()
-                    .unwrap()
-            });
-        state
-            .ready
-            .retain(|index| bucket.slots[*index].credential.priority == priority);
+            .unwrap_or(highest_priority);
+        if lowest_priority != highest_priority {
+            state.ready.retain(|index| bucket.slots[*index].credential.priority == priority);
+        }
         let websocket = if let Some(index) = bound_index {
             prefer_ws && bucket.slots[index].websocket
         } else {
@@ -792,6 +785,7 @@ impl Scheduler {
             if ready.is_empty() {
                 return Err(SelectionError::Unavailable);
             }
+            let mut weighted_pool = None;
             let selected = if strategy == Strategy::WeightedRoundRobin {
                 let dynamic =
                     ready.len() > MAX_WEIGHTED_MEMBERS || view.weighted.iter().any(|p| p.dynamic);
@@ -807,21 +801,19 @@ impl Scheduler {
                         .push(WeightedPool::new(ready, &bucket.slots, dynamic));
                     view.weighted.len() - 1
                 });
-                view.weighted[pool_index].pick(ready, &bucket.slots, bound_index)
+                let pool = &mut view.weighted[pool_index];
+                let selected = pool.pick(ready, &bucket.slots, bound_index);
+                weighted_pool = Some(pool);
+                selected
             } else if let Some(index) = bound_index {
                 index
             } else if strategy == Strategy::FillFirst {
                 ready[0]
             } else {
-                ready
-                    .iter()
-                    .copied()
-                    .find(|index| {
-                        view.last_picked
-                            .as_ref()
-                            .is_none_or(|last| bucket.slots[*index].credential.id > *last)
-                    })
-                    .unwrap_or(ready[0])
+                let next = view.last_picked.as_ref().map_or(0, |last| {
+                    ready.partition_point(|index| bucket.slots[*index].credential.id <= *last)
+                });
+                ready.get(next).copied().unwrap_or(ready[0])
             };
             let slot = &bucket.slots[selected];
             let claimed = if slot.credential.capacity == 0 {
@@ -835,12 +827,8 @@ impl Scheduler {
                     .is_ok()
             };
             if claimed {
-                if strategy == Strategy::WeightedRoundRobin {
-                    for pool in &mut view.weighted {
-                        if pool.reserved {
-                            pool.finish(true);
-                        }
-                    }
+                if let Some(pool) = weighted_pool {
+                    pool.commit(bound_index.is_some());
                 } else if bound_index.is_none() {
                     view.last_picked = Some(Arc::clone(&slot.credential.id));
                 }
@@ -886,11 +874,6 @@ impl Scheduler {
                     acquired_at: now,
                     in_flight: Arc::clone(&slot.in_flight),
                 }));
-            }
-            for pool in &mut view.weighted {
-                if pool.reserved {
-                    pool.finish(false);
-                }
             }
             if bound_index.is_some() {
                 return Err(SelectionError::Unavailable);
@@ -938,10 +921,9 @@ impl Scheduler {
         }
         let config = self.config.read().unwrap();
         let watermark = self.sequence.load(Ordering::Acquire);
-        slot.state
-            .lock()
-            .unwrap()
-            .apply(&lease, &outcome, &config, watermark, now);
+        slot.state.update(Some(canonical_model(&lease.model)), |state| {
+            state.apply(&lease, &outcome, &config, watermark, now)
+        });
         if !outcome.success && !outcome.request_scoped && !outcome.stream_truncated {
             let policy = config.affinity.policy_for(canonical_model(&lease.model));
             if policy == RebindPolicy::Any
@@ -964,8 +946,7 @@ impl Scheduler {
         let mut records = Vec::new();
         for slot in snapshot.credentials.values() {
             slot.state
-                .lock()
-                .unwrap()
+                .read()
                 .export(&slot.credential, now, &mut records);
         }
         records
@@ -974,7 +955,7 @@ impl Scheduler {
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
         for record in records {
             if let Some(slot) = snapshot.credentials.get(record.credential_id.as_ref()) {
-                slot.state.lock().unwrap().restore(record, now);
+                slot.state.update(Some(&record.model), |state| state.restore(record, now));
             }
         }
     }
@@ -997,7 +978,7 @@ impl Scheduler {
                 .get("disable_cooling")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(config.disable_cooling);
-            slot.state.lock().unwrap().export_source(
+            slot.state.read().export_source(
                 credential,
                 disabled,
                 now,
@@ -1048,10 +1029,9 @@ impl Scheduler {
                 .get("disable_cooling")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(config.disable_cooling);
-            slot.state
-                .lock()
-                .unwrap()
-                .restore_source(record, disabled, watermark, now, wall_now)?;
+            slot.state.update(Some(canonical_model(&record.model)), |state| {
+                state.restore_source(record, disabled, watermark, now, wall_now)
+            })?;
         }
         Ok(())
     }
@@ -1060,8 +1040,8 @@ impl Scheduler {
         let Some(slot) = snapshot.credentials.get(id) else {
             return false;
         };
-        let mut state = slot.state.lock().unwrap();
-        state.reset(model.map(canonical_model), chrono::Utc::now());
+        let model = model.map(canonical_model);
+        slot.state.update(model, |state| state.reset(model, chrono::Utc::now()));
         true
     }
     pub fn lookup_affinity(
@@ -1259,7 +1239,7 @@ impl Scheduler {
             {
                 continue;
             }
-            let runtime = slot.state.lock().unwrap();
+            let runtime = slot.state.read();
             if runtime.terminal {
                 continue;
             }

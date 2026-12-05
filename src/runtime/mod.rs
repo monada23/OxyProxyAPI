@@ -33,6 +33,8 @@ use tokio_util::sync::CancellationToken;
 pub enum RuntimeError {
     #[error("{0}")]
     Invalid(String),
+    #[error("{0}")]
+    Discovery(String),
     #[error("runtime I/O: {0}")]
     Io(#[from] std::io::Error),
     #[error("credential JSON: {0}")]

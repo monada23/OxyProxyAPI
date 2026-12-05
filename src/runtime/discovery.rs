@@ -1,7 +1,7 @@
 use super::{Result, RuntimeError};
-use mdns_sd::{IfKind, IfPredicate, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, IfPredicate, QuerySendError, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, net::IpAddr, time::Duration};
+use std::{collections::BTreeMap, net::IpAddr, sync::Arc, time::Duration};
 
 pub const DEFAULT_SERVICE: &str = "_ai-gateway._tcp.local.";
 #[path = "discovery/txt.rs"]
@@ -59,7 +59,91 @@ impl Default for DiscoveryOptions {
     }
 }
 fn err(error: mdns_sd::Error) -> RuntimeError {
-    RuntimeError::Storage(error.to_string())
+    RuntimeError::Discovery(error.to_string())
+}
+struct BrowseQueryError<'a>(&'a QuerySendError);
+
+impl std::fmt::Display for BrowseQueryError<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let error = self.0;
+        f.write_str("discovery: send browse queries: write udp ")?;
+        if let Some(local) = error.local_addr {
+            write!(f, "{local}->")?;
+        }
+        // Go x/net WriteTo uses SendMsg and sets the multicast interface separately;
+        // sendmsg and the unzoned destination are its diagnostic contract, not our sendto syscall.
+        write!(
+            f,
+            "{}: sendmsg: ",
+            std::net::SocketAddr::new(error.remote_addr.ip(), error.remote_addr.port())
+        )?;
+        if let Some(code) = error.error.raw_os_error() {
+            #[cfg(unix)]
+            {
+                let mut message = [0u8; 1024];
+                // strerror_r writes only to this call's buffer, unlike strerror's shared storage.
+                if unsafe { libc::strerror_r(code, message.as_mut_ptr().cast(), message.len()) } == 0 {
+                    if let Ok(message) = std::ffi::CStr::from_bytes_until_nul(&message) {
+                        if let Ok(message) = message.to_str() {
+                            let bytes = message.as_bytes();
+                            // Go syscall/mkerrors.sh lowercases Bad, but preserves acronyms like STREAM.
+                            if bytes.len() > 1
+                                && bytes[0].is_ascii_uppercase()
+                                && bytes[1].is_ascii_lowercase()
+                            {
+                                write!(f, "{}", char::from(bytes[0].to_ascii_lowercase()))?;
+                                return f.write_str(&message[1..]);
+                            }
+                            return f.write_str(message);
+                        }
+                    }
+                }
+                return write!(f, "errno {code}");
+            }
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::System::Diagnostics::Debug::{
+                    FORMAT_MESSAGE_ARGUMENT_ARRAY, FORMAT_MESSAGE_FROM_SYSTEM,
+                    FORMAT_MESSAGE_IGNORE_INSERTS, FormatMessageW,
+                };
+                let mut message = [0u16; 300];
+                for language in [0x0409, 0] {
+                    // Match Go syscall.Errno.Error: English-US, then the system language.
+                    let count = unsafe {
+                        FormatMessageW(
+                            FORMAT_MESSAGE_FROM_SYSTEM
+                                | FORMAT_MESSAGE_ARGUMENT_ARRAY
+                                | FORMAT_MESSAGE_IGNORE_INSERTS,
+                            std::ptr::null(),
+                            code as u32,
+                            language,
+                            message.as_mut_ptr(),
+                            message.len() as u32,
+                            std::ptr::null(),
+                        )
+                    } as usize;
+                    if count > 0 && count <= message.len() {
+                        let message = String::from_utf16_lossy(&message[..count]);
+                        return f.write_str(message.trim_end_matches(['\r', '\n']));
+                    }
+                }
+                return write!(f, "winapi error #{code}");
+            }
+        }
+        std::fmt::Display::fmt(&error.error, f)
+    }
+}
+
+fn finish_browse(
+    services: Vec<DiscoveredService>,
+    query_error: Option<Arc<QuerySendError>>,
+) -> Result<Vec<DiscoveredService>> {
+    if services.is_empty() {
+        if let Some(error) = query_error {
+            return Err(RuntimeError::Discovery(BrowseQueryError(&error).to_string()));
+        }
+    }
+    Ok(services)
 }
 fn service_type(value: &str) -> String {
     let value = value.trim().trim_end_matches('.');
@@ -139,7 +223,8 @@ pub fn browse(options: &DiscoveryOptions) -> Result<Vec<DiscoveredService>> {
             + options
                 .timeout
                 .clamp(Duration::from_millis(1), Duration::from_secs(60));
-        let mut found = BTreeMap::new();
+        let mut found: BTreeMap<(String, u32), DiscoveredService> = BTreeMap::new();
+        let mut query_error = None;
         while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
             match receiver.recv_timeout(remaining) {
                 Ok(ServiceEvent::ServiceResolved(info)) => {
@@ -198,6 +283,7 @@ pub fn browse(options: &DiscoveryOptions) -> Result<Vec<DiscoveredService>> {
                         }
                     }
                 }
+                Ok(ServiceEvent::QueryError(error)) => query_error = Some(error),
                 Ok(_) => {}
                 Err(_) => break,
             }
@@ -216,11 +302,48 @@ pub fn browse(options: &DiscoveryOptions) -> Result<Vec<DiscoveredService>> {
                     right.interface_index,
                 ))
         });
-        Ok(services)
+        finish_browse(services, query_error)
     })();
     let shutdown = daemon.shutdown().map_err(err)?;
     let _ = shutdown.recv_timeout(Duration::from_secs(1));
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_failure_does_not_discard_discovered_services() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = std::fs::metadata(directory.path().join("absent")).unwrap_err();
+        let code = error.raw_os_error().unwrap();
+        let failure = Arc::new(QuerySendError {
+            error,
+            local_addr: Some("[::]:15353".parse().unwrap()),
+            remote_addr: "[ff02::fb%42]:25353".parse().unwrap(),
+        });
+        #[cfg(unix)]
+        let message = "discovery: send browse queries: write udp [::]:15353->[ff02::fb]:25353: sendmsg: no such file or directory";
+        #[cfg(windows)]
+        let message = "discovery: send browse queries: write udp [::]:15353->[ff02::fb]:25353: sendmsg: The system cannot find the file specified.";
+        assert_eq!(BrowseQueryError(&failure).to_string(), message);
+        assert_eq!(failure.error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(failure.error.raw_os_error(), Some(code));
+        assert_eq!(failure.local_addr, Some("[::]:15353".parse().unwrap()));
+        assert_eq!(failure.remote_addr, "[ff02::fb%42]:25353".parse::<std::net::SocketAddr>().unwrap());
+        assert_eq!(
+            finish_browse(Vec::new(), Some(failure.clone())).unwrap_err().to_string(),
+            message
+        );
+        let service = DiscoveredService {
+            instance_name: "gateway".into(),
+            ..Default::default()
+        };
+        let result = finish_browse(vec![service.clone()], Some(failure)).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].instance_name, service.instance_name);
+    }
 }
 pub struct Advertisement {
     daemon: ServiceDaemon,

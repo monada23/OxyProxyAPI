@@ -2370,8 +2370,6 @@ dependencies = [
 [[package]]
 name = "mdns-sd"
 version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce8fbcff05ecc0559801370d5813fb22a1ea673631c8198b6d9eee45216303d1"
 dependencies = [
  "fastrand",
  "flume",
@@ -2689,6 +2687,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "libloading 0.9.1",
  "mdns-sd",
  "multer",
@@ -2717,6 +2716,7 @@ dependencies = [
  "url",
  "uuid",
  "webrtc",
+ "windows-sys 0.61.2",
  "wreq",
  "zip",
  "zstd 0.13.6",
@@ -3957,8 +3957,6 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 [[package]]
 name = "socket-pktinfo"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "512f5c35377cf69f350b106df2366c3a1df6bd01b047a7a58c8390b70d28838d"
 dependencies = [
  "libc",
  "socket2",

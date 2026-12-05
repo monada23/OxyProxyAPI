@@ -754,7 +754,10 @@ async fn run_discovery(options: &CliOptions) -> i32 {
     match result {
         Ok(Ok(items)) => {
             if json {
-                println!("{}", serde_json::to_string_pretty(&items).unwrap());
+                if let Err(error) = write_discovery_json(&items, &mut std::io::stdout()) {
+                    eprintln!("failed to write results: {error}");
+                    return 1;
+                }
             } else {
                 if let Err(error) = write_discovery(&items, &mut std::io::stdout()) {
                     eprintln!("failed to write results: {error}");
@@ -770,9 +773,8 @@ async fn run_discovery(options: &CliOptions) -> i32 {
                 _ => unreachable!(),
             };
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({"error":error,"gateways":[]})).unwrap()
+                let _ = write_discovery_json(
+                    &json!({"error":error,"gateways":[]}), &mut std::io::stdout(),
                 );
             } else {
                 eprintln!("Error scanning LAN: {error}");
@@ -781,6 +783,30 @@ async fn run_discovery(options: &CliOptions) -> i32 {
         }
     }
 }
+fn write_discovery_json(
+    value: &impl serde::Serialize,
+    output: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    let encoded = serde_json::to_string_pretty(value).map_err(std::io::Error::other)?;
+    let mut start = 0;
+    // Go's MarshalIndent retains Marshal's HTML-safe string escaping.
+    for (index, character) in encoded.char_indices() {
+        let escape = match character {
+            '&' => b"\\u0026".as_slice(),
+            '<' => b"\\u003c".as_slice(),
+            '>' => b"\\u003e".as_slice(),
+            '\u{2028}' => b"\\u2028".as_slice(),
+            '\u{2029}' => b"\\u2029".as_slice(),
+            _ => continue,
+        };
+        output.write_all(&encoded.as_bytes()[start..index])?;
+        output.write_all(escape)?;
+        start = index + character.len_utf8();
+    }
+    output.write_all(&encoded.as_bytes()[start..])?;
+    output.write_all(b"\n")
+}
+
 pub fn write_discovery(
     items: &[discovery::DiscoveredService],
     output: &mut impl std::io::Write,
@@ -953,4 +979,30 @@ fn display_addresses(item: &discovery::DiscoveredService) -> Vec<String> {
 }
 fn invalid(error: impl std::fmt::Display) -> RuntimeError {
     RuntimeError::Invalid(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_json_preserves_pretty_results_and_go_string_escaping() {
+        let value = json!([{"instance_name": "Gateway <&>\u{2028}\u{2029}", "path": "/a\\b"}]);
+        let mut output = Vec::new();
+        write_discovery_json(&value, &mut output).unwrap();
+        assert_eq!(
+            output,
+            b"[\n  {\n    \"instance_name\": \"Gateway \\u003c\\u0026\\u003e\\u2028\\u2029\",\n    \"path\": \"/a\\\\b\"\n  }\n]\n"
+        );
+        assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), value);
+
+        output.clear();
+        write_discovery_json(
+            &json!({"error": "write udp source->destination", "gateways": []}), &mut output,
+        ).unwrap();
+        assert_eq!(
+            output,
+            b"{\n  \"error\": \"write udp source-\\u003edestination\",\n  \"gateways\": []\n}\n"
+        );
+    }
 }

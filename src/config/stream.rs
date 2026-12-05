@@ -697,6 +697,22 @@ impl Stream {
 
     fn mutation(&self, path: &[&str], value: Option<&Value>) -> Result<String, ConfigError> {
         let root = *self.roots.first().ok_or(ConfigError::Empty)?;
+        let mut path = path;
+        if value.is_none() {
+            // Prune ancestors before deleting their last child turns a block mapping into null.
+            while path.len() > 1 {
+                let length = path.len() - 1;
+                let Some(index) = self.effective(root, &path[..length]) else { break };
+                let Kind::Map(pairs) = &self.nodes[index].kind else { break };
+                if pairs.len() != 1
+                    || self.is_merge(pairs[0].0)
+                    || self.scalar(pairs[0].0) != Some(path[length])
+                {
+                    break;
+                }
+                path = &path[..length];
+            }
+        }
         let mut changes = Vec::new();
         self.change(root, path, value, &mut changes)?;
         // Changing an anchor must not change any other user of that definition.
@@ -760,18 +776,6 @@ impl Stream {
         for (range, value) in changes.into_iter().rev() {
             text.replace_range(range, &value);
         }
-        if value.is_none() {
-            for length in (1..path.len()).rev() {
-                let current = Self::from_text(text)?;
-                let empty = current.effective(current.roots[0], &path[..length])
-                    .is_some_and(|index| matches!(&current.nodes[index].kind, Kind::Map(pairs) if pairs.is_empty()));
-                text = if empty {
-                    current.mutation(&path[..length], None)?
-                } else {
-                    current.text
-                };
-            }
-        }
         Ok(text)
     }
 
@@ -820,6 +824,15 @@ impl Stream {
                 } else {
                     let start = line_start(&self.text, self.nodes[*key].properties);
                     let end = self.nodes[*child].span.end;
+                    // An implicit null's zero-width span can point at the mapping separator.
+                    let end = if self.nodes[*child].span.is_empty()
+                        && matches!(self.nodes[*child].kind, Kind::Scalar { null: true, .. })
+                        && self.text[end..].starts_with(':')
+                    {
+                        end + 1
+                    } else {
+                        end
+                    };
                     let boundary = line_start(&self.text, end);
                     let end = if boundary > start && self.text[boundary..end].trim().is_empty() {
                         boundary

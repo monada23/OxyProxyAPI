@@ -154,7 +154,7 @@ impl Scheduler {
             .get("disable_cooling")
             .and_then(Value::as_bool)
             .unwrap_or(self.config.read().unwrap().disable_cooling);
-        slot.state.lock().unwrap().project_observation(
+        slot.state.read().project_observation(
             &slot.credential,
             disabled,
             now,
@@ -177,11 +177,12 @@ impl Scheduler {
     pub fn reset_auth_quota(&self, id: &str) -> Option<Vec<Arc<str>>> {
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
         let slot = snapshot.credentials.get(id)?;
-        let mut state = slot.state.lock().unwrap();
-        let mut models: Vec<_> = state.models.keys().cloned().collect();
-        models.sort();
-        state.reset(None, Utc::now());
-        Some(models)
+        Some(slot.state.update(None, |state| {
+            let mut models: Vec<_> = state.models.keys().cloned().collect();
+            models.sort();
+            state.reset(None, Utc::now());
+            models
+        }))
     }
 }
 fn quota_signals(provider: &str, headers: &http::HeaderMap) -> BTreeMap<String, String> {

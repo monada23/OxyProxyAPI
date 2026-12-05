@@ -60,6 +60,12 @@ http-body-util = "0.1"
 brotli = { version = "9", default-features = false, features = ["std"] }
 zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Diagnostics_Debug"] }
+
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
@@ -79,6 +85,8 @@ btls-sys = { path = "vendor/btls-sys" }
 granit-parser = { path = "vendor/granit-parser" }
 webrtc = { path = "vendor/webrtc" }
 serde_json = { path = "vendor/serde_json" }
+mdns-sd = { path = "vendor/mdns-sd" }
+socket-pktinfo = { path = "vendor/socket-pktinfo" }
 wreq = { path = "vendor/wreq" }
 
 [[bench]]

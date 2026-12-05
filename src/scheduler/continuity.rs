@@ -75,7 +75,7 @@ impl Scheduler {
             {
                 continue;
             }
-            let runtime = slot.state.lock().unwrap();
+            let runtime = slot.state.read();
             if runtime.terminal {
                 continue;
             }
