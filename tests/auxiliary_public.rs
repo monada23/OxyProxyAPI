@@ -69,7 +69,6 @@ async fn native_muse_models_controls_auth_and_no_inference_billing() {
         config.clone(),
         scheduler,
         registry,
-        None,
         tasks.clone(),
     ));
     coordinator.register_executor(

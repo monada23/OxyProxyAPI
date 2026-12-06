@@ -7,7 +7,8 @@ pub struct WebsocketInput {
 }
 impl std::fmt::Debug for WebsocketInput {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("WebsocketInput")
+        formatter
+            .debug_struct("WebsocketInput")
             .field("request", &self.request)
             .field("context", &self.context)
             .finish_non_exhaustive()
@@ -15,7 +16,11 @@ impl std::fmt::Debug for WebsocketInput {
 }
 impl WebsocketInput {
     pub(crate) fn new(request: ExecutionRequest, context: Arc<RequestContext>) -> Self {
-        Self { request, context, retry: None }
+        Self {
+            request,
+            context,
+            retry: None,
+        }
     }
 }
 #[derive(Debug)]

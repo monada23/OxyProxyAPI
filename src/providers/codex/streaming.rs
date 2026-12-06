@@ -47,6 +47,27 @@ impl OutputItems {
             if let Some(detail) =
                 crate::usage::parse_codex_image_with_context(response, &items, request)
             {
+                let detail = crate::usage::normalize_detail(&detail, "codex", "codex");
+                if ![
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_tokens",
+                    "cached_tokens",
+                    "cache_read_tokens",
+                    "cache_creation_tokens",
+                    "total_tokens",
+                ]
+                .iter()
+                .any(|key| detail.get(*key).and_then(Value::as_i64).unwrap_or_default() != 0)
+                    && detail
+                        .pointer("/token_breakdown/total_tokens")
+                        .and_then(Value::as_i64)
+                        .unwrap_or_default()
+                        == 0
+                {
+                    observer.mark_terminal();
+                    return;
+                }
                 let model = request
                     .get("tools")
                     .and_then(Value::as_array)
@@ -57,6 +78,7 @@ impl OutputItems {
                     })
                     .and_then(|tool| tool.get("model"))
                     .and_then(Value::as_str)
+                    .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .unwrap_or("gpt-image-2");
                 observer.publish_additional(
@@ -147,17 +169,27 @@ pub(super) fn frame_output(pair: Option<Pair>, bytes: Bytes) -> Bytes {
     }
 }
 
-fn public_rejection(prepared: &PreparedExecution, value: &Value, headers: &HeaderMap) -> Option<ExecutionError> {
+fn public_rejection(
+    prepared: &PreparedExecution,
+    value: &Value,
+    headers: &HeaderMap,
+) -> Option<ExecutionError> {
     let mut error = super::errors::terminal(value)?;
     for name in headers.keys() {
         if !error.headers.contains_key(name) {
-            for value in headers.get_all(name) { error.headers.append(name.clone(), value.clone()); }
+            for value in headers.get_all(name) {
+                error.headers.append(name.clone(), value.clone());
+            }
         }
     }
-    error.retry_after = error.retry_after.or_else(|| crate::core::request_scoped::retry_after(&error.headers));
+    error.retry_after = error
+        .retry_after
+        .or_else(|| crate::core::request_scoped::retry_after(&error.headers));
     error.accepted = true;
     error.replay = crate::core::ReplayDisposition::StructuredRejection;
-    if let Some(observer) = &prepared.observation { observer.mark_terminal(); }
+    if let Some(observer) = &prepared.observation {
+        observer.mark_terminal();
+    }
     Some(error)
 }
 pub(super) async fn response(
@@ -200,8 +232,9 @@ pub(super) async fn response(
     headers.remove(http::header::CONTENT_LENGTH);
     headers.remove(http::header::CONTENT_ENCODING);
     // Preserve native rejection provenance before protocol translation can discard it.
-    let error_headers = (prepared.metadata.get("public_http_generation") == Some(&Value::Bool(true)))
-        .then(|| headers.clone());
+    let error_headers = (prepared.metadata.get("public_http_generation")
+        == Some(&Value::Bool(true)))
+    .then(|| headers.clone());
     let output = stream::unfold(
         (
             input,
@@ -237,8 +270,18 @@ pub(super) async fn response(
                     return Some((
                         Ok::<Bytes, std::io::Error>(bytes),
                         (
-                            input, decoder, state, items, queue, prepared, request, cancel, ended,
-                            emitted, error_headers, capture,
+                            input,
+                            decoder,
+                            state,
+                            items,
+                            queue,
+                            prepared,
+                            request,
+                            cancel,
+                            ended,
+                            emitted,
+                            error_headers,
+                            capture,
                         ),
                     ));
                 }
@@ -258,11 +301,27 @@ pub(super) async fn response(
                         continue;
                     };
                     items.observe(&value, &request, prepared.observation.as_ref());
-                    if !emitted && let Some(headers) = &error_headers
+                    if !emitted
+                        && let Some(headers) = &error_headers
                         && let Some(error) = public_rejection(&prepared, &value, headers)
                     {
-                        return Some((Err(std::io::Error::other(error)),
-                            (input, decoder, state, items, queue, prepared, request, cancel, true, emitted, error_headers, capture)));
+                        return Some((
+                            Err(std::io::Error::other(error)),
+                            (
+                                input,
+                                decoder,
+                                state,
+                                items,
+                                queue,
+                                prepared,
+                                request,
+                                cancel,
+                                true,
+                                emitted,
+                                error_headers,
+                                capture,
+                            ),
+                        ));
                     }
                     let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
                     let terminal = matches!(
@@ -301,8 +360,18 @@ pub(super) async fn response(
                         return Some((
                             Err(std::io::Error::other(error.to_string())),
                             (
-                                input, decoder, state, items, queue, prepared, request, cancel,
-                                true, emitted, error_headers, capture,
+                                input,
+                                decoder,
+                                state,
+                                items,
+                                queue,
+                                prepared,
+                                request,
+                                cancel,
+                                true,
+                                emitted,
+                                error_headers,
+                                capture,
                             ),
                         ));
                     }
@@ -311,11 +380,28 @@ pub(super) async fn response(
                         if let Some(frame) = decoder.finish() {
                             let payload = codex::event_data(&frame);
                             if let Ok(value) = serde_json::from_slice::<Value>(&payload) {
-                                if !emitted && let Some(headers) = &error_headers
-                                    && let Some(error) = public_rejection(&prepared, &value, headers)
+                                if !emitted
+                                    && let Some(headers) = &error_headers
+                                    && let Some(error) =
+                                        public_rejection(&prepared, &value, headers)
                                 {
-                                    return Some((Err(std::io::Error::other(error)),
-                                        (input, decoder, state, items, queue, prepared, request, cancel, true, emitted, error_headers, capture)));
+                                    return Some((
+                                        Err(std::io::Error::other(error)),
+                                        (
+                                            input,
+                                            decoder,
+                                            state,
+                                            items,
+                                            queue,
+                                            prepared,
+                                            request,
+                                            cancel,
+                                            true,
+                                            emitted,
+                                            error_headers,
+                                            capture,
+                                        ),
+                                    ));
                                 }
                                 let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
                                 terminal = matches!(
@@ -494,4 +580,34 @@ pub(super) fn cancel_body(body: Body, cancel: CancellationToken) -> Body {
             tokio::select! {_ = cancel.cancelled()=>None,r=input.next()=>r.map(|r|(r,(input,cancel)))}
         },
     ))
+}
+
+#[cfg(test)]
+mod additional_usage_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn image_additional_requires_nonzero_tokens_and_publishes_once() {
+        let request = json!({"tools":[{"type":"image_generation","model":"image-model"}]});
+        for tokens in [0, 3] {
+            let observer = ExecutionObservation::default();
+            let event = json!({"type":"response.completed","response":{
+                "usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0},
+                "tool_usage":{"image_gen":{"input_tokens":tokens,"output_tokens":0,"total_tokens":tokens}},
+                "output":[{"type":"image_generation_call","status":"completed","result":"image"}]
+            }});
+            let mut items = OutputItems::default();
+            items.observe(&event, &request, Some(&observer));
+            items.observe(&event, &request, Some(&observer));
+            let usage = observer.take();
+            assert!(usage.terminal);
+            assert!(usage.primary_detail.is_some());
+            assert_eq!(usage.additional.len(), usize::from(tokens != 0));
+            if tokens != 0 {
+                assert_eq!(usage.additional[0].model.as_ref(), "image-model");
+                assert_eq!(usage.additional[0].detail["input_tokens"], tokens);
+            }
+        }
+    }
 }

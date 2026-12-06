@@ -25,7 +25,7 @@ mod concrete_services {
         sync::Mutex,
     };
 
-    struct Executor(Mutex<Vec<(String, Option<i64>)>>);
+    struct Executor(Mutex<Vec<(String, String)>>);
     impl ScopedExecutor for Executor {
         fn execute(
             &self,
@@ -37,11 +37,10 @@ mod concrete_services {
                 assert!(!cancel.is_cancelled());
                 assert_eq!(request.metadata["skip_interceptor_plugin_id"], "services");
                 assert_eq!(request.metadata["skip_router_plugin_id"], "services");
-                assert_eq!(context.scope.scope.credential_group_id, Some(17));
                 self.0
                     .lock()
                     .unwrap()
-                    .push((request.model.to_string(), context.key_id));
+                    .push((request.model.to_string(), context.caller_scope.to_string()));
                 Ok(ExecutionResponse {
                     status: StatusCode::CREATED,
                     headers: HeaderMap::new(),
@@ -173,12 +172,12 @@ mod concrete_services {
         let foreign = NativePlugin::load("services", &path, bridge.dispatcher()).unwrap();
         foreign.bind_services(&services);
         let mut scope_snapshot = ScopeSnapshot::default();
-        scope_snapshot.scope.credential_group_id = Some(17);
         scope_snapshot.credentials = Some(Arc::new(HashSet::from([one.id.clone()])));
         let context = Arc::new(RequestContext {
             request_id: uuid::Uuid::new_v4(),
             trace_id: Arc::from("trusted"),
-            key_id: Some(19),
+            access: Default::default(),
+            client_metadata: Default::default(),
             scope: scope_snapshot,
             requested_model: Arc::from("model"),
             route: Arc::from("/v1/chat/completions"),
@@ -188,7 +187,7 @@ mod concrete_services {
             execution_session_id: None,
             parent_session_id: None,
             translation_hooks: None,
-            caller_scope: Arc::from(""),
+            caller_scope: Arc::from("caller-fixture"),
             client_key_hash: None,
             request_capture: None,
         });
@@ -303,7 +302,10 @@ mod concrete_services {
         let result = callback(&native, &scope, "host.model.execute", json!({"model":"model","entry_protocol":"openai","exit_protocol":"claude","body":"b2s=","auth_id":one.id})).await.unwrap();
         assert_eq!(result["status_code"], 201);
         assert_eq!(result["body"], "b2s=");
-        assert_eq!(executor.0.lock().unwrap().len(), 1);
+        assert_eq!(
+            *executor.0.lock().unwrap(),
+            [("model".to_owned(), "caller-fixture".to_owned())]
+        );
         assert!(
             callback(
                 &native,

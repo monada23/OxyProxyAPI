@@ -12,9 +12,8 @@ use http_body_util::BodyExt;
 use oxyproxy_api::{
     config::Config,
     core::{
-        AdmissionRequest, CredentialSnapshot, ExecutionObservation, ExecutionRequest,
-        RequestContext, ScopeSnapshot, SelectionRequest, coordinator::Coordinator,
-        execution::ExecutionTask,
+        AccessIdentity, CredentialSnapshot, ExecutionObservation, ExecutionRequest, RequestContext,
+        ScopeSnapshot, SelectionRequest, coordinator::Coordinator, execution::ExecutionTask,
     },
     http::legacy::{ManagementAuth, ManagementAuthConfig},
     plugin::{
@@ -28,9 +27,7 @@ use oxyproxy_api::{
         usage_publication::UsagePublication,
     },
     scheduler::Scheduler,
-    store::{CredentialInfo, Inventory, KeyCreate, PriceCreate, ProviderInfo, Store},
     transport::Transport,
-    usage::{PriceSpec, PricingMode, TokenRates},
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -110,7 +107,12 @@ fn context() -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: Uuid::new_v4(),
         trace_id: "client-trace".into(),
-        key_id: None,
+        access: AccessIdentity {
+            principal: "real-client-key".into(),
+            provider: "config-inline".into(),
+            is_native_key: true,
+        },
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: "public-alias".into(),
         route: "/v1/chat/completions".into(),
@@ -177,7 +179,7 @@ fn sink(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn real_phases_publish_once_with_frozen_wire_identity_with_and_without_ledger() {
+async fn real_phases_publish_once_with_frozen_native_and_plugin_principals() {
     let mut native = NativeUsage::new(json!({})).await;
     let (sink, output, _) = sink(&native);
     let (sent, mut requests) = mpsc::unbounded_channel();
@@ -219,77 +221,22 @@ async fn real_phases_publish_once_with_frozen_wire_identity_with_and_without_led
         Arc::new(Catalogs::embedded().unwrap()),
         None,
     )));
-    for metered in [true, false] {
-        let directory = tempfile::tempdir().unwrap();
-        let store = Store::open(directory.path().join("usage.sqlite3")).unwrap();
-        store
-            .set_inventory(Inventory {
-                providers: vec![ProviderInfo {
-                    provider_id: "openai".into(),
-                    display_name: "OpenAI".into(),
-                }],
-                credentials: vec![CredentialInfo {
-                    credential_id: "credential".into(),
-                    provider_id: "openai".into(),
-                    name: "usage".into(),
-                    auth_index: "stable-index".into(),
-                }],
-            })
-            .await
-            .unwrap();
-        let now = chrono::Utc::now().timestamp();
-        let key = store
-            .create_key(
-                KeyCreate {
-                    name: "metered".into(),
-                    quota_usd: Some("1".into()),
-                    ..Default::default()
-                },
-                now,
-            )
-            .await
-            .unwrap()
-            .resource
-            .id;
-        for (model, tier) in [("wire-draft", "default"), ("wire-final", "priority")] {
-            store
-                .create_price(PriceCreate {
-                    provider_id: "openai".into(),
-                    upstream_model: model.into(),
-                    service_tier: tier.into(),
-                    operation: "generate".into(),
-                    spec: PriceSpec {
-                        mode: PricingMode::Local,
-                        reported_field: None,
-                        metric_rates: vec![],
-                        token_rates: Some(TokenRates {
-                            input_uncached: "1".into(),
-                            input_cache_read: "0.1".into(),
-                            input_cache_write: "0".into(),
-                            output_non_reasoning: "2".into(),
-                            output_reasoning: "0".into(),
-                            unclassified: "0".into(),
-                        }),
-                    },
-                })
-                .await
-                .unwrap();
-        }
+    for native_key in [true, false] {
         let mut ctx = (*context()).clone();
-        let ledger = if metered {
-            let admission = store
-                .admit(AdmissionRequest {
-                    request_id: ctx.request_id,
-                    key_id: key,
-                    now,
-                })
-                .await
-                .unwrap();
-            ctx.key_id = Some(key);
-            ctx.scope = admission.scope.clone();
-            Some((store.clone(), admission))
-        } else {
-            None
+        ctx.access = AccessIdentity {
+            principal: if native_key {
+                "real-config-key"
+            } else {
+                "real-plugin-principal"
+            }
+            .into(),
+            provider: if native_key {
+                "config-inline"
+            } else {
+                "fixture-auth-plugin"
+            }
+            .into(),
+            is_native_key: native_key,
         };
         let ctx = Arc::new(ctx);
         let mut prepared = provider
@@ -316,7 +263,7 @@ async fn real_phases_publish_once_with_frozen_wire_identity_with_and_without_led
                 std::time::Instant::now(),
             )
             .unwrap();
-        let task = ExecutionTask::start(scheduler, lease, ctx.clone(), &mut prepared, ledger)
+        let task = ExecutionTask::start(scheduler, lease, ctx.clone(), &mut prepared)
             .await
             .unwrap()
             .with_usage_publisher(Some(sink.clone()));
@@ -392,23 +339,15 @@ async fn real_phases_publish_once_with_frozen_wire_identity_with_and_without_led
         for (payload, record) in queued.iter().zip([&first, &final_record]) {
             let payload: Value = serde_json::from_slice(payload).unwrap();
             assert_eq!(payload["execution_id"], record["RequestID"]);
-            assert_eq!(payload["operation"], "generate");
+            assert_eq!(payload.get("operation"), None);
             assert_eq!(payload["model"], record["Model"]);
             assert_eq!(payload["tokens"]["input_tokens"], 120);
             let serialized = payload.to_string();
-            assert!(serialized.contains(if metered { "client-key:" } else { "sha256:" }));
+            assert_eq!(payload["api_key"], ctx.access.principal.as_ref());
+            assert_eq!(payload["is_native_key"], native_key);
+            assert!(!serialized.contains("client-key:") && !serialized.contains("sha256:"));
             assert_eq!(serialized.contains("upstream-private-key"), false);
         }
-        if metered {
-            let rows = store.usage_records(key, None, 10).await.unwrap();
-            assert_eq!(rows.len(), 2);
-            assert_eq!(rows[0].execution_id, draft.execution_id);
-            assert_eq!(rows[1].execution_id, final_phase.execution_id);
-            assert_eq!(rows[0].additional, true);
-            assert_eq!(rows[1].additional, false);
-            assert_eq!(rows[1].cost_usd.as_deref(), Some("0.00018200"));
-        }
-        store.shutdown().await.unwrap();
     }
     assert_eq!(native.state().await["usage"], 4);
     stop.cancel();
@@ -416,8 +355,7 @@ async fn real_phases_publish_once_with_frozen_wire_identity_with_and_without_led
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn native_execution_delivers_primary_and_additional_to_shared_subscribers_and_live_statistics()
- {
+async fn plugin_execution_publishes_only_primary_to_shared_subscribers_and_live_statistics() {
     let mut native = NativeUsage::new(json!({"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5},"tool_usage":{"image_gen":{"input_tokens":1,"output_tokens":2,"total_tokens":3,"cost":"0.04"}},"output":[{"type":"image_generation_call","status":"completed","result":"image"}]})).await;
     let (sink, output, config) = sink(&native);
     let scheduler = Arc::new(Scheduler::default());
@@ -444,7 +382,6 @@ async fn native_execution_delivers_primary_and_additional_to_shared_subscribers_
         config.read().unwrap().clone(),
         scheduler,
         registry,
-        None,
         tasks.clone(),
     );
     let bridge = StreamBridge::new(
@@ -474,11 +411,9 @@ async fn native_execution_delivers_primary_and_additional_to_shared_subscribers_
         .unwrap();
     tasks.join().await.unwrap();
     let primary = native.record().await;
-    let additional = native.record().await;
     assert_eq!(primary["Model"], "wire-final");
     assert_eq!(primary["EffectiveServiceTier"], "priority");
-    assert_eq!(additional["Model"], "gpt-image-2");
-    assert_eq!(additional["Detail"]["InputTokens"], 1);
+    assert!(native.records.try_recv().is_err());
     assert_eq!(output.pop_oldest(10).await.len(), 0);
     *config.write().unwrap() =
         Arc::new(Config::parse_yaml(b"usage-statistics-enabled: true\n").unwrap());
@@ -500,15 +435,12 @@ async fn native_execution_delivers_primary_and_additional_to_shared_subscribers_
         .await
         .unwrap();
     tasks.join().await.unwrap();
-    for operation in ["generate", "images"] {
-        let record = native.record().await;
-        let payload: Value = serde_json::from_slice(&subscriber.recv().await.unwrap()).unwrap();
-        assert_eq!(payload["execution_id"], record["RequestID"]);
-        assert_eq!(payload["operation"], operation);
-        if operation == "images" {
-            assert_eq!(payload["cost_details"]["cost"], "0.04");
-        }
-    }
+    let record = native.record().await;
+    let payload: Value = serde_json::from_slice(&subscriber.recv().await.unwrap()).unwrap();
+    assert_eq!(payload["execution_id"], record["RequestID"]);
+    assert_eq!(payload["tokens"]["input_tokens"], 3);
+    assert_eq!(payload.get("operation"), None);
+    assert!(native.records.try_recv().is_err());
     let counted = coordinator
         .count_tokens(
             request("wire-final", "priority"),
@@ -519,7 +451,7 @@ async fn native_execution_delivers_primary_and_additional_to_shared_subscribers_
         .unwrap();
     counted.body.collect().await.unwrap();
     tasks.join().await.unwrap();
-    assert_eq!(native.state().await, json!({"usage":4,"execute":2}));
+    assert_eq!(native.state().await, json!({"usage":2,"execute":2}));
     assert_eq!(subscriber.try_recv().is_err(), true);
     unsubscribe();
 }
@@ -551,7 +483,6 @@ async fn completed_execution_without_usage_delivers_an_unknown_observation_once(
         config.read().unwrap().clone(),
         scheduler,
         registry,
-        None,
         tasks.clone(),
     );
     coordinator.register_plugin_executor(
@@ -578,11 +509,19 @@ async fn completed_execution_without_usage_delivers_an_unknown_observation_once(
         .unwrap();
     tasks.join().await.unwrap();
     let record = native.record().await;
-    assert_eq!(record["Detail"], json!({}));
+    assert_eq!(record["Detail"]["InputTokens"], 0);
+    assert_eq!(record["Detail"]["OutputTokens"], 0);
+    assert_eq!(record["Detail"]["TextInputTokens"], Value::Null);
+    assert_eq!(record["Failure"], json!({"StatusCode":0,"Body":""}));
+    assert_eq!(record.get("ClientMetadata"), None);
+    assert_eq!(record.get("AccessTokenSha256"), None);
+    assert_eq!(record.get("FailureCode"), None);
     let queued = output.pop_oldest(10).await;
     assert_eq!(queued.len(), 1);
     let queued: Value = serde_json::from_slice(&queued[0]).unwrap();
-    assert_eq!(queued.get("tokens"), None);
+    assert_eq!(queued["tokens"]["input_tokens"], 0);
+    assert_eq!(queued["tokens"]["cache_read_tokens_present"], true);
+    assert_eq!(queued["failed"], false);
     assert_eq!(queued.get("cost_details"), None);
     assert_eq!(native.state().await["usage"], 1);
 }

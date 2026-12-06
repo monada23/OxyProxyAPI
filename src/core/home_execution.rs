@@ -1,10 +1,10 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -15,16 +15,12 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::coordinator::failure;
-use super::{
-    AttemptOutcome, CredentialSnapshot, ExecutionError, ExecutionPhase, ObservedUsage,
-    PreparedExecution, RequestContext,
-};
+use super::{CredentialSnapshot, ExecutionError, PreparedExecution, RequestContext};
 use crate::runtime::RuntimeError;
 use crate::{
     home::{DispatchRequest, HomeClient, release::ReleaseFlusher},
     translate::common::thinking,
 };
-use uuid::Uuid;
 
 #[derive(Default)]
 pub(crate) struct HomeUsageQueue {
@@ -139,18 +135,31 @@ struct Concurrency {
 }
 
 pub(crate) fn decode_home_dispatch_error(error: &Value) -> ExecutionError {
-    let code = error.get("type").or_else(|| error.get("code"))
-        .and_then(Value::as_str).unwrap_or("home_unavailable");
+    let code = error
+        .get("type")
+        .or_else(|| error.get("code"))
+        .and_then(Value::as_str)
+        .unwrap_or("home_unavailable");
     let status = match code {
         "model_not_found" => StatusCode::NOT_FOUND,
-        "authentication_error" | "unauthorized" | "no_credentials" | "invalid_credential" => StatusCode::UNAUTHORIZED,
+        "authentication_error" | "unauthorized" | "no_credentials" | "invalid_credential" => {
+            StatusCode::UNAUTHORIZED
+        }
         "user_credits_insufficient" => StatusCode::PAYMENT_REQUIRED,
-        "model_cooldown" | "credential_concurrency_exceeded" | "credential_model_concurrency_exceeded"
-            | "user_period_limit_exceeded" => StatusCode::TOO_MANY_REQUESTS,
+        "model_cooldown"
+        | "credential_concurrency_exceeded"
+        | "credential_model_concurrency_exceeded"
+        | "user_period_limit_exceeded" => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     };
-    let mut result = failure(status, code,
-        error.get("message").and_then(Value::as_str).unwrap_or("Home dispatch failed"));
+    let mut result = failure(
+        status,
+        code,
+        error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Home dispatch failed"),
+    );
     if let Some(ms) = error.get("retry_after_ms").and_then(Value::as_u64) {
         result.retry_after = Some(std::time::Duration::from_millis(ms));
     }
@@ -170,10 +179,17 @@ impl HomeExecution {
         })
     }
 
-    pub(crate) fn producer(self: &Arc<Self>, cancel: &CancellationToken) -> Result<HomeGrant, ExecutionError> {
-        let completion = self.client.track_execution(cancel).map_err(|error| failure(
-            StatusCode::SERVICE_UNAVAILABLE, "home_unavailable", &error.to_string(),
-        ))?;
+    pub(crate) fn producer(
+        self: &Arc<Self>,
+        cancel: &CancellationToken,
+    ) -> Result<HomeGrant, ExecutionError> {
+        let completion = self.client.track_execution(cancel).map_err(|error| {
+            failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "home_unavailable",
+                &error.to_string(),
+            )
+        })?;
         self.usage.active.fetch_add(1, Ordering::AcqRel);
         Ok(HomeGrant {
             home: self.clone(),
@@ -245,12 +261,8 @@ impl HomeExecution {
         grant.client_identity = value
             .get("user_api_key")
             .and_then(Value::as_str)
-            .filter(|key| !key.is_empty())
-            .map(|key| {
-                use sha2::Digest;
-                format!("sha256:{:x}", sha2::Sha256::digest(key.as_bytes()))
-            })
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .to_owned();
         if let Some(error) = value.get("error") {
             if grant.tuple.is_some() {
                 return Err(self.invalid("Home returned accounted concurrency with an error"));
@@ -346,43 +358,22 @@ impl HomeExecution {
     }
 }
 
-pub(crate) struct HomeUsage {
-    model: Arc<str>,
-    service_tier: Arc<str>,
-    operation: Arc<str>,
-    stream: bool,
-    metadata: BTreeMap<String, Value>,
-    executor_type: String,
-    pub(crate) attribution: Option<Value>,
-    pub(crate) execution_id: Uuid,
-    requested_at: chrono::DateTime<chrono::Utc>,
-    started: Instant,
-}
-
-impl HomeUsage {
-    pub(crate) fn new(prepared: &PreparedExecution, executor_type: String) -> Self {
-        Self {
-            model: prepared.upstream_model.clone(),
-            service_tier: prepared.service_tier.clone(),
-            operation: prepared.operation.clone(),
-            stream: prepared.stream,
-            metadata: prepared.metadata.clone(),
-            executor_type,
-            attribution: None,
-            execution_id: Uuid::new_v4(),
-            requested_at: chrono::Utc::now(),
-            started: Instant::now(),
-        }
-    }
-}
-
 impl HomeGrant {
     pub(crate) fn complete(&self) {
-        let Some(completion) = self.completion.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        let Some(completion) = self
+            .completion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        else {
             return;
         };
         if let Some(tuple) = &self.tuple {
-            if let Err(error) = self.home.releases.record_release(tuple.credential_id.clone(), tuple.model.clone()) {
+            if let Err(error) = self
+                .home
+                .releases
+                .record_release(tuple.credential_id.clone(), tuple.model.clone())
+            {
                 self.home.client.abort_ambiguous();
                 tracing::error!(%error, "Home release could not be queued");
             }
@@ -392,146 +383,20 @@ impl HomeGrant {
         drop(completion);
     }
 
-    pub(crate) fn publish(
-        &self,
-        report: &HomeUsage,
-        context: &RequestContext,
-        credential: &CredentialSnapshot,
-        observed: &ObservedUsage,
-        phases: &[(ExecutionPhase, ObservedUsage)],
-        outcome: &AttemptOutcome,
-    ) {
-        let source = super::usage_publication::source_identity(credential);
-        let auth_type = if credential
-            .attributes
-            .get("api_key")
-            .is_some_and(|key| !key.is_empty())
-        {
-            "api_key"
-        } else {
-            "oauth"
-        };
-        let mut headers = BTreeMap::<&str, Vec<String>>::new();
-        for (name, value) in &outcome.response_headers {
-            if !matches!(
-                name.as_str(),
-                "content-type" | "date" | "retry-after" | "request-id" | "x-request-id"
-            ) {
-                continue;
-            }
-            headers
-                .entry(name.as_str())
-                .or_default()
-                .push(String::from_utf8_lossy(value.as_bytes()).into_owned());
-        }
-        let base = json!({
-            "accounting_version":2,"provider":credential.provider,"auth_id":credential.id,
-            "auth_index":credential.auth_index,"auth_type":auth_type,"source":source,
-            "base_url":super::usage_publication::safe_base_url(credential.attributes.get("base_url").map(String::as_str).unwrap_or("")),
-            "executor_type":report.executor_type,"alias":context.requested_model,
-            "endpoint":context.route,"request_id":context.request_id,"trace_id":context.trace_id,
-            "selection_id":self.selection_id,"api_key":if context.key_id.is_some() || context.client_key_hash.is_some() {super::usage_publication::client_identity(context)} else {self.client_identity.clone()},
-            "is_native_key":report.metadata.get("is_native_key").and_then(Value::as_bool).unwrap_or(false),
-            "access_provider":report.metadata.get("access_provider").and_then(Value::as_str).unwrap_or(""),
-            "session_id":context.session_id,"parent_session_id":context.parent_session_id,
-            "timestamp":report.requested_at,"latency_ms":report.started.elapsed().as_millis() as u64,
-            "ttft_ms":observed.first_token_event.or(observed.first_byte).map(|d| d.as_millis() as u64).unwrap_or(0),
-            "generate":report.operation.as_ref() != "count_tokens","stream":report.stream,
-            "response_headers":headers,
-        });
-        let mut items = Vec::new();
-        let mut record = |id: Uuid,
-                          model: &str,
-                          tier: &str,
-                          operation: &str,
-                          additional: bool,
-                          failed: bool,
-                          detail: Option<&Value>| {
-            let mut value = base.clone();
-            value["execution_id"] = json!(id);
-            value["model"] = json!(model);
-            value["service_tier"] = json!(tier);
-            value["effective_service_tier"] = json!(tier);
-            value["operation"] = json!(operation);
-            value["failed"] = json!(failed);
-            value["fail"] = json!({"status_code":outcome.status.unwrap_or(if failed {500} else {200}),"body":""});
-            let mut selection = self.selection.clone();
-            if additional {
-                selection["additional"] = json!(true);
-            }
-            value["home_selection"] = selection;
-            if let Some(detail) = detail {
-                let detail = crate::usage::normalize_detail(
-                    detail,
-                    &credential.provider,
-                    &report.executor_type,
-                );
-                if let Some(fields) = detail.as_object() {
-                    let mut tokens = serde_json::Map::new();
-                    for (key, field) in fields {
-                        if key.ends_with("_tokens") || key == "cache_read_tokens_present" {
-                            tokens.insert(key.clone(), field.clone());
-                        } else {
-                            value[key] = field.clone();
-                        }
-                    }
-                    if !tokens.is_empty() {
-                        value["tokens"] = Value::Object(tokens);
-                    }
-                }
-            }
-            items.push(Bytes::from(
-                serde_json::to_vec(&value).expect("usage JSON is serializable"),
-            ));
-        };
-        if phases.is_empty() {
-            record(
-                report.execution_id,
-                &report.model,
-                &report.service_tier,
-                &report.operation,
-                false,
-                !outcome.success,
-                observed.primary_detail.as_ref(),
-            );
-        }
-        for child in &observed.additional {
-            record(
-                child.execution_id,
-                &child.model,
-                &child.service_tier,
-                &child.operation,
-                true,
-                !outcome.success,
-                Some(&child.detail),
-            );
-        }
-        for (phase, usage) in phases {
-            let failed = usage.failed
-                || usage.accepted && !usage.terminal
-                || (Some(phase.execution_id) == observed.primary_phase && !outcome.success);
-            record(
-                phase.execution_id,
-                &phase.model,
-                &phase.service_tier,
-                &phase.operation,
-                Some(phase.execution_id) != observed.primary_phase,
-                failed,
-                usage.primary_detail.as_ref(),
-            );
-            for child in &usage.additional {
-                record(
-                    child.execution_id,
-                    &child.model,
-                    &child.service_tier,
-                    &child.operation,
-                    true,
-                    failed,
-                    Some(&child.detail),
-                );
-            }
-        }
-        self.home.enqueue(items);
+    pub(crate) fn publish(&self, records: &[crate::plugin::services::UsageRecord]) {
+        self.home.enqueue(
+            records
+                .iter()
+                .map(|record| {
+                    Bytes::from(
+                        serde_json::to_vec(&crate::runtime::usage_publication::queue_record(
+                            record,
+                        ))
+                        .expect("usage JSON is serializable"),
+                    )
+                })
+                .collect(),
+        );
     }
 }
 

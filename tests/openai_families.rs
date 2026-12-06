@@ -16,7 +16,8 @@ fn context(source: &str) -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: uuid::Uuid::nil(),
         trace_id: Arc::from(""),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: Default::default(),
         requested_model: Arc::from("m"),
         route: Arc::from("/v1/chat/completions"),
@@ -261,6 +262,170 @@ async fn native_loopback_wire_usage_and_frozen_prepare() {
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn native_prepare_empty_hooks_match_absent_hooks_and_fallback() {
+    use oxyproxy_api::plugin::TranslationHooks;
+
+    let transport = Arc::new(Transport::new(TransportConfig::default()).unwrap());
+    let catalogs = Arc::new(Catalogs::embedded().unwrap());
+    let auth = Arc::new(CredentialSnapshot {
+        provider: Arc::from("named"),
+        attributes: BTreeMap::from([("base_url".into(), "https://example.com/v1".into())]),
+        ..Default::default()
+    });
+    let config = json!({
+        "openai-compatibility": [{
+            "name": "named", "support-prompt-cache-key": true,
+            "models": [{"name": "m", "use-max-completion-tokens": true}]
+        }],
+        "payload": {"default": [{
+            "models": [{"name": "m", "protocol": "openai"}],
+            "params": {"model": "wrong-default", "temperature": 0.25, "new_default": "applied"}
+        }]}
+    });
+    for (input, model, stream, defaults) in [
+        (
+            json!({"model":"alias","messages":[],"max_tokens":32,"prompt_cache_key":" explicit "}),
+            "m",
+            false,
+            true,
+        ),
+        (
+            json!({"model":"alias","messages":[],"max_tokens":32,"prompt_cache_key":" explicit "}),
+            "m",
+            false,
+            false,
+        ),
+        (
+            json!({"messages":[],"prompt_cache_key":"   "}),
+            "m",
+            false,
+            false,
+        ),
+        (json!({"messages":[],"temperature":null}), "m", false, true),
+        (json!({"model":null,"messages":[]}), "m", false, true),
+        (
+            json!({"model":"alias","messages":[],"reasoning_effort":"low"}),
+            "m(high)",
+            false,
+            false,
+        ),
+        (
+            json!({"messages":[],"reasoning_effort":"low"}),
+            "m",
+            false,
+            false,
+        ),
+        (
+            json!({"messages":[],"stream":true,"stream_options":null}),
+            "m",
+            true,
+            false,
+        ),
+        (
+            json!({"messages":[],"reasoning_effort":"none","include_reasoning":false}),
+            "m(high)",
+            false,
+            false,
+        ),
+        (
+            json!({"messages":[],"reasoning_effort":"low","reasoning":{"exclude":true},"include_reasoning":true}),
+            "m(high)",
+            false,
+            false,
+        ),
+        (
+            json!({"model":"alias","messages":[],"stream":true,"stream_options":null}),
+            "m",
+            true,
+            true,
+        ),
+        (Value::Null, "m", false, false),
+    ] {
+        let provider = OpenAiCompatProvider::new(
+            Arc::from("named"),
+            transport.clone(),
+            None,
+            Arc::new(if defaults {
+                config.clone()
+            } else {
+                json!({"openai-compatibility": config["openai-compatibility"]})
+            }),
+            catalogs.clone(),
+            None,
+        );
+        let original = Bytes::from(input.to_string());
+        let mut expected = input.clone();
+        if expected.is_object() {
+            expected["model"] = json!("m");
+        }
+        if defaults {
+            if input.get("temperature").is_none() {
+                expected["temperature"] = json!(0.25);
+            }
+            expected["new_default"] = json!("applied");
+        }
+        if let Some(tokens) = expected
+            .as_object_mut()
+            .and_then(|body| body.remove("max_tokens"))
+        {
+            expected["max_completion_tokens"] = tokens;
+        }
+        if let Some(key) = input["prompt_cache_key"]
+            .as_str()
+            .filter(|key| !key.trim().is_empty())
+        {
+            expected["prompt_cache_key"] = json!(key.trim());
+        }
+        if model == "m(high)" {
+            expected["reasoning_effort"] = json!("high");
+        }
+        if input.pointer("/reasoning/exclude") == Some(&json!(true)) {
+            expected["include_reasoning"] = json!(false);
+        }
+        if stream {
+            expected["stream_options"] = json!({"include_usage":true});
+        }
+        let mut wire = None;
+        for mode in 0..4 {
+            let mut ctx = context("openai");
+            if mode != 0 {
+                Arc::make_mut(&mut ctx).translation_hooks =
+                    Some(Arc::new(TranslationHooks::new(Arc::from([]))));
+            }
+            let mut req = request("openai", original.clone(), stream);
+            req.model = Arc::from(model);
+            if mode == 2 {
+                req.original_payload = Bytes::from(format!(" {input}"));
+            } else if mode == 3 {
+                req.original_payload = Bytes::new();
+            }
+            let effective_original = if req.original_payload.is_empty() {
+                original.clone()
+            } else {
+                req.original_payload.clone()
+            };
+            let prepared = provider
+                .prepare(req, auth.clone(), ctx, CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&prepared.request.body).unwrap(),
+                expected
+            );
+            assert_eq!(prepared.original_payload, effective_original);
+            assert_eq!(prepared.translated_payload, prepared.request.body);
+            assert_eq!(prepared.upstream_model.as_ref(), "m");
+            if let Some(wire) = &wire {
+                assert_eq!(&prepared.request.body, wire);
+            } else {
+                wire = Some(prepared.request.body);
+            }
+        }
+    }
+}
+
 #[test]
 fn retry_hints_preserve_explicit_zero_and_tpm_fallback() {
     let mut headers = HeaderMap::new();
@@ -573,7 +738,12 @@ async fn native_first_plugin_hooks_match_go_registry_and_keep_original_payload()
         );
         let translated = prepared.translated_payload.clone();
         let response = provider
-            .execute(prepared, auth, ctx, CancellationToken::new())
+            .execute(
+                prepared,
+                auth.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -581,15 +751,15 @@ async fn native_first_plugin_hooks_match_go_registry_and_keep_original_payload()
                 .unwrap(),
             case["response"]
         );
-        let observed = observed.lock().unwrap();
+        let calls = observed.lock().unwrap();
         assert_eq!(
-            observed
+            calls
                 .iter()
                 .map(|(method, _)| json!(method))
                 .collect::<Vec<_>>(),
             case["calls"].as_array().unwrap().clone()
         );
-        let normalized = observed
+        let normalized = calls
             .iter()
             .filter(|(method, _)| method == "request.normalize")
             .map(|(_, value)| {
@@ -603,7 +773,7 @@ async fn native_first_plugin_hooks_match_go_registry_and_keep_original_payload()
             normalized,
             case["normalized_requests"].as_array().unwrap().clone()
         );
-        for (_, value) in observed
+        for (_, value) in calls
             .iter()
             .filter(|(method, _)| method.starts_with("response."))
         {
@@ -619,6 +789,78 @@ async fn native_first_plugin_hooks_match_go_registry_and_keep_original_payload()
                     .unwrap(),
                 translated
             );
+        }
+        drop(calls);
+        if source == "claude" {
+            for mode in ["normalizer", "skip-origin", "translator-only"] {
+                let mut adapter =
+                    PluginAdapter::register(native.clone(), CancellationToken::new(), b"{}")
+                        .await
+                        .unwrap();
+                if mode == "translator-only" {
+                    Arc::get_mut(&mut adapter)
+                        .unwrap()
+                        .registration
+                        .capabilities
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("request_normalizer");
+                }
+                let hooks = TranslationHooks::new(Arc::from([adapter]));
+                let hooks = if mode == "skip-origin" {
+                    hooks.except("openai-native-hooks")
+                } else {
+                    hooks
+                };
+                let mut ctx = context("openai");
+                Arc::make_mut(&mut ctx).translation_hooks = Some(Arc::new(hooks));
+                let input = Bytes::from_static(b"{\"model\":\"alias\",\"messages\":[]}");
+                let mut selected = request("openai", input.clone(), false);
+                selected.model = Arc::from("selected");
+                observed.lock().unwrap().clear();
+                let prepared = provider
+                    .prepare(selected, auth.clone(), ctx, CancellationToken::new())
+                    .await
+                    .unwrap();
+                let expected = json!({"model":"selected","messages":[]});
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&prepared.request.body).unwrap(),
+                    expected
+                );
+                assert_eq!(prepared.original_payload, input);
+                let calls = observed.lock().unwrap();
+                if mode == "normalizer" {
+                    assert_eq!(calls.len(), 1);
+                    assert_eq!(calls[0].0, "request.normalize");
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(
+                            &STANDARD
+                                .decode(calls[0].1["Body"].as_str().unwrap())
+                                .unwrap()
+                        )
+                        .unwrap(),
+                        expected
+                    );
+                } else {
+                    assert!(calls.is_empty());
+                }
+            }
+        }
+        if source == "unavailable" {
+            let mut selected = request(source, original.clone(), false);
+            selected.model = Arc::from("selected");
+            let prepared = provider
+                .prepare(selected, auth, ctx, CancellationToken::new())
+                .await
+                .unwrap();
+            let mut expected = case["request"].clone();
+            expected["model"] = json!("selected");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&prepared.request.body).unwrap(),
+                expected
+            );
+            assert_eq!(prepared.upstream_model.as_ref(), "selected");
+            assert_eq!(prepared.original_payload, original);
         }
         server.abort();
         native.shutdown();
@@ -786,85 +1028,174 @@ async fn pinned_go_responses_tool_declarations_choices_and_compact_fallbacks() {
 
 #[tokio::test]
 async fn pinned_go_responses_reverse_tool_lifecycles_and_native_consumers() {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "fixtures/compat/openai/response_tools.json"
-    )).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/compat/openai/response_tools.json")).unwrap();
     assert_eq!(fixture["revision"], oxyproxy_api::core::UPSTREAM_REVISION);
     for case in fixture["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         for source in ["openai-response", "openai-responses"] {
             let ctx = context(source);
             let input = Bytes::from(case["input"].to_string());
-            let translated = openai::translate_request(source, "m", input.clone(), true, &ctx, None)
-                .unwrap().body;
-            assert_eq!(serde_json::from_slice::<Value>(&translated).unwrap(), case["request"], "request {name} ({source})");
+            let translated =
+                openai::translate_request(source, "m", input.clone(), true, &ctx, None)
+                    .unwrap()
+                    .body;
+            assert_eq!(
+                serde_json::from_slice::<Value>(&translated).unwrap(),
+                case["request"],
+                "request {name} ({source})"
+            );
             if case.get("response_input").is_some() {
                 let output = openai::translate_nonstream(
-                    source, "m", input.clone(), translated.clone(),
-                    Bytes::from(case["response_input"].to_string()), &ctx, None,
-                ).unwrap();
-                assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), case["response"], "nonstream {name} ({source})");
+                    source,
+                    "m",
+                    input.clone(),
+                    translated.clone(),
+                    Bytes::from(case["response_input"].to_string()),
+                    &ctx,
+                    None,
+                )
+                .unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output).unwrap(),
+                    case["response"],
+                    "nonstream {name} ({source})"
+                );
             }
             let mut state = openai::ResponseState::new("m", input.clone());
             let mut actual = Vec::new();
             for frame in case["frames"].as_array().unwrap() {
                 let events = openai::translate_response(
-                    source, "m", input.clone(), translated.clone(),
-                    Bytes::from(frame.as_str().unwrap().to_owned()), &mut state, &ctx, None,
-                ).unwrap();
-                actual.extend(events.iter().map(|event| normalize_event(std::str::from_utf8(event).unwrap())));
+                    source,
+                    "m",
+                    input.clone(),
+                    translated.clone(),
+                    Bytes::from(frame.as_str().unwrap().to_owned()),
+                    &mut state,
+                    &ctx,
+                    None,
+                )
+                .unwrap();
+                actual.extend(
+                    events
+                        .iter()
+                        .map(|event| normalize_event(std::str::from_utf8(event).unwrap())),
+                );
             }
             assert_eq!(json!(actual), case["events"], "stream {name} ({source})");
         }
     }
     // Exercise prepare/transport/body translation, not just the converter entry points.
     for case in fixture["cases"].as_array().unwrap().iter().filter(|case| {
-        matches!(case["name"].as_str().unwrap(), "shell" | "shell_collision" | "search" | "search_collision" | "search_discovered" | "namespace_local" | "namespace_alias" | "namespace_alias_collisions" | "namespace_qualification" | "custom_raw_input" | "multi_choice" | "delayed_identity" | "shell_with_text" | "fragmented_json_escape")
+        matches!(
+            case["name"].as_str().unwrap(),
+            "shell"
+                | "shell_collision"
+                | "search"
+                | "search_collision"
+                | "search_discovered"
+                | "namespace_local"
+                | "namespace_alias"
+                | "namespace_alias_collisions"
+                | "namespace_qualification"
+                | "custom_raw_input"
+                | "multi_choice"
+                | "delayed_identity"
+                | "shell_with_text"
+                | "fragmented_json_escape"
+        )
     }) {
         for stream in [false, true] {
             if !stream && case.get("response_input").is_none() {
                 continue;
             }
             let upstream = if stream {
-                case["frames"].as_array().unwrap().iter()
+                case["frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
                     .map(|frame| format!("{}\n\n", frame.as_str().unwrap()))
                     .collect::<String>()
             } else {
                 case["response_input"].to_string()
             };
-            let app = Router::new().route("/v1/chat/completions", post(move || {
-                let upstream = upstream.clone();
-                async move { ([("content-type", if stream { "text/event-stream" } else { "application/json" })], upstream) }
-            }));
+            let app = Router::new().route(
+                "/v1/chat/completions",
+                post(move || {
+                    let upstream = upstream.clone();
+                    async move {
+                        (
+                            [(
+                                "content-type",
+                                if stream {
+                                    "text/event-stream"
+                                } else {
+                                    "application/json"
+                                },
+                            )],
+                            upstream,
+                        )
+                    }
+                }),
+            );
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
             let provider = OpenAiCompatProvider::new(
-                Arc::from("named"), Arc::new(Transport::new(TransportConfig::default()).unwrap()),
-                None, Arc::new(json!({})), Arc::new(Catalogs::embedded().unwrap()), None,
+                Arc::from("named"),
+                Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+                None,
+                Arc::new(json!({})),
+                Arc::new(Catalogs::embedded().unwrap()),
+                None,
             );
             let auth = Arc::new(CredentialSnapshot {
-                id: Arc::from("fixed"), provider: Arc::from("named"),
+                id: Arc::from("fixed"),
+                provider: Arc::from("named"),
                 attributes: BTreeMap::from([("base_url".into(), format!("http://{addr}/v1"))]),
                 ..Default::default()
             });
             let ctx = context("openai-response");
-            let prepared = provider.prepare(
-                request("openai-response", Bytes::from(case["input"].to_string()), stream),
-                auth.clone(), ctx.clone(), CancellationToken::new(),
-            ).await.unwrap();
+            let prepared = provider
+                .prepare(
+                    request(
+                        "openai-response",
+                        Bytes::from(case["input"].to_string()),
+                        stream,
+                    ),
+                    auth.clone(),
+                    ctx.clone(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
             assert_eq!(prepared.target_format.as_ref(), "openai");
-            let response = provider.execute(prepared, auth, ctx, CancellationToken::new()).await.unwrap();
+            let response = provider
+                .execute(prepared, auth, ctx, CancellationToken::new())
+                .await
+                .unwrap();
             assert_eq!(response.status, StatusCode::OK);
             let body = response.body.collect().await.unwrap().to_bytes();
             if stream {
                 let mut decoder = openai::SseDecoder::default();
-                let events: Vec<_> = decoder.push(&body).into_iter()
+                let events: Vec<_> = decoder
+                    .push(&body)
+                    .into_iter()
                     .map(|frame| normalize_event(std::str::from_utf8(&frame).unwrap()))
                     .collect();
-                assert_eq!(json!(events), case["events"], "native stream {}", case["name"]);
+                assert_eq!(
+                    json!(events),
+                    case["events"],
+                    "native stream {}",
+                    case["name"]
+                );
             } else {
-                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), case["response"], "native nonstream {}", case["name"]);
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    case["response"],
+                    "native nonstream {}",
+                    case["name"]
+                );
             }
             server.abort();
         }
@@ -872,41 +1203,80 @@ async fn pinned_go_responses_reverse_tool_lifecycles_and_native_consumers() {
 }
 #[tokio::test]
 async fn pinned_go_responses_reverse_interactions_lifecycle() {
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/compat/openai/interactions_responses.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "fixtures/compat/openai/interactions_responses.json"
+    ))
+    .unwrap();
     assert_eq!(fixture["revision"], oxyproxy_api::core::UPSTREAM_REVISION);
     let input = Bytes::from(fixture["input"].to_string());
     for case in fixture["requests"].as_array().unwrap() {
         let got = oxyproxy_api::providers::openai::translate_request_with_hooks(
-            "interactions", "openai-response", "m", input.clone(),
-            case["stream"].as_bool().unwrap(), &context("interactions"),
+            "interactions",
+            "openai-response",
+            "m",
+            input.clone(),
+            case["stream"].as_bool().unwrap(),
+            &context("interactions"),
             CancellationToken::new(),
-        ).await.unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&got).unwrap(), case["request"]);
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&got).unwrap(),
+            case["request"]
+        );
     }
-    let got = oxyproxy_api::translate::codex::openai_responses::translate_interactions_nonstream("m", Bytes::from(fixture["response_input"].to_string()));
-    assert_eq!(serde_json::from_slice::<Value>(&got).unwrap(), fixture["nonstream"]);
-    let mut state = oxyproxy_api::translate::codex::openai_responses::InteractionsResponseState::default();
+    let got = oxyproxy_api::translate::codex::openai_responses::translate_interactions_nonstream(
+        "m",
+        Bytes::from(fixture["response_input"].to_string()),
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&got).unwrap(),
+        fixture["nonstream"]
+    );
+    let mut state =
+        oxyproxy_api::translate::codex::openai_responses::InteractionsResponseState::default();
     let mut events = Vec::new();
     let started = chrono::Utc::now().timestamp();
     for frame in fixture["frames"].as_array().unwrap() {
-        for event in oxyproxy_api::translate::codex::openai_responses::translate_interactions_response("m", Bytes::copy_from_slice(frame.as_str().unwrap().as_bytes()), &mut state) {
+        for event in
+            oxyproxy_api::translate::codex::openai_responses::translate_interactions_response(
+                "m",
+                Bytes::copy_from_slice(frame.as_str().unwrap().as_bytes()),
+                &mut state,
+            )
+        {
             let raw = std::str::from_utf8(&event).unwrap();
             if raw.starts_with("event: interaction.completed\n") {
-                let completed: Value = serde_json::from_slice(&openai::event_data(raw.as_bytes())).unwrap();
+                let completed: Value =
+                    serde_json::from_slice(&openai::event_data(raw.as_bytes())).unwrap();
                 let created = completed["interaction"]["created"].as_str().unwrap();
                 let updated = completed["interaction"]["updated"].as_str().unwrap();
                 let timestamp = chrono::DateTime::parse_from_rfc3339(created).unwrap();
                 assert_eq!(created, updated);
                 assert_eq!(timestamp.offset().local_minus_utc(), 0);
                 assert_eq!(timestamp.timestamp_subsec_nanos(), 0);
-                assert!((started..=chrono::Utc::now().timestamp()).contains(&timestamp.timestamp()));
+                assert!(
+                    (started..=chrono::Utc::now().timestamp()).contains(&timestamp.timestamp())
+                );
             }
             events.push(normalize_event(raw));
         }
     }
-    let expected: Vec<_> = fixture["events"].as_array().unwrap().iter()
-        .map(|event| normalize_event(&event.to_string())).collect();
+    let expected: Vec<_> = fixture["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| normalize_event(&event.to_string()))
+        .collect();
     assert_eq!(json!(events), json!(expected));
-    let count = openai::translate_count("interactions", 13, Bytes::from(fixture["count_input"].to_string()));
-    assert_eq!(serde_json::from_slice::<Value>(&count).unwrap(), fixture["count"]);
+    let count = openai::translate_count(
+        "interactions",
+        13,
+        Bytes::from(fixture["count_input"].to_string()),
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&count).unwrap(),
+        fixture["count"]
+    );
 }

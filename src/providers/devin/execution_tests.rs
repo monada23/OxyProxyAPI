@@ -17,7 +17,8 @@ async fn state() -> Arc<super::super::request::PreparedState> {
     let context = Arc::new(RequestContext {
         request_id: uuid::Uuid::new_v4(),
         trace_id: "test".into(),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: "devin/swe-2".into(),
         route: "/v1/responses".into(),

@@ -679,7 +679,8 @@ mod source_fixtures {
         RequestContext {
             request_id: uuid::Uuid::new_v4(),
             trace_id: "fixture".into(),
-            key_id: Some(1),
+            access: Default::default(),
+            client_metadata: Default::default(),
             caller_scope: "".into(),
             client_key_hash: None,
             scope: Default::default(),

@@ -5,7 +5,7 @@ use std::{
     fmt,
     fs::{File, OpenOptions},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -79,6 +79,11 @@ pub(crate) fn should_log(info: &RequestInfo) -> bool {
                     .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))))
 }
 
+pub(crate) struct SpoolDirectory {
+    path: PathBuf,
+    created: std::cell::Cell<bool>,
+}
+
 pub(crate) struct Body {
     storage: Storage,
     memory_limit: usize,
@@ -102,7 +107,12 @@ impl Default for Body {
     }
 }
 impl Body {
-    pub fn append(&mut self, bytes: &[u8], directory: &Path, limit: usize) -> io::Result<()> {
+    pub fn append(
+        &mut self,
+        bytes: &[u8],
+        directory: &SpoolDirectory,
+        limit: usize,
+    ) -> io::Result<()> {
         let remaining = limit.saturating_sub(self.len);
         self.truncated |= bytes.len() > remaining;
         let bytes = &bytes[..bytes.len().min(remaining)];
@@ -112,7 +122,7 @@ impl Body {
         if self.len + bytes.len() > self.memory_limit
             && let Storage::Memory(memory) = &self.storage
         {
-            if let Some(parent) = directory.parent() {
+            if let Some(parent) = directory.path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
             let mut builder = std::fs::DirBuilder::new();
@@ -121,12 +131,15 @@ impl Body {
                 use std::os::unix::fs::DirBuilderExt;
                 builder.mode(0o700);
             }
-            match builder.create(directory) {
+            match builder.create(&directory.path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
-            let path = directory.join(format!("{}.part", uuid::Uuid::new_v4()));
+            directory.created.set(true);
+            let path = directory
+                .path
+                .join(format!("{}.part", uuid::Uuid::new_v4()));
             let mut options = OpenOptions::new();
             options.create_new(true).write(true).read(true);
             #[cfg(unix)]
@@ -209,7 +222,7 @@ impl Attempt {
 pub(crate) struct Snapshot {
     pub config: LoggingConfig,
     pub info: RequestInfo,
-    pub directory: PathBuf,
+    pub directory: SpoolDirectory,
     pub request: Body,
     pub response: Body,
     pub request_read: u64,
@@ -257,7 +270,9 @@ impl Drop for Snapshot {
         drop(std::mem::take(&mut self.response));
         drop(std::mem::take(&mut self.downstream_ws));
         drop(std::mem::take(&mut self.upstream_ws));
-        let _ = std::fs::remove_dir_all(&self.directory);
+        if self.directory.created.get() {
+            let _ = std::fs::remove_dir_all(&self.directory.path);
+        }
     }
 }
 
@@ -294,7 +309,10 @@ impl RequestCapture {
             state: Mutex::new(Some(Snapshot {
                 config,
                 info,
-                directory,
+                directory: SpoolDirectory {
+                    path: directory,
+                    created: std::cell::Cell::new(false),
+                },
                 request: Body::default(),
                 response: Body::default(),
                 request_read: 0,
@@ -606,7 +624,7 @@ impl RequestCapture {
 }
 fn append_timeline(
     body: &mut Body,
-    directory: &Path,
+    directory: &SpoolDirectory,
     event: &str,
     payload: &[u8],
 ) -> io::Result<()> {
@@ -757,5 +775,29 @@ impl AttemptCapture {
             }
             append_timeline(&mut state.upstream_ws, &state.directory, event, payload)
         })
+    }
+}
+
+#[cfg(test)]
+mod spool_tests {
+    use super::*;
+
+    #[test]
+    fn spool_creation_state_survives_body_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = SpoolDirectory {
+            path: temp.path().join("parts"),
+            created: std::cell::Cell::new(false),
+        };
+        let mut body = Body::default();
+        body.append(b"small", &directory, usize::MAX).unwrap();
+        assert_eq!(directory.created.get(), false);
+        body.memory_limit = 4;
+        body.append(b"spilled", &directory, usize::MAX).unwrap();
+        let mut captured = Vec::new();
+        body.copy(&mut captured).unwrap();
+        assert_eq!(captured, b"smallspilled");
+        drop(body);
+        assert!(directory.created.get());
     }
 }

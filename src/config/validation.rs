@@ -236,7 +236,7 @@ pub(super) fn sanitize(root: &mut Value) {
         (
             "remote-management",
             "panel-github-repository",
-            "https://github.com/monada23/OxyProxyAPI-WebUI",
+            "https://github.com/router-for-me/Cli-Proxy-API-Management-Center",
         ),
     ] {
         let raw = root[section][field].as_str().expect("decoded string");

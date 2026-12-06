@@ -43,6 +43,6 @@ jobs:
           --test compat_management
           --test compat_protocols
           --test scheduler_contract
-          --test key_groups
-          --test key_quota
-          --test public_quota_acceptance
+          --test usage_publication
+          --test coordinator_compat
+          --test application_assembly

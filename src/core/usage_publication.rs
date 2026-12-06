@@ -25,8 +25,6 @@ pub(crate) struct UsageMetadata {
     pub executor_type: Arc<str>,
     pub base_url: Arc<str>,
     pub reasoning_effort: Arc<str>,
-    pub is_native_key: bool,
-    pub access_provider: Arc<str>,
     pub requested_at: DateTime<Utc>,
     pub started: Instant,
 }
@@ -41,6 +39,7 @@ pub(crate) fn records(
     execution_id: Uuid,
     selection_id: &str,
     home_selection: Option<&Value>,
+    principal: Option<&str>,
 ) -> Vec<UsageRecord> {
     if !matches!(
         metadata.operation.as_ref(),
@@ -49,11 +48,7 @@ pub(crate) fn records(
         return Vec::new();
     }
     let mut records = Vec::with_capacity(
-        observed.additional.len()
-            + phases.len()
-            + usize::from(
-                phases.is_empty() && observed.terminal && observed.primary_detail.is_some(),
-            ),
+        observed.additional.len() + phases.len() + usize::from(phases.is_empty()),
     );
     if phases.is_empty() {
         records.push(make_record(
@@ -67,10 +62,12 @@ pub(crate) fn records(
             false,
             !outcome.success,
             observed.primary_detail.as_ref().unwrap_or(&Value::Null),
-            observed.first_token_event,
+            observed.first_token_event.or(observed.first_byte),
             outcome,
             selection_id,
             home_selection,
+            principal,
+            None,
         ));
     }
     for additional in &observed.additional {
@@ -80,19 +77,56 @@ pub(crate) fn records(
             credential,
             additional.execution_id,
             &additional.model,
-            &additional.service_tier,
+            &metadata.service_tier,
             &additional.operation,
             true,
-            !outcome.success,
+            false,
             &additional.detail,
-            observed.first_token_event,
+            observed.first_token_event.or(observed.first_byte),
             outcome,
             selection_id,
             home_selection,
+            principal,
+            None,
         ));
     }
     for (phase, usage) in phases {
-        let failed = usage.failed || (usage.accepted && !usage.terminal);
+        let failed = usage.failed || usage.failure.is_some() || (usage.accepted && !usage.terminal);
+        let primary = Some(phase.execution_id) == observed.primary_phase;
+        let mut phase_outcome = if primary {
+            outcome.clone()
+        } else {
+            AttemptOutcome {
+                success: !failed,
+                status: Some(if failed { 500 } else { 200 }),
+                ..Default::default()
+            }
+        };
+        phase_outcome.response_headers = usage.response_headers.clone();
+        if let Some(error) = &usage.failure {
+            phase_outcome.success = false;
+            phase_outcome.status = Some(error.status.as_u16());
+            phase_outcome.error_message = Some(if error.body.is_empty() {
+                error.message.as_ref().into()
+            } else {
+                String::from_utf8_lossy(&error.body).into_owned().into()
+            });
+            phase_outcome.request_scoped = error.request_scoped;
+            phase_outcome.stream_truncated = error.stream_truncated;
+            phase_outcome.error_code = Some(
+                if error.stream_truncated {
+                    "stream_truncated"
+                } else if error.request_scoped {
+                    "request_scoped"
+                } else {
+                    ""
+                }
+                .into(),
+            );
+        }
+        let (requested_at, elapsed) = phase.observation.started_at();
+        let timing = Some((requested_at, usage.completed.unwrap_or(elapsed)));
+
         if phase.operation.as_ref() != "count_tokens" {
             records.push(make_record(
                 metadata,
@@ -105,10 +139,12 @@ pub(crate) fn records(
                 Some(phase.execution_id) != observed.primary_phase,
                 failed || (Some(phase.execution_id) == observed.primary_phase && !outcome.success),
                 usage.primary_detail.as_ref().unwrap_or(&Value::Null),
-                usage.first_token_event,
-                outcome,
+                usage.first_token_event.or(usage.first_byte),
+                &phase_outcome,
                 selection_id,
                 home_selection,
+                principal,
+                timing,
             ));
         }
         for additional in &usage.additional {
@@ -118,15 +154,17 @@ pub(crate) fn records(
                 credential,
                 additional.execution_id,
                 &additional.model,
-                &additional.service_tier,
+                &phase.service_tier,
                 &additional.operation,
                 true,
-                failed,
+                false,
                 &additional.detail,
-                usage.first_token_event,
-                outcome,
+                usage.first_token_event.or(usage.first_byte),
+                &phase_outcome,
                 selection_id,
                 home_selection,
+                principal,
+                timing,
             ));
         }
     }
@@ -149,6 +187,8 @@ fn make_record(
     outcome: &AttemptOutcome,
     selection_id: &str,
     home_selection: Option<&Value>,
+    principal: Option<&str>,
+    timing: Option<(DateTime<Utc>, std::time::Duration)>,
 ) -> UsageRecord {
     let response_service_tier = detail
         .get("response_service_tier")
@@ -181,9 +221,8 @@ fn make_record(
     }
     let base_url = safe_base_url(&metadata.base_url);
     let failure = json!({
-        "StatusCode": outcome.status.unwrap_or(if failed { 500 } else { 200 }),
-        "Body": "",
-        "Code": outcome.error_code.as_deref().unwrap_or("")
+        "StatusCode": if failed { outcome.status.unwrap_or(500) } else { 0 },
+        "Body": if failed { outcome.error_message.as_deref().unwrap_or("") } else { "" }
     });
     UsageRecord {
         request_id: execution_id.to_string(),
@@ -194,9 +233,9 @@ fn make_record(
         executor_type: metadata.executor_type.to_string(),
         model: model.to_owned(),
         alias: context.requested_model.to_string(),
-        api_key: client_identity(context),
-        is_native_key: metadata.is_native_key,
-        access_provider: metadata.access_provider.to_string(),
+        api_key: principal.unwrap_or(&context.access.principal).to_owned(),
+        is_native_key: context.access.is_native_key,
+        access_provider: context.access.provider.to_string(),
         session_id: context.session_id.as_deref().unwrap_or_default().to_owned(),
         parent_session_id: context
             .parent_session_id
@@ -222,10 +261,13 @@ fn make_record(
         response_model: response_model.to_owned(),
         generate: operation != "count_tokens",
         stream: metadata.stream,
-        requested_at: metadata
-            .requested_at
+        requested_at: timing
+            .map_or(metadata.requested_at, |(requested_at, _)| requested_at)
             .to_rfc3339_opts(SecondsFormat::Millis, true),
-        latency: metadata.started.elapsed().as_millis().min(i64::MAX as u128) as i64,
+        latency: timing
+            .map_or_else(|| metadata.started.elapsed(), |(_, duration)| duration)
+            .as_millis()
+            .min(i64::MAX as u128) as i64,
         ttft: first_token_event
             .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
             .unwrap_or_default(),
@@ -234,8 +276,26 @@ fn make_record(
         detail,
         response_headers,
         request_context_id: context.request_id,
-        endpoint: context.route.to_string(),
-        operation: operation.to_owned(),
+        endpoint: if context.client_metadata.endpoint.is_empty() {
+            context.route.to_string()
+        } else {
+            context.client_metadata.endpoint.to_string()
+        },
+        client_metadata: context.client_metadata.clone(),
+        access_token_sha256: credential
+            .attributes
+            .get("access_token")
+            .filter(|token| !token.is_empty())
+            .map(|token| {
+                use sha2::Digest;
+                format!("{:x}", sha2::Sha256::digest(token.as_bytes()))
+            })
+            .unwrap_or_default(),
+        failure_code: if failed {
+            outcome.error_code.as_deref().unwrap_or_default().to_owned()
+        } else {
+            String::new()
+        },
         home_selection: home_selection.cloned().map(|mut value| {
             if additional {
                 value["additional"] = Value::Bool(true);
@@ -254,24 +314,6 @@ pub(crate) fn safe_base_url(value: &str) -> String {
     url.set_query(None);
     url.set_fragment(None);
     url.to_string()
-}
-
-pub(crate) fn client_identity(context: &RequestContext) -> String {
-    context
-        .key_id
-        .map(|id| format!("client-key:{id}"))
-        .or_else(|| {
-            context.client_key_hash.map(|hash| {
-                use std::fmt::Write;
-                let mut identity = String::with_capacity(71);
-                identity.push_str("sha256:");
-                for byte in hash {
-                    write!(identity, "{byte:02x}").expect("format into string");
-                }
-                identity
-            })
-        })
-        .unwrap_or_default()
 }
 
 pub(crate) fn source_identity(credential: &CredentialSnapshot) -> String {
@@ -301,5 +343,201 @@ mod tests {
             safe_base_url("https://user:secret@example.test/path?api_key=hidden"),
             "https://example.test/path"
         );
+    }
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+    use crate::core::{AccessIdentity, ExecutionError, ExecutionObservation};
+    use bytes::Bytes;
+    use http::{HeaderMap, HeaderValue, StatusCode};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn phase_records_keep_concrete_failures_timing_and_home_principal() {
+        let parent = ExecutionObservation::default();
+        let draft = parent
+            .begin_phase("draft".into(), "default".into(), "generate".into())
+            .await
+            .unwrap();
+        let reviewer = parent
+            .begin_phase("reviewer".into(), "default".into(), "generate".into())
+            .await
+            .unwrap();
+        let final_phase = parent
+            .begin_phase("final".into(), "priority".into(), "generate".into())
+            .await
+            .unwrap();
+        draft.observation.mark_terminal();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-request-id",
+            HeaderValue::from_static("reviewer-upstream"),
+        );
+        reviewer
+            .observation
+            .record_failure(Arc::new(ExecutionError {
+                status: StatusCode::TOO_MANY_REQUESTS,
+                message: "reviewer quota".into(),
+                body: Bytes::from_static(b"reviewer concrete body"),
+                headers,
+                retry_after: None,
+                request_scoped: false,
+                credential_scoped: true,
+                stream_truncated: false,
+                transient_rate_limit: false,
+                accepted: true,
+                replay: Default::default(),
+            }));
+        final_phase.observation.mark_terminal();
+        final_phase.observation.publish_additional(
+            "image-child".into(),
+            "".into(),
+            "images".into(),
+            json!({"input_tokens":1}),
+        );
+        parent.select_primary(&draft).unwrap();
+        let mut observed = parent.take();
+        let phases: Vec<_> = observed
+            .phases
+            .drain(..)
+            .enumerate()
+            .map(|(index, phase)| {
+                let mut usage = phase.observation.take();
+                usage.completed = Some(Duration::from_millis((index as u64 + 1) * 10));
+                (phase, usage)
+            })
+            .collect();
+        let context = RequestContext {
+            access: AccessIdentity {
+                principal: "config-principal".into(),
+                provider: "config-inline".into(),
+                is_native_key: true,
+            },
+            client_key_hash: Some([7; 32]),
+            request_id: Uuid::nil(),
+            trace_id: "trace".into(),
+            scope: Default::default(),
+            client_metadata: Default::default(),
+            requested_model: "alias".into(),
+            route: "/v1/responses".into(),
+            source_format: "openai".into(),
+            target_format: "openai".into(),
+            session_id: None,
+            parent_session_id: None,
+            execution_session_id: None,
+            translation_hooks: None,
+            caller_scope: "caller".into(),
+            request_capture: None,
+        };
+        let metadata = UsageMetadata {
+            execution_id: Uuid::new_v4(),
+            model: "draft".into(),
+            service_tier: "default".into(),
+            requested_service_tier: "default".into(),
+            operation: "generate".into(),
+            stream: false,
+            executor_type: "copilot".into(),
+            base_url: "".into(),
+            reasoning_effort: "".into(),
+            requested_at: Utc::now(),
+            started: Instant::now(),
+        };
+        let outcome = AttemptOutcome {
+            success: true,
+            status: Some(200),
+            ..Default::default()
+        };
+        let records = records(
+            &metadata,
+            &context,
+            &CredentialSnapshot::default(),
+            &observed,
+            &phases,
+            &outcome,
+            metadata.execution_id,
+            "selection",
+            Some(&json!({"model":"route","reused":true})),
+            Some("home-user-key"),
+        );
+        assert_eq!(records.len(), 4);
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.latency)
+                .collect::<Vec<_>>(),
+            [10, 20, 30, 30]
+        );
+        assert!(
+            records
+                .iter()
+                .all(|record| record.api_key == "home-user-key")
+        );
+        assert!(!records[0].failed);
+        assert!(records[1].failed);
+        assert_eq!(
+            records[1].failure,
+            json!({"StatusCode":429,"Body":"reviewer concrete body"})
+        );
+        assert_eq!(
+            records[1].response_headers["x-request-id"],
+            ["reviewer-upstream"]
+        );
+        assert!(!records[2].failed);
+        assert!(!records[3].failed);
+        assert_eq!(
+            records[0]
+                .home_selection
+                .as_ref()
+                .unwrap()
+                .get("additional"),
+            None
+        );
+        assert!(
+            records[1..]
+                .iter()
+                .all(|record| record.home_selection.as_ref().unwrap()["additional"] == true)
+        );
+        assert_ne!(records[0].request_id, records[1].request_id);
+        let local = super::records(
+            &metadata,
+            &context,
+            &CredentialSnapshot::default(),
+            &observed,
+            &phases,
+            &outcome,
+            metadata.execution_id,
+            "",
+            None,
+            None,
+        );
+        assert!(
+            local
+                .iter()
+                .all(|record| record.api_key == "config-principal")
+        );
+        let failed_outcome = AttemptOutcome {
+            success: false,
+            status: Some(502),
+            ..Default::default()
+        };
+        let failed_primary = super::records(
+            &metadata,
+            &context,
+            &CredentialSnapshot::default(),
+            &observed,
+            &phases,
+            &failed_outcome,
+            metadata.execution_id,
+            "",
+            None,
+            None,
+        );
+        assert!(failed_primary[0].failed);
+        assert_eq!(failed_primary[1].failure["StatusCode"], 429);
+        assert!(!failed_primary[2].failed);
+        assert!(!failed_primary[3].failed);
+        assert_eq!(failed_primary[3].failure, json!({"StatusCode":0,"Body":""}));
     }
 }

@@ -116,7 +116,7 @@ async fn create_call(State(state): State<Arc<RealtimeState>>, request: Request) 
                 if public.path.starts_with("/v1/realtime") { headers.insert(header::LOCATION, HeaderValue::from_str(&format!("/v1/realtime/calls/{id}")).unwrap()); }
                 let call = state.calls.insert(CallRegistration {
                     call_id: id.clone(), route: CallRoute { credential_id: runtime.credential_id(), model: Arc::from(model), session_id: runtime.context().session_id.clone().unwrap_or_default(), parent_session_id: runtime.context().parent_session_id.clone().unwrap_or_default(), context: Some(runtime.context()) },
-                    owner: CallOwner { principal: public.caller_scope.clone(), provider: Arc::from(""), client_secret_principal: authenticated.secret.as_ref().map(|secret| Arc::from(secret.principal.as_str())).unwrap_or_default() },
+                    owner: CallOwner { principal: public.caller_scope.clone(), provider: public.access.provider.clone(), client_secret_principal: authenticated.secret.as_ref().map(|secret| Arc::from(secret.principal.as_str())).unwrap_or_default() },
                     session: authenticated.secret.as_ref().map(|secret|secret.session.clone()).unwrap_or(Value::Null), media: media.as_ref().map(|(media,_)|media.clone()), cancel: runtime.cancel.clone(),
                 }, Utc::now()).await.map_err(|_| live_error(&public.path, StatusCode::TOO_MANY_REQUESTS,"Realtime media capacity exhausted"))?;
                 state.sessions.lock().unwrap_or_else(|e|e.into_inner()).insert(id.clone(), runtime.clone());

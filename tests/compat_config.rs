@@ -3,7 +3,6 @@ use std::fs;
 
 #[test]
 fn panel_repository_defaults_preserve_explicit_v8_and_legacy_sources() {
-    let fork = "https://github.com/monada23/OxyProxyAPI-WebUI";
     let upstream = "https://github.com/router-for-me/Cli-Proxy-API-Management-Center";
     let custom = "https://github.com/example/custom-panel";
     for yaml in [
@@ -14,7 +13,7 @@ fn panel_repository_defaults_preserve_explicit_v8_and_legacy_sources() {
         let config = Config::parse_yaml(yaml.as_bytes()).expect(yaml);
         assert_eq!(
             config.value["remote-management"]["panel-github-repository"],
-            fork
+            upstream
         );
     }
     for source in [upstream, custom] {
@@ -27,9 +26,9 @@ fn panel_repository_defaults_preserve_explicit_v8_and_legacy_sources() {
             );
         }
     }
-    for (selected, expected) in [(custom, custom), (" ", fork)] {
+    for (selected, expected) in [(custom, custom), (" ", upstream)] {
         let yaml = format!(
-            "remote-management: {{panel-github-repository: '{upstream}'}}\nmanagement: {{panel-github-repository: '{selected}'}}\n"
+            "remote-management: {{panel-github-repository: 'https://github.com/example/legacy-panel'}}\nmanagement: {{panel-github-repository: '{selected}'}}\n"
         );
         let config = Config::parse_yaml(yaml.as_bytes()).unwrap();
         assert_eq!(

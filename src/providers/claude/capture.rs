@@ -84,7 +84,8 @@ mod tests {
         let context = RequestContext {
             request_id: uuid::Uuid::new_v4(),
             trace_id: Arc::from(""),
-            key_id: None,
+            access: Default::default(),
+            client_metadata: Default::default(),
             scope: ScopeSnapshot::default(),
             requested_model: Arc::from("claude-test"),
             route: Arc::from(""),

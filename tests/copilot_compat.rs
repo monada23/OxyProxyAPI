@@ -22,7 +22,8 @@ fn context(source: &str) -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: Uuid::new_v4(),
         trace_id: Arc::from("fixture"),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: Arc::from("copilot/claude-opus-5"),
         route: Arc::from("/v1/chat/completions"),
@@ -502,7 +503,8 @@ async fn pinned_cache_boundaries_and_private_tool_continuation() {
         case["wire"]
     );
     let mut other = (*context).clone();
-    other.key_id = Some(42);
+    other.caller_scope = "other-client".into();
+    other.client_key_hash = Some([42; 32]);
     let isolated = provider
         .prepare(
             continuation,

@@ -115,7 +115,11 @@ pub(crate) async fn relay(
     let ticks_enabled = !presentation.interval.is_zero();
     let heartbeat = time::sleep(presentation.interval);
     tokio::pin!(heartbeat);
-    let wait_interval = if ticks_enabled { presentation.interval } else { Duration::from_secs(10) };
+    let wait_interval = if ticks_enabled {
+        presentation.interval
+    } else {
+        Duration::from_secs(10)
+    };
     let wait_heartbeat = time::sleep(wait_interval);
     tokio::pin!(wait_heartbeat);
     let mut wait_observer_open = true;

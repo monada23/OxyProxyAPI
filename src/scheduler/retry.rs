@@ -82,10 +82,7 @@ impl RetryState {
                 self.exhausted.insert(Arc::clone(&credential.id));
             }
         }
-        if !credentials
-            .iter()
-            .any(|c| self.eligible_next_round(c))
-        {
+        if !credentials.iter().any(|c| self.eligible_next_round(c)) {
             self.stopped = true;
             return false;
         }

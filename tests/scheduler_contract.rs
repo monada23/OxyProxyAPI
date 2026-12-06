@@ -1,7 +1,6 @@
 use oxyproxy_api::{
     core::{
-        AttemptOutcome, CredentialSnapshot, Scope, ScopeSnapshot, SelectionRequest,
-        UPSTREAM_REVISION,
+        AttemptOutcome, CredentialSnapshot, ScopeSnapshot, SelectionRequest, UPSTREAM_REVISION,
     },
     scheduler::{
         AffinityConfig, CandidateAuthKind, CandidateCredentialPolicy, ContinuityObservationOptions,
@@ -108,10 +107,8 @@ fn weighted_candidate_sets_and_scopes_have_independent_credit() {
     assert_eq!(pick(&scheduler, &a, now), "a");
     a.excluded.clear();
     assert_eq!(pick(&scheduler, &a, now), "b");
-    a.scope.scope.credential_group_id = Some(1);
     a.scope.credentials = Some(Arc::new([Arc::from("a"), Arc::from("b")].into()));
-    assert_eq!(pick(&scheduler, &a, now), "a");
-    a.scope.scope.credential_group_id = Some(2);
+    assert_eq!(pick(&scheduler, &a, now), "b");
     assert_eq!(pick(&scheduler, &a, now), "a");
 }
 
@@ -134,7 +131,11 @@ fn dynamic_weighted_pool_preserves_credit_through_membership_and_weight_changes(
     assert_eq!(pick(&scheduler, &request, now), "b");
 
     scheduler
-        .replace(["a", "b", "c", "d", "f"].map(|id| credential(id, "p")).into())
+        .replace(
+            ["a", "b", "c", "d", "f"]
+                .map(|id| credential(id, "p"))
+                .into(),
+        )
         .unwrap();
     request.pinned = Some(Arc::from("c"));
     assert_eq!(pick(&scheduler, &request, now), "c");
@@ -174,11 +175,6 @@ fn scope_intersection_is_enforced_for_pin_sticky_retry_and_models() {
     let now = Instant::now();
     let mut a = request("p1");
     a.scope = ScopeSnapshot {
-        scope: Scope {
-            provider_group_id: Some(1),
-            credential_group_id: Some(1),
-            revision: 1,
-        },
         providers: Some(Arc::new([Arc::from("p1")].into())),
         credentials: Some(Arc::new([Arc::from("c1"), Arc::from("c3")].into())),
     };
@@ -196,7 +192,6 @@ fn scope_intersection_is_enforced_for_pin_sticky_retry_and_models() {
     a.excluded.insert(Arc::from("c1"));
     assert!(scheduler.acquire(&a, now).is_err());
     a.excluded.clear();
-    a.scope.scope.revision += 1;
     a.scope.credentials = Some(Arc::new([Arc::from("c2")].into()));
     assert_eq!(pick(&scheduler, &a, now), "c2");
     assert_eq!(
@@ -539,20 +534,12 @@ fn affinity_outweighs_recovered_priority_and_never_crosses_model_or_scope() {
         pick(&scheduler, &request, now + Duration::from_secs(61)),
         "high"
     );
-    assert!(scheduler.alias_session(
-        "p",
-        "session",
-        Arc::from("child"),
-        &request.scope.scope,
-        "m",
-        now
-    ));
+    assert!(scheduler.alias_session("p", "session", Arc::from("child"), "m", now));
     request.session_id = Some(Arc::from("child"));
     assert_eq!(
         pick(&scheduler, &request, now + Duration::from_secs(61)),
         "low"
     );
-    request.scope.scope.credential_group_id = Some(1);
     request.scope.credentials = Some(Arc::new([Arc::from("high")].into()));
     assert_eq!(
         pick(&scheduler, &request, now + Duration::from_secs(61)),
@@ -936,8 +923,6 @@ fn per_turn_lcp_and_explicit_parent_honor_scope_and_count_bypasses_bindings() {
         "a"
     );
     assert_eq!(first.session_id, next.session_id);
-    request.scope.scope.credential_group_id = Some(1);
-    request.scope.scope.revision = 1;
     request.scope.credentials = Some(Arc::new([Arc::from("b")].into()));
     assert_eq!(
         scheduler
@@ -949,6 +934,22 @@ fn per_turn_lcp_and_explicit_parent_honor_scope_and_count_bypasses_bindings() {
         "b"
     );
     request.scope = ScopeSnapshot::default();
+    assert_eq!(
+        scheduler
+            .lookup_affinity_for_caller(
+                "p",
+                "m",
+                next.session_id.as_deref().unwrap(),
+                "caller",
+                &request.scope,
+                now,
+            )
+            .credential
+            .unwrap()
+            .id
+            .as_ref(),
+        "b"
+    );
     let mut count = scheduler.resolve_session(SessionInput {
         headers: &headers,
         body,
@@ -956,9 +957,20 @@ fn per_turn_lcp_and_explicit_parent_honor_scope_and_count_bypasses_bindings() {
         format: "openai",
         count_tokens: true,
     });
+    count.session_id = next.session_id.clone();
+    // CPA shares the route cursor: the restricted pick advanced it to b, so count wraps to a.
     assert_eq!(
         scheduler
             .acquire_with_session(&request, &mut count, now)
+            .unwrap()
+            .credential
+            .id
+            .as_ref(),
+        "a"
+    );
+    assert_eq!(
+        scheduler
+            .acquire_with_session(&request, &mut next, now)
             .unwrap()
             .credential
             .id
@@ -1417,41 +1429,82 @@ fn continuity_observes_ready_and_quota_across_priorities_without_secrets() {
         c.priority = priority;
         c.status = Arc::from("active");
         c.attributes.insert("plan_type".into(), "plus".into());
-        for key in ["api_key", "Access-Token", "client.secret", "auth header", "ProxyURL", "storage"] {
+        for key in [
+            "api_key",
+            "Access-Token",
+            "client.secret",
+            "auth header",
+            "ProxyURL",
+            "storage",
+        ] {
             c.attributes.insert(key.into(), "must-not-escape".into());
         }
-        c.metadata.insert("token".into(), json!({"access_token":"hidden"}));
+        c.metadata
+            .insert("token".into(), json!({"access_token":"hidden"}));
         scheduler.register(Arc::new(c)).unwrap();
     }
     let mut selected = request("codex");
     selected.pinned = Some(Arc::from("a"));
     let lease = scheduler.acquire(&selected, now).unwrap();
-    scheduler.complete_at(lease, AttemptOutcome {
-        status: Some(429), credential_scoped: true,
-        retry_after: Some(Duration::from_secs(120)), ..Default::default()
-    }, now);
+    scheduler.complete_at(
+        lease,
+        AttemptOutcome {
+            status: Some(429),
+            credential_scoped: true,
+            retry_after: Some(Duration::from_secs(120)),
+            ..Default::default()
+        },
+        now,
+    );
     selected.pinned = None;
     let observed = scheduler.observe_codex_continuity(&selected, Default::default(), now);
-    assert_eq!(observed.iter().map(|c| (c.id.as_ref(), c.priority)).collect::<Vec<_>>(),
-        [("a", 20), ("b", 20), ("low", -1)]);
-    assert_eq!(observed[0].quota_deadline, Some(now + Duration::from_secs(120)));
-    assert_eq!(observed[0].cooldown_reason, Some(CooldownReason::CredentialQuota));
+    assert_eq!(
+        observed
+            .iter()
+            .map(|c| (c.id.as_ref(), c.priority))
+            .collect::<Vec<_>>(),
+        [("a", 20), ("b", 20), ("low", -1)]
+    );
+    assert_eq!(
+        observed[0].quota_deadline,
+        Some(now + Duration::from_secs(120))
+    );
+    assert_eq!(
+        observed[0].cooldown_reason,
+        Some(CooldownReason::CredentialQuota)
+    );
     assert_eq!(observed[1].quota_deadline, None);
     for candidate in &observed {
         assert_eq!(candidate.provider.as_ref(), "codex");
         assert_eq!(candidate.status.as_ref(), "active");
-        assert_eq!(candidate.attributes, BTreeMap::from([("plan_type".into(), "plus".into())]));
+        assert_eq!(
+            candidate.attributes,
+            BTreeMap::from([("plan_type".into(), "plus".into())])
+        );
     }
     selected.pinned = Some(Arc::from("b"));
     let lease = scheduler.acquire(&selected, now).unwrap();
-    scheduler.complete_at(lease, AttemptOutcome {
-        status: Some(429), retry_after: Some(Duration::from_secs(60)), ..Default::default()
-    }, now);
+    scheduler.complete_at(
+        lease,
+        AttemptOutcome {
+            status: Some(429),
+            retry_after: Some(Duration::from_secs(60)),
+            ..Default::default()
+        },
+        now,
+    );
     selected.pinned = None;
     let model_quota = scheduler.observe_codex_continuity(&selected, Default::default(), now);
     assert_eq!(model_quota[1].cooldown_reason, Some(CooldownReason::Quota));
-    assert_eq!(model_quota[1].quota_deadline, Some(now + Duration::from_secs(60)));
-    let recovered = scheduler.observe_codex_continuity(&selected, Default::default(), now + Duration::from_secs(120));
+    assert_eq!(
+        model_quota[1].quota_deadline,
+        Some(now + Duration::from_secs(60))
+    );
+    let recovered = scheduler.observe_codex_continuity(
+        &selected,
+        Default::default(),
+        now + Duration::from_secs(120),
+    );
     assert!(recovered.iter().all(|c| c.quota_deadline.is_none()));
 }
 
@@ -1459,45 +1512,112 @@ fn continuity_observes_ready_and_quota_across_priorities_without_secrets() {
 fn continuity_honors_scope_model_pin_exclusions_and_request_eligibility() {
     let scheduler = Scheduler::new(SchedulerConfig {
         strategy: Strategy::WeightedRoundRobin,
-        retry: RetryConfig { request_retry: 1, ..Default::default() },
+        retry: RetryConfig {
+            request_retry: 1,
+            ..Default::default()
+        },
         ..Default::default()
     });
-    for id in ["oauth", "api", "free", "disabled", "status-disabled", "zero", "negative", "other-model", "unavailable"] {
+    for id in [
+        "oauth",
+        "api",
+        "free",
+        "disabled",
+        "status-disabled",
+        "zero",
+        "negative",
+        "other-model",
+        "unavailable",
+    ] {
         let mut c = (*credential(id, "codex")).clone();
         c.attributes.insert("auth_kind".into(), "oauth2".into());
         match id {
-            "oauth" => { c.metadata.insert("request_retry".into(), json!("2")); }
-            "api" => { c.attributes.insert("auth_kind".into(), "api-key".into()); }
-            "free" => { c.attributes.insert("plan_type".into(), " FREE ".into()); }
+            "oauth" => {
+                c.metadata.insert("request_retry".into(), json!("2"));
+            }
+            "api" => {
+                c.attributes.insert("auth_kind".into(), "api-key".into());
+            }
+            "free" => {
+                c.attributes.insert("plan_type".into(), " FREE ".into());
+            }
             "disabled" => c.disabled = true,
             "status-disabled" => c.status = Arc::from("disabled"),
-            "zero" => { c.attributes.insert("weight".into(), "0".into()); }
-            "negative" => { c.attributes.insert("weight".into(), "-2".into()); }
+            "zero" => {
+                c.attributes.insert("weight".into(), "0".into());
+            }
+            "negative" => {
+                c.attributes.insert("weight".into(), "-2".into());
+            }
             "other-model" => c.models = Arc::from([Arc::from("n")]),
             "unavailable" => c.unavailable = true,
             _ => {}
         }
         scheduler.register(Arc::new(c)).unwrap();
     }
-    scheduler.register(credential("other-provider", "claude")).unwrap();
+    scheduler
+        .register(credential("other-provider", "claude"))
+        .unwrap();
     let mut selected = request("codex");
     selected.model = Arc::from("m(high)");
-    let ids = |selected: &SelectionRequest, options| scheduler.observe_codex_continuity(selected, options, Instant::now())
-        .into_iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
+    let ids = |selected: &SelectionRequest, options| {
+        scheduler
+            .observe_codex_continuity(selected, options, Instant::now())
+            .into_iter()
+            .map(|c| c.id.to_string())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(ids(&selected, Default::default()), ["api", "free", "oauth"]);
     let options = ContinuityObservationOptions {
-        required_auth_kind: Some(CandidateAuthKind::OAuth), disallow_free_auth: true,
+        required_auth_kind: Some(CandidateAuthKind::OAuth),
+        disallow_free_auth: true,
         credential_policy: Some(CandidateCredentialPolicy::CodexAlphaSearchV1),
         ..Default::default()
     };
     assert_eq!(ids(&selected, options), ["oauth"]);
-    assert_eq!(ids(&selected, ContinuityObservationOptions {
-        required_auth_kind: Some(CandidateAuthKind::ApiKey), ..Default::default()
-    }), ["api"]);
-    assert_eq!(ids(&selected, ContinuityObservationOptions { retry_round: Some(2), ..Default::default() }), ["oauth"]);
-    assert!(ids(&selected, ContinuityObservationOptions { retry_round: Some(3), ..Default::default() }).is_empty());
-    assert!(ids(&selected, ContinuityObservationOptions { decisions_route: true, ..Default::default() }).is_empty());
-    selected.scope.credentials = Some(Arc::new([Arc::from("api"), Arc::from("other-provider")].into()));
+    assert_eq!(
+        ids(
+            &selected,
+            ContinuityObservationOptions {
+                required_auth_kind: Some(CandidateAuthKind::ApiKey),
+                ..Default::default()
+            }
+        ),
+        ["api"]
+    );
+    assert_eq!(
+        ids(
+            &selected,
+            ContinuityObservationOptions {
+                retry_round: Some(2),
+                ..Default::default()
+            }
+        ),
+        ["oauth"]
+    );
+    assert!(
+        ids(
+            &selected,
+            ContinuityObservationOptions {
+                retry_round: Some(3),
+                ..Default::default()
+            }
+        )
+        .is_empty()
+    );
+    assert!(
+        ids(
+            &selected,
+            ContinuityObservationOptions {
+                decisions_route: true,
+                ..Default::default()
+            }
+        )
+        .is_empty()
+    );
+    selected.scope.credentials = Some(Arc::new(
+        [Arc::from("api"), Arc::from("other-provider")].into(),
+    ));
     assert_eq!(ids(&selected, Default::default()), ["api"]);
     selected.pinned = Some(Arc::from("oauth"));
     assert!(ids(&selected, Default::default()).is_empty());
@@ -1519,8 +1639,17 @@ fn continuity_excludes_overlapping_nonquota_shadows_and_force_blocks() {
     let scheduler = Scheduler::default();
     let now = Instant::now();
     let wall = chrono::Utc::now();
-    let ids = ["quota", "shadow", "force", "credential-retry", "challenge", "unauthorized"];
-    scheduler.replace(ids.map(|id| credential(id, "codex")).into()).unwrap();
+    let ids = [
+        "quota",
+        "shadow",
+        "force",
+        "credential-retry",
+        "challenge",
+        "unauthorized",
+    ];
+    scheduler
+        .replace(ids.map(|id| credential(id, "codex")).into())
+        .unwrap();
     let until = wall + chrono::Duration::seconds(120);
     let shorter = wall + chrono::Duration::seconds(30);
     let mut records = Vec::new();
@@ -1529,7 +1658,9 @@ fn continuity_excludes_overlapping_nonquota_shadows_and_force_blocks() {
             "next_retry_after":until,"updated_at":wall,"force_cooldown_evaluated":true,
             "quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":until},
             "last_error":{"http_status":429}});
-        if id == "credential-retry" { record["credential_retry_after"] = json!(shorter); }
+        if id == "credential-retry" {
+            record["credential_retry_after"] = json!(shorter);
+        }
         if id == "force" {
             record["force_cooldown_until"] = json!(shorter);
             record["last_error"] = json!({"http_status":503,"code":"force_cooldown"});
@@ -1556,23 +1687,43 @@ fn continuity_excludes_overlapping_nonquota_shadows_and_force_blocks() {
                     "quota":{"exceeded":false}}}));
         }
     }
-    scheduler.restore_cooldown_state(&records, now, wall).unwrap();
+    scheduler
+        .restore_cooldown_state(&records, now, wall)
+        .unwrap();
     let selected = request("codex");
     let observed = scheduler.observe_codex_continuity(&selected, Default::default(), now);
-    assert_eq!(observed.iter().map(|c| c.id.as_ref()).collect::<Vec<_>>(), ["quota"]);
-    let recovered = scheduler.observe_codex_continuity(&selected, Default::default(), now + Duration::from_secs(30));
-    assert_eq!(recovered.iter().map(|c| c.id.as_ref()).collect::<Vec<_>>(),
-        ["credential-retry", "force", "quota", "shadow"]);
-    assert!(recovered.iter().all(|c| c.quota_deadline == Some(now + Duration::from_secs(120))));
+    assert_eq!(
+        observed.iter().map(|c| c.id.as_ref()).collect::<Vec<_>>(),
+        ["quota"]
+    );
+    let recovered = scheduler.observe_codex_continuity(
+        &selected,
+        Default::default(),
+        now + Duration::from_secs(30),
+    );
+    assert_eq!(
+        recovered.iter().map(|c| c.id.as_ref()).collect::<Vec<_>>(),
+        ["credential-retry", "force", "quota", "shadow"]
+    );
+    assert!(
+        recovered
+            .iter()
+            .all(|c| c.quota_deadline == Some(now + Duration::from_secs(120)))
+    );
 }
 
 #[test]
 fn repeated_continuity_observation_preserves_selectors_affinity_and_capacity() {
     let now = Instant::now();
     for strategy in [Strategy::RoundRobin, Strategy::WeightedRoundRobin] {
-        let config = SchedulerConfig { strategy, affinity: AffinityConfig {
-            enabled: true, ..Default::default()
-        }, ..Default::default() };
+        let config = SchedulerConfig {
+            strategy,
+            affinity: AffinityConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let observed = Scheduler::new(config.clone());
         let control = Scheduler::new(config);
         let credentials = ["a", "b", "c"].map(|id| {
@@ -1588,16 +1739,28 @@ fn repeated_continuity_observation_preserves_selectors_affinity_and_capacity() {
             selected.session_id = (turn < 3).then(|| Arc::from("bound"));
             selected.pinned = (turn == 4).then(|| Arc::from("b"));
             for _ in 0..3 {
-                let candidates = observed.observe_codex_continuity(&selected, Default::default(), now);
-                assert_eq!(candidates.len(), if selected.pinned.is_some() { 1 } else { 3 });
+                let candidates =
+                    observed.observe_codex_continuity(&selected, Default::default(), now);
+                assert_eq!(
+                    candidates.len(),
+                    if selected.pinned.is_some() { 1 } else { 3 }
+                );
             }
             let actual = observed.acquire(&selected, now).unwrap();
             let expected = control.acquire(&selected, now).unwrap();
             assert_eq!(actual.credential.id, expected.credential.id);
             let mut pinned = selected.clone();
             pinned.pinned = Some(actual.credential.id.clone());
-            assert_eq!(observed.observe_codex_continuity(&pinned, Default::default(), now).len(), 1);
-            assert_eq!(observed.acquire(&pinned, now).unwrap_err(), SelectionError::PinnedUnavailable);
+            assert_eq!(
+                observed
+                    .observe_codex_continuity(&pinned, Default::default(), now)
+                    .len(),
+                1
+            );
+            assert_eq!(
+                observed.acquire(&pinned, now).unwrap_err(),
+                SelectionError::PinnedUnavailable
+            );
             drop(actual);
             drop(expected);
         }

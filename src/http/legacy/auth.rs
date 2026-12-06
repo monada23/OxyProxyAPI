@@ -176,91 +176,15 @@ impl ManagementAuth {
     }
 }
 
-fn canonical_ip(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V6(address) => address
-            .to_ipv4_mapped()
-            .map(IpAddr::V4)
-            .unwrap_or(IpAddr::V6(address)),
-        address => address,
-    }
-}
-fn trusted_proxy(peer: IpAddr, entries: &[String]) -> bool {
-    entries.iter().any(|entry| {
-        if let Ok(address) = entry.parse::<IpAddr>() {
-            return canonical_ip(address) == peer;
-        }
-        let Some((address, prefix)) = entry.split_once('/') else {
-            return false;
-        };
-        let Ok(address) = address.parse::<IpAddr>() else {
-            return false;
-        };
-        let Ok(prefix) = prefix.parse::<u8>() else {
-            return false;
-        };
-        let address = canonical_ip(address);
-        match (address, peer) {
-            (IpAddr::V4(network), IpAddr::V4(peer)) if prefix <= 32 => {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u32::MAX << (32 - prefix)
-                };
-                u32::from(network) & mask == u32::from(peer) & mask
-            }
-            (IpAddr::V6(network), IpAddr::V6(peer)) if prefix <= 128 => {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u128::MAX << (128 - prefix)
-                };
-                u128::from(network) & mask == u128::from(peer) & mask
-            }
-            _ => false,
-        }
-    })
-}
-
 fn request_client_ip(request: &Request<Body>, config: &ManagementAuthConfig) -> Option<IpAddr> {
-    let direct = request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|address| canonical_ip(address.0.ip()))?;
-    if !trusted_proxy(direct, &config.trusted_proxies) {
-        return Some(direct);
-    }
-    let forwarded = request
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok());
-    if let Some(forwarded) = forwarded {
-        let parsed = forwarded
-            .split(',')
-            .map(|item| item.trim().parse::<IpAddr>().map(canonical_ip))
-            .collect::<Result<Vec<_>, _>>();
-        if let Ok(mut addresses) = parsed {
-            if !addresses.is_empty() {
-                addresses.push(direct);
-                while addresses.len() > 1
-                    && trusted_proxy(
-                        *addresses.last().expect("nonempty chain"),
-                        &config.trusted_proxies,
-                    )
-                {
-                    addresses.pop();
-                }
-                return addresses.last().copied();
-            }
-        }
-    }
-    request
-        .headers()
-        .get("x-real-ip")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse().ok())
-        .map(canonical_ip)
-        .or(Some(direct))
+    crate::http::common::resolve_client_ip(
+        request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|address| address.0.ip()),
+        request.headers(),
+        &config.trusted_proxies,
+    )
 }
 
 fn failed(entry: &mut Attempt, now: Instant, ban: Duration) {
@@ -443,9 +367,12 @@ mod identity_tests {
             request_client_ip(&request, &config),
             Some("203.0.113.7".parse().unwrap())
         );
+        request.extensions_mut().insert(ConnectInfo(
+            "[::ffff:127.0.0.1]:1234".parse::<SocketAddr>().unwrap(),
+        ));
         assert_eq!(
-            canonical_ip("::ffff:127.0.0.1".parse().unwrap()),
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
+            request_client_ip(&request, &config),
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
         );
     }
 

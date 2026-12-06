@@ -614,7 +614,8 @@ mod tests {
         RequestContext {
             request_id: uuid::Uuid::nil(),
             trace_id: "".into(),
-            key_id: None,
+            access: Default::default(),
+            client_metadata: Default::default(),
             caller_scope: "fixture".into(),
             client_key_hash: None,
             request_capture: None,

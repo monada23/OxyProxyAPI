@@ -328,15 +328,28 @@ impl HostServices {
                             ("image_output_tokens", "ImageOutputTokens"),
                             ("audio_output_tokens", "AudioOutputTokens"),
                         ] {
-                            if let Some(count) = record.detail.get(name) {
-                                detail.insert(native.to_owned(), count.clone());
-                            }
+                            let count = record.detail.get(name).cloned().unwrap_or_else(|| {
+                                if matches!(
+                                    name,
+                                    "input_tokens"
+                                        | "output_tokens"
+                                        | "reasoning_tokens"
+                                        | "cached_tokens"
+                                        | "cache_read_tokens"
+                                        | "cache_creation_tokens"
+                                        | "total_tokens"
+                                ) {
+                                    0.into()
+                                } else {
+                                    Value::Null
+                                }
+                            });
+                            detail.insert(native.to_owned(), count);
                         }
                         value["Detail"] = Value::Object(detail);
                         value["Latency"] = record.latency.saturating_mul(1_000_000).into();
                         value["TTFT"] = record.ttft.saturating_mul(1_000_000).into();
-                        value["Failure"] =
-                            json!({"StatusCode":record.failure.get("StatusCode"),"Body":""});
+                        value["Failure"] = json!({"StatusCode":record.failure.get("StatusCode").and_then(Value::as_i64).unwrap_or_default(),"Body":record.failure.get("Body").and_then(Value::as_str).unwrap_or_default()});
                         if let Err(error) =
                             adapter.invoke(cancel.clone(), "usage.handle", value).await
                         {
@@ -379,8 +392,11 @@ impl HostServices {
                 }
                 let fields = serde_json::to_string(&req.fields)
                     .map_err(|_| ServiceError::new(400, "invalid log fields"))?;
-                let request_id = context.request_context.as_ref()
-                    .map(|request| request.request_id.to_string()).unwrap_or_default();
+                let request_id = context
+                    .request_context
+                    .as_ref()
+                    .map(|request| request.request_id.to_string())
+                    .unwrap_or_default();
                 match level.as_str() {
                     "trace" => {
                         tracing::trace!(plugin_id = %context.plugin_id, request_id = %request_id, app_fields = %fields, "{message}")
@@ -829,8 +845,10 @@ impl HostServices {
                 ServiceError::new(403, "caller scope is closed or belongs to another instance")
             })?;
         if let Some(active) = &context.request_context {
-            if active.key_id != caller.context.key_id
-                || active.scope.scope != caller.context.scope.scope
+            if active.access != caller.context.access
+                || active.caller_scope != caller.context.caller_scope
+                || active.scope.providers != caller.context.scope.providers
+                || active.scope.credentials != caller.context.scope.credentials
             {
                 return Err(ServiceError::new(
                     403,
@@ -1217,7 +1235,7 @@ struct ModelRequest {
 }
 
 /// Source pluginapi UsageRecord projection; accounting-v2 detail remains open and lossless.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct UsageRecord {
     #[serde(rename = "RequestID")]
@@ -1265,7 +1283,55 @@ pub struct UsageRecord {
     #[serde(skip)]
     pub(crate) endpoint: String,
     #[serde(skip)]
-    pub(crate) operation: String,
-    #[serde(skip)]
     pub(crate) home_selection: Option<Value>,
+    #[serde(skip)]
+    pub(crate) client_metadata: crate::core::ClientRequestMetadata,
+    #[serde(skip)]
+    pub(crate) access_token_sha256: String,
+    #[serde(skip)]
+    pub(crate) failure_code: String,
+}
+
+impl Default for UsageRecord {
+    fn default() -> Self {
+        Self {
+            request_id: Default::default(),
+            trace_id: Default::default(),
+            selection_id: Default::default(),
+            provider: Default::default(),
+            base_url: Default::default(),
+            executor_type: Default::default(),
+            model: Default::default(),
+            alias: Default::default(),
+            api_key: Default::default(),
+            is_native_key: Default::default(),
+            access_provider: Default::default(),
+            session_id: Default::default(),
+            parent_session_id: Default::default(),
+            auth_id: Default::default(),
+            auth_index: Default::default(),
+            auth_type: Default::default(),
+            source: Default::default(),
+            reasoning_effort: Default::default(),
+            service_tier: Default::default(),
+            effective_service_tier: Default::default(),
+            response_service_tier: Default::default(),
+            response_model: Default::default(),
+            generate: true,
+            stream: Default::default(),
+            requested_at: Default::default(),
+            latency: Default::default(),
+            ttft: Default::default(),
+            failed: Default::default(),
+            failure: json!({"StatusCode": 0, "Body": ""}),
+            detail: Default::default(),
+            response_headers: Default::default(),
+            request_context_id: Default::default(),
+            endpoint: Default::default(),
+            home_selection: Default::default(),
+            client_metadata: Default::default(),
+            access_token_sha256: Default::default(),
+            failure_code: Default::default(),
+        }
+    }
 }

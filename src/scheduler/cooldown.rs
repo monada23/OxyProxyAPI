@@ -70,7 +70,11 @@ impl RuntimeState {
                 state.blocking_models - usize::from(previously_blocked)
                     + usize::from(state.models.get(id).is_some_and(Layer::has_deadline))
             }
-            None => state.models.values().filter(|layer| layer.has_deadline()).count(),
+            None => state
+                .models
+                .values()
+                .filter(|layer| layer.has_deadline())
+                .count(),
         };
         let blocked =
             state.terminal || state.blocking_models != 0 || state.credential.has_deadline();
@@ -120,15 +124,18 @@ impl Layer {
         .flatten()
     }
     fn deadline(&self, now: Instant) -> Option<Instant> {
-        self.deadlines().filter(|t| *t > now)
-        .max()
+        self.deadlines().filter(|t| *t > now).max()
     }
     fn quota_active(&self, now: Instant) -> bool {
         self.quota.is_some_and(|t| t > now)
     }
     fn quota_only(&self, now: Instant) -> bool {
         if self.source.as_ref().is_some_and(|source| {
-            source.fields.get("status").and_then(serde_json::Value::as_str) == Some("disabled")
+            source
+                .fields
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                == Some("disabled")
         }) {
             return false;
         }
@@ -145,21 +152,29 @@ impl Layer {
         if !quota && quota_force.is_none() {
             return false;
         }
-        if quota && self.source.as_ref().is_some_and(|source| {
-            source.fields.get("quota").and_then(|quota| quota.get("reason"))
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|reason| reason.trim().eq_ignore_ascii_case("cloudflare challenge"))
-        }) {
+        if quota
+            && self.source.as_ref().is_some_and(|source| {
+                source
+                    .fields
+                    .get("quota")
+                    .and_then(|quota| quota.get("reason"))
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|reason| {
+                        reason.trim().eq_ignore_ascii_case("cloudflare challenge")
+                    })
+            })
+        {
             return false;
         }
         if let Some(force) = self.force.filter(|until| *until > now)
             && quota_force.is_none_or(|until| force > until)
         {
-            return quota && self.source.as_ref().is_none_or(|source| {
-                source.fields.get("last_error").is_none_or(|error| {
-                    error.get("http_status").and_then(serde_json::Value::as_u64) == Some(429)
-                })
-            });
+            return quota
+                && self.source.as_ref().is_none_or(|source| {
+                    source.fields.get("last_error").is_none_or(|error| {
+                        error.get("http_status").and_then(serde_json::Value::as_u64) == Some(429)
+                    })
+                });
         }
         true
     }
@@ -316,18 +331,37 @@ impl CredentialState {
             })
     }
     pub fn blocked_until(&self, model: &str, now: Instant) -> Option<(Instant, bool)> {
-        let matching = self.models.iter().filter(|(key, _)| key.eq_ignore_ascii_case(model));
-        let deadline = self.credential.deadline(now).into_iter()
-            .chain(matching.clone().filter_map(|(_, layer)| layer.deadline(now)))
+        let matching = self
+            .models
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(model));
+        let deadline = self
+            .credential
+            .deadline(now)
+            .into_iter()
+            .chain(
+                matching
+                    .clone()
+                    .filter_map(|(_, layer)| layer.deadline(now)),
+            )
             .max()?;
-        Some((deadline, self.credential.quota_active(now)
-            || matching.into_iter().any(|(_, layer)| layer.quota_active(now))))
+        Some((
+            deadline,
+            self.credential.quota_active(now)
+                || matching
+                    .into_iter()
+                    .any(|(_, layer)| layer.quota_active(now)),
+        ))
     }
     /// A quota bit alone is insufficient: independent shadows and force blocks still win.
     pub fn quota_only_block(&self, model: &str, now: Instant) -> bool {
         std::iter::once(&self.credential)
-            .chain(self.models.iter().filter(|(key, _)| key.eq_ignore_ascii_case(model))
-                .map(|(_, layer)| layer))
+            .chain(
+                self.models
+                    .iter()
+                    .filter(|(key, _)| key.eq_ignore_ascii_case(model))
+                    .map(|(_, layer)| layer),
+            )
             .all(|layer| layer.quota_only(now))
     }
     pub fn quota_reason(&self, now: Instant) -> CooldownReason {

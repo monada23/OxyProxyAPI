@@ -1,7 +1,7 @@
 // Scheduling behavior derived from CLIProxyAPI (MIT), revision in core::UPSTREAM_REVISION.
 mod affinity;
-mod cooldown;
 mod continuity;
+mod cooldown;
 mod identity;
 pub mod lcp;
 mod management;
@@ -12,10 +12,10 @@ mod source_state;
 mod weighted;
 
 pub use affinity::{AffinityConfig, RebindPolicy};
-pub use cooldown::{CooldownReason, CooldownRecord, next_quota_cooldown};
 pub use continuity::{
     CandidateAuthKind, CandidateCredentialPolicy, ContinuityCandidate, ContinuityObservationOptions,
 };
+pub use cooldown::{CooldownReason, CooldownRecord, next_quota_cooldown};
 pub use identity::derive_session_id;
 pub use observations::{AuthObservation, QuotaObservation, RecentRequestBucket};
 pub use retry::{RetryConfig, RetryState};
@@ -26,8 +26,8 @@ pub use session::{
 use weighted::WeightedPool;
 
 use crate::core::{
-    AttemptOutcome, CredentialId, CredentialLease, CredentialSnapshot, ProviderId, Scope,
-    ScopeSnapshot, SelectionRequest,
+    AttemptOutcome, CredentialId, CredentialLease, CredentialSnapshot, ProviderId, ScopeSnapshot,
+    SelectionRequest,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -132,9 +132,6 @@ struct BucketState {
 }
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct ViewKey {
-    provider_group: Option<i64>,
-    credential_group: Option<i64>,
-    revision: u64,
     priority: i64,
     websocket: bool,
 }
@@ -214,7 +211,8 @@ impl Scheduler {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(disable_cooling)
             {
-                slot.state.update(None, cooldown::CredentialState::disable_ordinary);
+                slot.state
+                    .update(None, cooldown::CredentialState::disable_ordinary);
             }
         }
     }
@@ -439,8 +437,15 @@ impl Scheduler {
         session: &SessionInfo,
         now: Instant,
     ) -> Result<(u64, Vec<Arc<CredentialSnapshot>>), SelectionError> {
-        match self.select_with_session(request, &mut session.clone(), now,
-            SelectionOptions { observe: true, ..Default::default() })? {
+        match self.select_with_session(
+            request,
+            &mut session.clone(),
+            now,
+            SelectionOptions {
+                observe: true,
+                ..Default::default()
+            },
+        )? {
             Selected::Candidates(generation, candidates) => Ok((generation, candidates)),
             Selected::Lease(_) => unreachable!(),
         }
@@ -455,9 +460,17 @@ impl Scheduler {
         chosen: Option<&str>,
         strategy: Option<Strategy>,
     ) -> Result<CredentialLease, SelectionError> {
-        match self.select_with_session(request, session, now, SelectionOptions {
-            chosen, strategy, expected_generation: Some(generation), observe: false,
-        })? {
+        match self.select_with_session(
+            request,
+            session,
+            now,
+            SelectionOptions {
+                chosen,
+                strategy,
+                expected_generation: Some(generation),
+                observe: false,
+            },
+        )? {
             Selected::Lease(lease) => Ok(lease),
             Selected::Candidates(..) => unreachable!(),
         }
@@ -479,7 +492,9 @@ impl Scheduler {
         }
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
         let options = SelectionOptions {
-            expected_generation: options.expected_generation.or_else(|| options.observe.then_some(snapshot.generation)),
+            expected_generation: options
+                .expected_generation
+                .or_else(|| options.observe.then_some(snapshot.generation)),
             ..options
         };
         let provider = snapshot
@@ -512,10 +527,25 @@ impl Scheduler {
         }
         let observed = matcher.generation;
         let matched = if options.observe {
-            matcher.find(&namespace, &fingerprints, minimum, &tails, &environment, now)
+            matcher
+                .find(
+                    &namespace,
+                    &fingerprints,
+                    minimum,
+                    &tails,
+                    &environment,
+                    now,
+                )
                 .map(|(_, matched)| matched)
         } else {
-            matcher.lookup(&namespace, &fingerprints, minimum, &tails, &environment, now)
+            matcher.lookup(
+                &namespace,
+                &fingerprints,
+                minimum,
+                &tails,
+                &environment,
+                now,
+            )
         };
         if let Some(matched) = matched {
             session.session_id = Some(matched.session_id);
@@ -525,7 +555,9 @@ impl Scheduler {
             session.preferred_credential = Some(matched.credential_id);
         }
         let selected = self.select_resolved(request, Some(session), now, options)?;
-        let Selected::Lease(lease) = selected else { return Ok(selected) };
+        let Selected::Lease(lease) = selected else {
+            return Ok(selected);
+        };
         if let Some(matched) = matcher.bind(
             namespace,
             fingerprints,
@@ -553,7 +585,10 @@ impl Scheduler {
         options: SelectionOptions<'_>,
     ) -> Result<Selected, SelectionError> {
         let snapshot = self.snapshot.read().unwrap();
-        if options.expected_generation.is_some_and(|generation| generation != snapshot.generation) {
+        if options
+            .expected_generation
+            .is_some_and(|generation| generation != snapshot.generation)
+        {
             return Err(SelectionError::StaleUpdate);
         }
         if !scope_allows_provider(&request.scope, &request.provider) {
@@ -663,7 +698,7 @@ impl Scheduler {
         let mut binding = session_id.and_then(|id| {
             sessions
                 .as_mut()
-                .and_then(|sessions| sessions.lookup(id, &request.scope.scope, model, now))
+                .and_then(|sessions| sessions.lookup(id, model, now))
         });
         if binding.is_none()
             && let (Some(info), Some(sessions)) = (session, &mut sessions)
@@ -683,7 +718,7 @@ impl Scheduler {
                 } else {
                     Arc::from(format!("{}\0{alias}", info.caller_scope))
                 };
-                binding = sessions.lookup(&key, &request.scope.scope, model, now);
+                binding = sessions.lookup(&key, model, now);
                 if binding.is_some() {
                     break;
                 }
@@ -721,38 +756,57 @@ impl Scheduler {
                 && let Some(slot) = bucket.slots.iter().find(|s| s.credential.id == *binding)
             {
                 if !slot.credential.disabled
-                    && !slot
-                        .state
-                        .read()
-                        .blocked_by_quota_or_auth(model, now)
+                    && !slot.state.read().blocked_by_quota_or_auth(model, now)
                 {
                     return Err(SelectionError::SessionRetry);
                 }
             }
         }
-        let prefer_ws = request.transport.as_deref()
+        let prefer_ws = request
+            .transport
+            .as_deref()
             .is_some_and(|transport| transport == "ws" || transport == "websocket")
             && matches!(request.provider.as_ref(), "codex" | "xai");
         if options.observe {
-            let candidates = state.ready.iter().copied()
+            let candidates = state
+                .ready
+                .iter()
+                .copied()
                 .filter(|index| bound_index.is_none_or(|bound| bound == *index))
-                .filter(|index| !prefer_ws || bound_index.is_some() || bucket.slots[*index].websocket
-                    || !state.ready.iter().any(|other| bucket.slots[*other].websocket
-                        && bucket.slots[*other].credential.priority == bucket.slots[*index].credential.priority))
-                .map(|index| Arc::clone(&bucket.slots[index].credential)).collect();
+                .filter(|index| {
+                    !prefer_ws
+                        || bound_index.is_some()
+                        || bucket.slots[*index].websocket
+                        || !state.ready.iter().any(|other| {
+                            bucket.slots[*other].websocket
+                                && bucket.slots[*other].credential.priority
+                                    == bucket.slots[*index].credential.priority
+                        })
+                })
+                .map(|index| Arc::clone(&bucket.slots[index].credential))
+                .collect();
             return Ok(Selected::Candidates(snapshot.generation, candidates));
         }
-        let chosen_index = options.chosen.map(|id| {
-            state.ready.iter().copied().find(|index| bucket.slots[*index].credential.id.as_ref() == id)
-                .filter(|index| bound_index.is_none_or(|bound| bound == *index))
-                .ok_or(SelectionError::Unavailable)
-        }).transpose()?;
+        let chosen_index = options
+            .chosen
+            .map(|id| {
+                state
+                    .ready
+                    .iter()
+                    .copied()
+                    .find(|index| bucket.slots[*index].credential.id.as_ref() == id)
+                    .filter(|index| bound_index.is_none_or(|bound| bound == *index))
+                    .ok_or(SelectionError::Unavailable)
+            })
+            .transpose()?;
         let bound_index = chosen_index.or(bound_index);
         let priority = bound_index
             .map(|index| bucket.slots[index].credential.priority)
             .unwrap_or(highest_priority);
         if lowest_priority != highest_priority {
-            state.ready.retain(|index| bucket.slots[*index].credential.priority == priority);
+            state
+                .ready
+                .retain(|index| bucket.slots[*index].credential.priority == priority);
         }
         let websocket = if let Some(index) = bound_index {
             prefer_ws && bucket.slots[index].websocket
@@ -769,9 +823,6 @@ impl Scheduler {
                 .retain(|index| bucket.slots[*index].websocket == websocket);
         }
         let key = ViewKey {
-            provider_group: request.scope.scope.provider_group_id,
-            credential_group: request.scope.scope.credential_group_id,
-            revision: request.scope.scope.revision,
             priority,
             websocket,
         };
@@ -835,7 +886,6 @@ impl Scheduler {
                 if let (Some(session_id), Some(sessions)) = (session_id, &mut sessions) {
                     sessions.bind(
                         Arc::clone(session_id),
-                        &request.scope.scope,
                         model,
                         Arc::clone(&slot.credential.id),
                         now,
@@ -848,13 +898,9 @@ impl Scheduler {
                             } else {
                                 Arc::from(format!("{}\0{alias}", info.caller_scope))
                             };
-                            if sessions
-                                .lookup(&key, &request.scope.scope, model, now)
-                                .is_none()
-                            {
+                            if sessions.lookup(&key, model, now).is_none() {
                                 sessions.bind(
                                     key,
-                                    &request.scope.scope,
                                     model,
                                     Arc::clone(&slot.credential.id),
                                     now,
@@ -921,9 +967,10 @@ impl Scheduler {
         }
         let config = self.config.read().unwrap();
         let watermark = self.sequence.load(Ordering::Acquire);
-        slot.state.update(Some(canonical_model(&lease.model)), |state| {
-            state.apply(&lease, &outcome, &config, watermark, now)
-        });
+        slot.state
+            .update(Some(canonical_model(&lease.model)), |state| {
+                state.apply(&lease, &outcome, &config, watermark, now)
+            });
         if !outcome.success && !outcome.request_scoped && !outcome.stream_truncated {
             let policy = config.affinity.policy_for(canonical_model(&lease.model));
             if policy == RebindPolicy::Any
@@ -955,7 +1002,8 @@ impl Scheduler {
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
         for record in records {
             if let Some(slot) = snapshot.credentials.get(record.credential_id.as_ref()) {
-                slot.state.update(Some(&record.model), |state| state.restore(record, now));
+                slot.state
+                    .update(Some(&record.model), |state| state.restore(record, now));
             }
         }
     }
@@ -978,13 +1026,9 @@ impl Scheduler {
                 .get("disable_cooling")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(config.disable_cooling);
-            slot.state.read().export_source(
-                credential,
-                disabled,
-                now,
-                wall_now,
-                &mut records,
-            );
+            slot.state
+                .read()
+                .export_source(credential, disabled, now, wall_now, &mut records);
         }
         records.sort_by(|a, b| {
             ["provider", "auth_id", "model"]
@@ -1029,9 +1073,10 @@ impl Scheduler {
                 .get("disable_cooling")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(config.disable_cooling);
-            slot.state.update(Some(canonical_model(&record.model)), |state| {
-                state.restore_source(record, disabled, watermark, now, wall_now)
-            })?;
+            slot.state
+                .update(Some(canonical_model(&record.model)), |state| {
+                    state.restore_source(record, disabled, watermark, now, wall_now)
+                })?;
         }
         Ok(())
     }
@@ -1041,7 +1086,8 @@ impl Scheduler {
             return false;
         };
         let model = model.map(canonical_model);
-        slot.state.update(model, |state| state.reset(model, chrono::Utc::now()));
+        slot.state
+            .update(model, |state| state.reset(model, chrono::Utc::now()));
         true
     }
     pub fn lookup_affinity(
@@ -1141,7 +1187,7 @@ impl Scheduler {
                 } else {
                     Arc::from(format!("{caller_scope}\0{bounded}"))
                 };
-                if let Some(binding) = sessions.latest(&key, &scope.scope, now) {
+                if let Some(binding) = sessions.latest(&key, now) {
                     latest_found = true;
                     observe(&binding);
                 }
@@ -1168,12 +1214,7 @@ impl Scheduler {
                         Arc::from(format!("{caller_scope}\0{bounded}"))
                     };
                     if provider == "mixed" || id.as_ref() == provider {
-                        let binding =
-                            state
-                                .sessions
-                                .lock()
-                                .unwrap()
-                                .lookup(&key, &scope.scope, model, now);
+                        let binding = state.sessions.lock().unwrap().lookup(&key, model, now);
                         if let Some(binding) = binding {
                             observe(&binding);
                         }
@@ -1193,11 +1234,11 @@ impl Scheduler {
         }
         result
     }
-    pub fn invalidate_session(&self, provider: &str, session: &str, scope: &Scope) {
+    pub fn invalidate_session(&self, provider: &str, session: &str) {
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
         if let Some(provider) = snapshot.providers.get(provider) {
             provider.matcher.lock().unwrap().invalidate(session);
-            provider.sessions.lock().unwrap().remove(session, scope);
+            provider.sessions.lock().unwrap().remove(session);
         }
     }
     pub fn alias_session(
@@ -1205,7 +1246,6 @@ impl Scheduler {
         provider: &str,
         parent: &str,
         child: Arc<str>,
-        scope: &Scope,
         model: &str,
         now: Instant,
     ) -> bool {
@@ -1214,12 +1254,11 @@ impl Scheduler {
             return false;
         };
         let mut sessions = provider.sessions.lock().unwrap();
-        let Some(credential) = sessions.lookup(parent, scope, canonical_model(model), now) else {
+        let Some(credential) = sessions.lookup(parent, canonical_model(model), now) else {
             return false;
         };
         sessions.bind(
             child,
-            scope,
             canonical_model(model),
             credential,
             now,

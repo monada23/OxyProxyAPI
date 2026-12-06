@@ -56,7 +56,9 @@ impl ControlHttpRequest {
     pub(super) fn path(&self) -> &str {
         match &self.target {
             ControlHttpTarget::Absolute(url) => url.path(),
-            ControlHttpTarget::XaiRelative { path } | ControlHttpTarget::MetaRelative { path } => path,
+            ControlHttpTarget::XaiRelative { path } | ControlHttpTarget::MetaRelative { path } => {
+                path
+            }
             ControlHttpTarget::CodexAlphaSearch { selection } => &selection.path,
         }
     }

@@ -1,8 +1,4 @@
-//! Durable usage parsing and exact pricing for the standalone client-key ledger.
-//!
-//! Values in this module are deliberately kept as decimal strings at the API
-//! boundary.  Converting through `f64` would lose both raw cost lexemes and
-//! the sub-cent accounting contract.
+//! CPA accounting-v2 normalization and provider usage parsing.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -14,11 +10,9 @@ pub use artifacts::{
 };
 pub use detail::{
     MEDIA_METRICS, TOOL_METRICS, add_decimal, parse_antigravity, parse_claude, parse_gemini,
-    parse_interactions, parse_openai, sanitize_detail, validate_spec,
+    parse_interactions, parse_openai, sanitize_detail,
 };
 use detail::{apply_cache_metadata, copy_structured_usage, subset_breakdown};
-
-pub const USD_TICK_SCALE: i128 = 100_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UsageError {
@@ -26,18 +20,12 @@ pub enum UsageError {
     NotObject,
     #[error("invalid accounting-v2 token breakdown: {0}")]
     InvalidBreakdown(String),
-    #[error("missing usage metric: {0}")]
-    MissingMetric(String),
     #[error("invalid numeric usage value: {0}")]
     InvalidNumber(String),
     #[error("usage value is negative")]
     Negative,
     #[error("usage arithmetic overflow")]
     Overflow,
-    #[error("reported cost is missing")]
-    MissingReportedCost,
-    #[error("reported cost is invalid")]
-    InvalidReportedCost,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -114,60 +102,6 @@ impl TokenBreakdown {
         }
     }
 }
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TokenRates {
-    pub input_uncached: String,
-    pub input_cache_read: String,
-    pub input_cache_write: String,
-    pub output_non_reasoning: String,
-    pub output_reasoning: String,
-    pub unclassified: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MetricRate {
-    pub metric: String,
-    pub per: i64,
-    pub usd: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PricingMode {
-    Reported,
-    Local,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PriceSpec {
-    pub mode: PricingMode,
-    #[serde(default)]
-    pub reported_field: Option<String>,
-    #[serde(default)]
-    pub token_rates: Option<TokenRates>,
-    #[serde(default)]
-    pub metric_rates: Vec<MetricRate>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum BillingStatus {
-    Charged,
-    Zero,
-    Unpriced,
-    Pending,
-}
-
-#[derive(Clone, Debug)]
-pub struct PriceResult {
-    pub cost_ticks: Option<i64>,
-    pub status: BillingStatus,
-    pub quality: Option<AccountingQuality>,
-    pub raw_cost: Option<String>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Rational {
     n: i128,
@@ -175,9 +109,6 @@ pub struct Rational {
 }
 
 impl Rational {
-    fn zero() -> Self {
-        Self { n: 0, d: 1 }
-    }
     fn new(n: i128, d: i128) -> Result<Self, UsageError> {
         if d <= 0 {
             return Err(UsageError::InvalidNumber("denominator".into()));
@@ -208,23 +139,6 @@ impl Rational {
                 .checked_mul(rhs.d)
                 .ok_or(UsageError::Overflow)?,
         )
-    }
-    fn mul(self, rhs: Self) -> Result<Self, UsageError> {
-        let a = gcd(self.n, rhs.d);
-        let b = gcd(rhs.n, self.d);
-        Self::new(
-            (self.n / a)
-                .checked_mul(rhs.n / b)
-                .ok_or(UsageError::Overflow)?,
-            (self.d / b)
-                .checked_mul(rhs.d / a)
-                .ok_or(UsageError::Overflow)?,
-        )
-    }
-    fn ceil(&self) -> Result<i128, UsageError> {
-        (self.n / self.d)
-            .checked_add(i128::from(self.n % self.d != 0))
-            .ok_or(UsageError::Overflow)
     }
 }
 
@@ -375,237 +289,6 @@ fn parse_flat_breakdown(root: &Map<String, Value>) -> Result<TokenBreakdown, Usa
         return Err(UsageError::InvalidBreakdown("invariants".into()));
     }
     Ok(b)
-}
-
-pub fn metric_value<'a>(detail: &'a Map<String, Value>, metric: &str) -> Option<&'a Value> {
-    if let Some(v) = detail.get(metric) {
-        return Some(v);
-    }
-    if let Some((section, key)) = metric.split_once('.') {
-        return detail.get(section)?.get(key);
-    }
-    detail.get("tool_usage_details")?.get(metric)
-}
-
-fn decimal_rate(text: &str) -> Result<i128, UsageError> {
-    Ok(decimal_ticks(text)? as i128)
-}
-
-fn add_metric(
-    total: Rational,
-    detail: &Map<String, Value>,
-    rate: &MetricRate,
-) -> Result<Rational, UsageError> {
-    if rate.per <= 0 {
-        return Err(UsageError::InvalidNumber("metric per".into()));
-    }
-    if decimal_rate(&rate.usd)? == 0 {
-        return Ok(total);
-    }
-    let value = metric_value(detail, &rate.metric)
-        .ok_or_else(|| UsageError::MissingMetric(rate.metric.clone()))?;
-    let quantity = parse_decimal(value)?;
-    let unit = Rational::new(decimal_rate(&rate.usd)?, rate.per as i128)?;
-    total.add(quantity.mul(unit)?)
-}
-
-/// Price one complete execution. `Pending` means a finite key must be held
-/// until a reconciliation record supplies an authoritative amount.
-pub fn price_execution(detail: &Value, spec: &PriceSpec) -> Result<PriceResult, UsageError> {
-    let root = detail.as_object().ok_or(UsageError::NotObject)?;
-    match spec.mode {
-        PricingMode::Reported => {
-            let key = spec
-                .reported_field
-                .as_deref()
-                .ok_or(UsageError::MissingReportedCost)?;
-            let value = root
-                .get(key)
-                .or_else(|| {
-                    root.get("cost_details")
-                        .and_then(Value::as_object)
-                        .and_then(|m| m.get(key))
-                })
-                .ok_or(UsageError::MissingReportedCost)?;
-            if key == "cost_in_usd_ticks" {
-                let raw = parse_decimal(value)?;
-                if raw.d != 1 {
-                    return Err(UsageError::InvalidReportedCost);
-                }
-                let ticks = raw.mul(Rational::new(1, 100)?)?.ceil()?;
-                let ticks = i64::try_from(ticks).map_err(|_| UsageError::Overflow)?;
-                return Ok(PriceResult {
-                    cost_ticks: Some(ticks),
-                    status: if ticks == 0 {
-                        BillingStatus::Zero
-                    } else {
-                        BillingStatus::Charged
-                    },
-                    quality: None,
-                    raw_cost: Some(value.to_string()),
-                });
-            }
-            let raw = parse_decimal(value)?;
-            let ticks = raw.mul(Rational::new(USD_TICK_SCALE, 1)?)?.ceil()?;
-            let ticks = i64::try_from(ticks).map_err(|_| UsageError::Overflow)?;
-            Ok(PriceResult {
-                cost_ticks: Some(ticks),
-                status: if ticks == 0 {
-                    BillingStatus::Zero
-                } else {
-                    BillingStatus::Charged
-                },
-                quality: None,
-                raw_cost: Some(value.to_string()),
-            })
-        }
-        PricingMode::Local => {
-            let rates = spec
-                .token_rates
-                .as_ref()
-                .ok_or_else(|| UsageError::InvalidNumber("token_rates".into()))?;
-            let rate_texts = [
-                &rates.input_uncached,
-                &rates.input_cache_read,
-                &rates.input_cache_write,
-                &rates.output_non_reasoning,
-                &rates.output_reasoning,
-                &rates.unclassified,
-            ];
-            let mut rate_ticks = [0i128; 6];
-            for (i, text) in rate_texts.into_iter().enumerate() {
-                rate_ticks[i] = decimal_rate(text)?;
-            }
-            let any_token_rate = rate_ticks.iter().any(|x| *x != 0);
-            let breakdown = if any_token_rate {
-                parse_token_breakdown(detail)?
-            } else {
-                parse_token_breakdown(detail).ok().flatten()
-            };
-            if any_token_rate
-                && breakdown
-                    .as_ref()
-                    .is_none_or(|b| b.quality == AccountingQuality::Inconsistent)
-            {
-                return Ok(PriceResult {
-                    cost_ticks: None,
-                    status: BillingStatus::Pending,
-                    quality: breakdown.map(|b| b.quality),
-                    raw_cost: None,
-                });
-            }
-            let mut total = Rational::zero();
-            if let Some(b) = breakdown.as_ref() {
-                let counts = [
-                    b.input.uncached_tokens,
-                    b.input.cache_read_tokens,
-                    b.input.cache_write_tokens,
-                    b.output.non_reasoning_tokens,
-                    b.output.reasoning_tokens,
-                    b.unclassified_tokens,
-                ];
-                for (count, rate) in counts.into_iter().zip(rate_ticks) {
-                    if count < 0 {
-                        return Err(UsageError::Negative);
-                    }
-                    total = total.add(Rational::new(
-                        (count as i128)
-                            .checked_mul(rate)
-                            .ok_or(UsageError::Overflow)?,
-                        1_000_000,
-                    )?)?;
-                }
-            }
-            for metric in &spec.metric_rates {
-                match add_metric(total.clone(), root, metric) {
-                    Ok(next) => total = next,
-                    Err(UsageError::MissingMetric(_)) => {
-                        return Ok(PriceResult {
-                            cost_ticks: None,
-                            status: BillingStatus::Pending,
-                            quality: breakdown.map(|b| b.quality),
-                            raw_cost: None,
-                        });
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            let ticks = total.ceil()?;
-            let ticks = i64::try_from(ticks).map_err(|_| UsageError::Overflow)?;
-            Ok(PriceResult {
-                cost_ticks: Some(ticks),
-                status: if ticks == 0 {
-                    BillingStatus::Zero
-                } else {
-                    BillingStatus::Charged
-                },
-                quality: breakdown.map(|b| b.quality),
-                raw_cost: None,
-            })
-        }
-    }
-}
-
-pub fn decimal_ticks(text: &str) -> Result<i64, UsageError> {
-    if text.is_empty()
-        || text.bytes().any(|c| !c.is_ascii_digit() && c != b'.')
-        || text.starts_with('.')
-        || text.ends_with('.')
-        || text.split('.').count() > 2
-        || text.split('.').nth(1).is_some_and(|s| s.len() > 8)
-    {
-        return Err(UsageError::InvalidNumber(text.into()));
-    }
-    let n = parse_decimal_text(text)?
-        .mul(Rational::new(USD_TICK_SCALE, 1)?)?
-        .ceil()?;
-    i64::try_from(n).map_err(|_| UsageError::Overflow)
-}
-
-pub fn ticks_decimal(ticks: i64) -> String {
-    let sign = if ticks < 0 { "-" } else { "" };
-    let absolute = ticks.unsigned_abs();
-    format!(
-        "{sign}{}.{:08}",
-        absolute / USD_TICK_SCALE as u64,
-        absolute % USD_TICK_SCALE as u64
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn canonical_accounting_does_not_double_count_cache() {
-        let d: Value = serde_json::json!({"token_breakdown":{"schema_version":2,"quality":"complete","total_tokens":160,"input":{"total_tokens":120,"uncached_tokens":100,"cache_read_tokens":20,"cache_write_tokens":0},"output":{"total_tokens":40,"non_reasoning_tokens":40,"reasoning_tokens":0},"unclassified_tokens":0}});
-        let p = PriceSpec {
-            mode: PricingMode::Local,
-            reported_field: None,
-            token_rates: Some(TokenRates {
-                input_uncached: "1".into(),
-                input_cache_read: "0.1".into(),
-                input_cache_write: "0".into(),
-                output_non_reasoning: "2".into(),
-                output_reasoning: "0".into(),
-                unclassified: "0".into(),
-            }),
-            metric_rates: vec![],
-        };
-        let cost = price_execution(&d, &p).unwrap();
-        assert_eq!(cost.cost_ticks, Some(18_200));
-        assert_eq!(ticks_decimal(cost.cost_ticks.unwrap()), "0.00018200");
-    }
-    #[test]
-    fn xai_ticks_round_up_to_internal_tick() {
-        let d = serde_json::json!({"cost_in_usd_ticks":101});
-        let p = PriceSpec {
-            mode: PricingMode::Reported,
-            reported_field: Some("cost_in_usd_ticks".into()),
-            token_rates: None,
-            metric_rates: vec![],
-        };
-        assert_eq!(price_execution(&d, &p).unwrap().cost_ticks, Some(2));
-    }
 }
 
 fn int_at(value: &Value, path: &[&str]) -> Option<i64> {

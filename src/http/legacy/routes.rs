@@ -101,7 +101,9 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
         if method == Method::GET {
             let layout = match Config::project_v8_layout(&snapshot.bytes, &config_key_path(&path)) {
                 Ok(layout) => layout,
-                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "invalid_config", None),
+                Err(_) => {
+                    return json_error(StatusCode::INTERNAL_SERVER_ERROR, "invalid_config", None);
+                }
             };
             let (projected, server_id) = match Config::project_server_id(
                 &layout,
@@ -411,10 +413,7 @@ async fn edit(
     })
     .await
     .map_err(|error| ConfigWriteError::Io(std::io::Error::other(error.to_string())))??;
-    state
-        .operations
-        .commit_config(Some(expected), bytes)
-        .await
+    state.operations.commit_config(Some(expected), bytes).await
 }
 
 fn config_key_path(path: &str) -> Vec<String> {
@@ -427,7 +426,6 @@ fn config_key_path(path: &str) -> Vec<String> {
     }
     suffix.split('/').map(percent_decode).collect()
 }
-
 
 fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
@@ -818,7 +816,6 @@ pub(super) fn is_builtin_route(path: &str, method: &str) -> bool {
         _ => is_config_path(path),
     };
     config_route
-        || path.starts_with("/v8/management/oxyproxy/")
         || Method::from_bytes(method.as_bytes())
             .ok()
             .is_some_and(|method| operation_for(path, &method).is_some())

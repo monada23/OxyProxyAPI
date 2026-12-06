@@ -302,7 +302,15 @@ async fn grouped_config_routes_match_source_and_preserve_persisted_stream() {
             .header("content-type", "application/json");
         if let Some(current) = case["if_match_current"].as_bool() {
             let etag = if current {
-                format!("\"{}\"", app.config_manager.as_ref().unwrap().snapshot().unwrap().etag)
+                format!(
+                    "\"{}\"",
+                    app.config_manager
+                        .as_ref()
+                        .unwrap()
+                        .snapshot()
+                        .unwrap()
+                        .etag
+                )
             } else {
                 "\"stale\"".to_owned()
             };
@@ -311,7 +319,8 @@ async fn grouped_config_routes_match_source_and_preserve_persisted_stream() {
         let response = router
             .clone()
             .oneshot(
-                request.body(Body::from(
+                request
+                    .body(Body::from(
                         case["request_text"].as_str().unwrap().to_owned(),
                     ))
                     .unwrap(),
@@ -338,11 +347,17 @@ async fn grouped_config_routes_match_source_and_preserve_persisted_stream() {
         let persisted = std::fs::read(temp.path().join("config.yaml")).unwrap();
         let mut persisted_value = Config::document_value(&persisted).unwrap();
         if let Some(previous_id) = previous_id {
-            let id = uuid::Uuid::parse_str(persisted_value["server"]["server-id"].as_str().unwrap()).unwrap();
+            let id =
+                uuid::Uuid::parse_str(persisted_value["server"]["server-id"].as_str().unwrap())
+                    .unwrap();
             assert!(!id.is_nil(), "persisted case {index}");
             assert_eq!(id.get_version_num(), 4, "persisted case {index}");
-            assert_ne!(persisted_value["server"]["server-id"], previous_id, "persisted case {index}");
-            persisted_value["server"]["server-id"] = case["persisted"]["server"]["server-id"].clone();
+            assert_ne!(
+                persisted_value["server"]["server-id"], previous_id,
+                "persisted case {index}"
+            );
+            persisted_value["server"]["server-id"] =
+                case["persisted"]["server"]["server-id"].clone();
         }
         assert_eq!(persisted_value, case["persisted"], "persisted case {index}");
         assert_eq!(
@@ -377,7 +392,10 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
         ("/v0/management/usage-statistics-enabled", json!(false)),
         ("/v0/management/proxy-url", json!("")),
         ("/v0/management/quota-exceeded/switch-project", json!(false)),
-        ("/v0/management/quota-exceeded/switch-preview-model", json!(false)),
+        (
+            "/v0/management/quota-exceeded/switch-preview-model",
+            json!(false),
+        ),
         ("/v0/management/request-log", json!(false)),
         ("/v0/management/ws-auth", json!(false)),
         ("/v0/management/request-retry", json!(0)),
@@ -386,10 +404,8 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
         ("/v0/management/force-model-prefix", json!(false)),
         ("/v0/management/routing/strategy", json!("")),
     ];
-    let (router, app, temp) = authenticated_config_server(
-        oracle["initial_yaml"].as_str().unwrap().as_bytes(),
-    )
-    .await;
+    let (router, app, temp) =
+        authenticated_config_server(oracle["initial_yaml"].as_str().unwrap().as_bytes()).await;
     let file = temp.path().join("config.yaml");
     let initial = std::fs::read(&file).unwrap();
     let response = router
@@ -420,17 +436,23 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
             method => method,
         };
         let before = std::fs::read(&file).unwrap();
-        let (status, body, headers) = management_config_request(
-            &router,
-            method,
-            path,
-            &case["request"].to_string(),
-            None,
-        )
-        .await;
-        assert_eq!(status.as_u16(), case["status"].as_u64().unwrap() as u16, "{method} {path}");
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), case["response"], "{method} {path}");
-        assert_eq!(headers["content-type"], case["content_type"].as_str().unwrap());
+        let (status, body, headers) =
+            management_config_request(&router, method, path, &case["request"].to_string(), None)
+                .await;
+        assert_eq!(
+            status.as_u16(),
+            case["status"].as_u64().unwrap() as u16,
+            "{method} {path}"
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            case["response"],
+            "{method} {path}"
+        );
+        assert_eq!(
+            headers["content-type"],
+            case["content_type"].as_str().unwrap()
+        );
         assert!(!headers.contains_key("etag"), "{method} {path}");
         let persisted = std::fs::read(&file).unwrap();
         if !status.is_success() || method == "GET" {
@@ -442,47 +464,85 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
                 .filter(|next| next["method"] == "GET" && next["path"] == case["path"])
                 .and_then(|next| next["response"].as_object()?.values().next())
                 .unwrap_or(&case["request"]["value"]);
-            let key = path.strip_prefix("/v0/management/").unwrap().replace('/', ".");
+            let key = path
+                .strip_prefix("/v0/management/")
+                .unwrap()
+                .replace('/', ".");
             let document = Config::document_value(&persisted).unwrap();
-            assert_eq!(document.pointer(path.strip_prefix("/v0/management").unwrap()), Some(expected), "persisted PATCH {path}");
-            let runtime_expected = if path.ends_with("/max-retry-credentials") && expected.as_i64().is_some_and(|value| value < 0) {
+            assert_eq!(
+                document.pointer(path.strip_prefix("/v0/management").unwrap()),
+                Some(expected),
+                "persisted PATCH {path}"
+            );
+            let runtime_expected = if path.ends_with("/max-retry-credentials")
+                && expected.as_i64().is_some_and(|value| value < 0)
+            {
                 json!(0)
             } else {
                 expected.clone()
             };
-            assert_eq!(app.config.read().unwrap().get(&key), Some(&runtime_expected), "runtime PATCH {path}");
+            assert_eq!(
+                app.config.read().unwrap().get(&key),
+                Some(&runtime_expected),
+                "runtime PATCH {path}"
+            );
         }
     }
     assert_eq!(exercised.len(), scalar_paths.len());
 
     for (path, zero) in scalar_paths {
-        for invalid in [json!({"ignored":true}), json!({"value":null}), json!({"value":{}})] {
+        for invalid in [
+            json!({"ignored":true}),
+            json!({"value":null}),
+            json!({"value":{}}),
+        ] {
             let before = app.config_manager.as_ref().unwrap().snapshot().unwrap();
-            let (status, body, _) = management_config_request(
-                &router, "PATCH", path, &invalid.to_string(), None,
-            )
-            .await;
+            let (status, body, _) =
+                management_config_request(&router, "PATCH", path, &invalid.to_string(), None).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "PATCH {path}: {invalid}");
-            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"error":"invalid body"}));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({"error":"invalid body"})
+            );
             let after = app.config_manager.as_ref().unwrap().snapshot().unwrap();
             assert_eq!(after.bytes, before.bytes, "PATCH {path}: {invalid}");
             assert_eq!(after.etag, before.etag, "PATCH {path}: {invalid}");
         }
         let (status, body, _) = management_config_request(
-            &router, "PATCH", path, &json!({"value":zero,"ignored":true}).to_string(), None,
+            &router,
+            "PATCH",
+            path,
+            &json!({"value":zero,"ignored":true}).to_string(),
+            None,
         )
         .await;
         assert_eq!(status, StatusCode::OK, "PATCH {path}");
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"status":"ok"}));
-        let key = path.strip_prefix("/v0/management/").unwrap().replace('/', ".");
-        let expected = if path.ends_with("/routing/strategy") { json!("round-robin") } else { zero };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"status":"ok"})
+        );
+        let key = path
+            .strip_prefix("/v0/management/")
+            .unwrap()
+            .replace('/', ".");
+        let expected = if path.ends_with("/routing/strategy") {
+            json!("round-robin")
+        } else {
+            zero
+        };
         let snapshot = app.config_manager.as_ref().unwrap().snapshot().unwrap();
-        assert_eq!(snapshot.config.get(&key), Some(&expected), "persisted PATCH {path}");
-        assert_eq!(app.config.read().unwrap().get(&key), Some(&expected), "runtime PATCH {path}");
-        let (status, _, headers) = management_config_request(
-            &router, "GET", "/v8/management/config", "", None,
-        )
-        .await;
+        assert_eq!(
+            snapshot.config.get(&key),
+            Some(&expected),
+            "persisted PATCH {path}"
+        );
+        assert_eq!(
+            app.config.read().unwrap().get(&key),
+            Some(&expected),
+            "runtime PATCH {path}"
+        );
+        let (status, _, headers) =
+            management_config_request(&router, "GET", "/v8/management/config", "", None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers["etag"], format!("\"{}\"", snapshot.etag));
         assert_eq!(std::fs::read(&file).unwrap(), snapshot.bytes.as_ref());
@@ -497,10 +557,8 @@ async fn v0_config_yaml_put_replaces_stream_and_get_returns_exact_persisted_byte
     let (router, app, temp) = authenticated_config_server(initial.as_bytes()).await;
     let manager = app.config_manager.as_ref().unwrap();
     let before = manager.snapshot().unwrap();
-    let (status, body, headers) = management_config_request(
-        &router, "GET", "/v0/management/config.yaml", "", None,
-    )
-    .await;
+    let (status, body, headers) =
+        management_config_request(&router, "GET", "/v0/management/config.yaml", "", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, initial.as_bytes());
     assert_eq!(headers["content-type"], "application/yaml; charset=utf-8");
@@ -510,32 +568,44 @@ async fn v0_config_yaml_put_replaces_stream_and_get_returns_exact_persisted_byte
 
     // Unlike v8, the pinned v0 YAML endpoint does not apply If-Match fencing.
     let (status, body, headers) = management_config_request(
-        &router, "PUT", "/v0/management/config.yaml", replacement, Some("\"stale\""),
+        &router,
+        "PUT",
+        "/v0/management/config.yaml",
+        replacement,
+        Some("\"stale\""),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"ok":true,"changed":["config"]}));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"ok":true,"changed":["config"]})
+    );
     assert!(!headers.contains_key("etag"));
     let after = manager.snapshot().unwrap();
     assert_ne!(after.etag, before.etag);
-    assert_eq!(std::fs::read(temp.path().join("config.yaml")).unwrap(), replacement.as_bytes());
+    assert_eq!(
+        std::fs::read(temp.path().join("config.yaml")).unwrap(),
+        replacement.as_bytes()
+    );
     assert_eq!(after.bytes.as_ref(), replacement.as_bytes());
     assert_eq!(app.config.read().unwrap().get("debug"), Some(&json!(true)));
-    assert_eq!(app.config.read().unwrap().get("request-retry"), Some(&json!(6)));
+    assert_eq!(
+        app.config.read().unwrap().get("request-retry"),
+        Some(&json!(6))
+    );
 
-    let (status, body, headers) = management_config_request(
-        &router, "GET", "/v0/management/config.yaml", "", None,
-    )
-    .await;
+    let (status, body, headers) =
+        management_config_request(&router, "GET", "/v0/management/config.yaml", "", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, replacement.as_bytes());
     assert_eq!(headers["cache-control"], "no-store");
-    let (status, body, headers) = management_config_request(
-        &router, "GET", "/v0/management/debug", "", None,
-    )
-    .await;
+    let (status, body, headers) =
+        management_config_request(&router, "GET", "/v0/management/debug", "", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"debug":true}));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"debug":true})
+    );
     assert!(!headers.contains_key("etag"));
     assert_eq!(manager.snapshot().unwrap().bytes, after.bytes);
     app.shutdown().await.unwrap();
@@ -552,46 +622,96 @@ async fn v8_config_wildcard_delete_preserves_siblings_stream_and_exact_byte_fenc
     let old_etag = format!("\"{}\"", before.etag);
     let path = "/v8/management/config/plugins/configs/fixture/config/obsolete/only";
     let (status, body, headers) = management_config_request(
-        &router, "DELETE", path, "ignored, not JSON", Some(&old_etag),
+        &router,
+        "DELETE",
+        path,
+        "ignored, not JSON",
+        Some(&old_etag),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({
-        "status":"ok", "config-version":8, "server-id":"11111111-1111-4111-8111-111111111111",
-    }));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({
+            "status":"ok", "config-version":8, "server-id":"11111111-1111-4111-8111-111111111111",
+        })
+    );
     let first = manager.snapshot().unwrap();
     let current_etag = format!("\"{}\"", first.etag);
     assert_ne!(current_etag, old_etag);
     assert_eq!(headers["etag"], current_etag);
-    assert_eq!(headers["x-cpa-server-id"], "11111111-1111-4111-8111-111111111111");
-    assert_eq!(Config::document_value(&first.bytes).unwrap()["plugins"]["configs"]["fixture"]["config"], json!({
-        "keep":{"name":"kept"}, "empty":{},
-    }));
+    assert_eq!(
+        headers["x-cpa-server-id"],
+        "11111111-1111-4111-8111-111111111111"
+    );
+    assert_eq!(
+        Config::document_value(&first.bytes).unwrap()["plugins"]["configs"]["fixture"]["config"],
+        json!({
+            "keep":{"name":"kept"}, "empty":{},
+        })
+    );
     assert!(first.bytes.ends_with(suffix.as_bytes()));
     let text = std::str::from_utf8(&first.bytes).unwrap();
     assert!(text.contains("# retained Ω"));
     assert!(text.contains("# sibling Ω"));
-    assert_eq!(app.config.read().unwrap().get("plugins.configs.fixture.config.obsolete"), None);
+    assert_eq!(
+        app.config
+            .read()
+            .unwrap()
+            .get("plugins.configs.fixture.config.obsolete"),
+        None
+    );
 
     for (path, etag, expected_status, error) in [
-        (path, Some(old_etag.as_str()), StatusCode::PRECONDITION_FAILED, "precondition_failed"),
-        (path, Some(current_etag.as_str()), StatusCode::NOT_FOUND, "not_found"),
-        ("/v8/management/config/plugins/configs/fixture/config/empty/missing", None, StatusCode::NOT_FOUND, "not_found"),
-        ("/v8/management/config/access/api-keys/0", None, StatusCode::NOT_FOUND, "not_found"),
-        ("/v8/management/config", None, StatusCode::BAD_REQUEST, "cannot_delete_config"),
+        (
+            path,
+            Some(old_etag.as_str()),
+            StatusCode::PRECONDITION_FAILED,
+            "precondition_failed",
+        ),
+        (
+            path,
+            Some(current_etag.as_str()),
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "/v8/management/config/plugins/configs/fixture/config/empty/missing",
+            None,
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "/v8/management/config/access/api-keys/0",
+            None,
+            StatusCode::NOT_FOUND,
+            "not_found",
+        ),
+        (
+            "/v8/management/config",
+            None,
+            StatusCode::BAD_REQUEST,
+            "cannot_delete_config",
+        ),
     ] {
-        let (status, body, headers) = management_config_request(
-            &router, "DELETE", path, "", etag,
-        )
-        .await;
+        let (status, body, headers) =
+            management_config_request(&router, "DELETE", path, "", etag).await;
         assert_eq!(status, expected_status, "DELETE {path}");
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"error":error}), "DELETE {path}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":error}),
+            "DELETE {path}"
+        );
         if expected_status == StatusCode::PRECONDITION_FAILED {
             assert_eq!(headers["etag"], current_etag);
         } else {
             assert!(!headers.contains_key("etag"), "DELETE {path}");
         }
-        assert_eq!(std::fs::read(&file).unwrap(), first.bytes.as_ref(), "DELETE {path}");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            first.bytes.as_ref(),
+            "DELETE {path}"
+        );
     }
 
     // A comment-only external save still fences a stale client with the exact-byte ETag.
@@ -600,31 +720,44 @@ async fn v8_config_wildcard_delete_preserves_siblings_stream_and_exact_byte_fenc
     let external = manager.snapshot().unwrap();
     let external_etag = format!("\"{}\"", external.etag);
     let keep_path = "/v8/management/config/plugins/configs/fixture/config/keep";
-    let (status, body, headers) = management_config_request(
-        &router, "DELETE", keep_path, "", Some(&current_etag),
-    )
-    .await;
+    let (status, body, headers) =
+        management_config_request(&router, "DELETE", keep_path, "", Some(&current_etag)).await;
     assert_eq!(status, StatusCode::PRECONDITION_FAILED);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"error":"precondition_failed"}));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"error":"precondition_failed"})
+    );
     assert_eq!(headers["etag"], external_etag);
     assert_eq!(std::fs::read(&file).unwrap(), externally_saved.as_bytes());
 
-    let (status, body, headers) = management_config_request(
-        &router, "DELETE", keep_path, "", Some(&external_etag),
-    )
-    .await;
+    let (status, body, headers) =
+        management_config_request(&router, "DELETE", keep_path, "", Some(&external_etag)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["status"], "ok");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["status"],
+        "ok"
+    );
     let final_snapshot = manager.snapshot().unwrap();
     assert_eq!(headers["etag"], format!("\"{}\"", final_snapshot.etag));
-    assert_eq!(Config::document_value(&final_snapshot.bytes).unwrap()["plugins"]["configs"]["fixture"]["config"], json!({"empty":{}}));
-    assert_eq!(app.config.read().unwrap().get("plugins.configs.fixture.config"), Some(&json!({"empty":{}})));
+    assert_eq!(
+        Config::document_value(&final_snapshot.bytes).unwrap()["plugins"]["configs"]["fixture"]["config"],
+        json!({"empty":{}})
+    );
+    assert_eq!(
+        app.config
+            .read()
+            .unwrap()
+            .get("plugins.configs.fixture.config"),
+        Some(&json!({"empty":{}}))
+    );
     assert!(final_snapshot.bytes.ends_with(suffix.as_bytes()));
-    assert!(std::str::from_utf8(&final_snapshot.bytes).unwrap().contains("# externally saved Ω"));
-    let (status, _, headers) = management_config_request(
-        &router, "GET", "/v8/management/config", "", None,
-    )
-    .await;
+    assert!(
+        std::str::from_utf8(&final_snapshot.bytes)
+            .unwrap()
+            .contains("# externally saved Ω")
+    );
+    let (status, _, headers) =
+        management_config_request(&router, "GET", "/v8/management/config", "", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["etag"], format!("\"{}\"", final_snapshot.etag));
     assert_eq!(std::fs::read(&file).unwrap(), final_snapshot.bytes.as_ref());
@@ -635,10 +768,14 @@ async fn v8_config_wildcard_delete_preserves_siblings_stream_and_exact_byte_fenc
 async fn legacy_port_is_projected_and_conditionally_deleted_through_authenticated_v8_routes() {
     let oracle: Value = serde_json::from_str(include_str!(
         "fixtures/compat/legacy_config_operations/source_v8.json"
-    )).unwrap();
+    ))
+    .unwrap();
     let source = "# retained Ω\nport: 8317\napi-keys: [old-key]\nopaque: \"left\\Lright\\Nnext\\Pdone\"\n\"opaque\\N\\L\\P\": \"kept Ω\"\nserver: {server-id: 11111111-1111-4111-8111-111111111111}\n---\n# suffix stays byte-for-byte\nopaque: \"second Ω\"\n";
     let parsed: Value = serde_saphyr::from_str(source.split_once("\n---\n").unwrap().0).unwrap();
-    assert_eq!(parsed["opaque"], "left\u{2028}right\u{0085}next\u{2029}done");
+    assert_eq!(
+        parsed["opaque"],
+        "left\u{2028}right\u{0085}next\u{2029}done"
+    );
     assert_eq!(parsed["opaque\u{0085}\u{2028}\u{2029}"], "kept Ω");
     let suffix = "---\n# suffix stays byte-for-byte\nopaque: \"second Ω\"\n";
     let (router, app, temp) = authenticated_config_server(source.as_bytes()).await;
@@ -649,15 +786,33 @@ async fn legacy_port_is_projected_and_conditionally_deleted_through_authenticate
     let path = "/v8/management/config/server/port";
     let (status, body, headers) = management_config_request(&router, "GET", path, "", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), oracle["cases"][0]["persisted"]["server"]["port"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        oracle["cases"][0]["persisted"]["server"]["port"]
+    );
     assert_eq!(headers["etag"], original_etag);
-    assert_eq!(std::fs::read(temp.path().join("config.yaml")).unwrap(), before.bytes.as_ref());
-    assert_eq!(Config::document_value(&before.bytes).unwrap()["port"], oracle["cases"][0]["persisted"]["server"]["port"]);
+    assert_eq!(
+        std::fs::read(temp.path().join("config.yaml")).unwrap(),
+        before.bytes.as_ref()
+    );
+    assert_eq!(
+        Config::document_value(&before.bytes).unwrap()["port"],
+        oracle["cases"][0]["persisted"]["server"]["port"]
+    );
 
-    let (status, body, headers) = management_config_request(&router, "DELETE", path, "", Some(&original_etag)).await;
-    let deletion = oracle["cases"].as_array().unwrap().iter().find(|case| case["method"] == "DELETE" && case["status"] == 200).unwrap();
+    let (status, body, headers) =
+        management_config_request(&router, "DELETE", path, "", Some(&original_etag)).await;
+    let deletion = oracle["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["method"] == "DELETE" && case["status"] == 200)
+        .unwrap();
     assert_eq!(status.as_u16(), deletion["status"].as_u64().unwrap() as u16);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), deletion["response"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        deletion["response"]
+    );
     let saved = manager.snapshot().unwrap();
     let saved_etag = format!("\"{}\"", saved.etag);
     assert_eq!(headers["etag"], saved_etag);
@@ -669,12 +824,19 @@ async fn legacy_port_is_projected_and_conditionally_deleted_through_authenticate
     });
     expected["server"].as_object_mut().unwrap().remove("port");
     assert_eq!(Config::document_value(&saved.bytes).unwrap(), expected);
-    assert!(std::str::from_utf8(&saved.bytes).unwrap().contains("# retained Ω"));
+    assert!(
+        std::str::from_utf8(&saved.bytes)
+            .unwrap()
+            .contains("# retained Ω")
+    );
     let saved_text = std::str::from_utf8(&saved.bytes).unwrap();
     assert!(saved_text.contains("# \"opaque\": \"left\\u2028right\\u0085next\\u2029done\"\n"));
     assert!(saved_text.contains("# \"opaque\\u0085\\u2028\\u2029\": \"kept Ω\"\n"));
     assert!(saved.bytes.ends_with(suffix.as_bytes()));
-    assert_eq!(std::fs::read(temp.path().join("config.yaml")).unwrap(), saved.bytes.as_ref());
+    assert_eq!(
+        std::fs::read(temp.path().join("config.yaml")).unwrap(),
+        saved.bytes.as_ref()
+    );
     app.shutdown().await.unwrap();
 }
 
@@ -690,10 +852,8 @@ async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management(
         let before = manager.snapshot().unwrap();
         assert_eq!(before.bytes.as_ref(), initial.as_bytes());
         let mut etag = format!("\"{}\"", before.etag);
-        let (status, body, headers) = management_config_request(
-            &router, "GET", "/v8/management/config.yaml", "", None,
-        )
-        .await;
+        let (status, body, headers) =
+            management_config_request(&router, "GET", "/v8/management/config.yaml", "", None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers["content-type"], "application/yaml; charset=utf-8");
         assert_eq!(headers["cache-control"], "no-store");
@@ -733,40 +893,54 @@ async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management(
             } else {
                 expected["routing"].to_string()
             };
-            let (status, body, headers) = management_config_request(
-                &router, method, path, &update, Some(&etag),
-            )
-            .await;
+            let (status, body, headers) =
+                management_config_request(&router, method, path, &update, Some(&etag)).await;
             assert_eq!(
                 status,
                 StatusCode::OK,
                 "{method} {path} with sections {empty_sections:?}: {}",
                 String::from_utf8_lossy(&body)
             );
-            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({
-                "status":"ok", "config-version":8, "server-id":server_id,
-            }));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({
+                    "status":"ok", "config-version":8, "server-id":server_id,
+                })
+            );
             assert_eq!(headers["x-cpa-server-id"], server_id.as_str());
             let saved = manager.snapshot().unwrap();
             let saved_etag = format!("\"{}\"", saved.etag);
             assert_ne!(saved_etag, etag);
             assert_eq!(headers["etag"], saved_etag);
             assert_eq!(std::fs::read(&file).unwrap(), saved.bytes.as_ref());
-            let persisted: Value = serde_saphyr::from_str(std::str::from_utf8(&saved.bytes).unwrap()).unwrap();
+            let persisted: Value =
+                serde_saphyr::from_str(std::str::from_utf8(&saved.bytes).unwrap()).unwrap();
             assert_eq!(persisted, expected);
-            assert_eq!(app.config.read().unwrap().get("routing.strategy"), Some(&json!(strategy)));
-            assert_eq!(app.config.read().unwrap().get("host"), Some(&json!("127.0.0.1")));
-            assert_eq!(app.config.read().unwrap().get("auth-dir"), Some(&json!("auth")));
-            assert_eq!(app.config.read().unwrap().get("api-keys"), Some(&json!(["bootstrap-client"])));
+            assert_eq!(
+                app.config.read().unwrap().get("routing.strategy"),
+                Some(&json!(strategy))
+            );
+            assert_eq!(
+                app.config.read().unwrap().get("host"),
+                Some(&json!("127.0.0.1"))
+            );
+            assert_eq!(
+                app.config.read().unwrap().get("auth-dir"),
+                Some(&json!("auth"))
+            );
+            assert_eq!(
+                app.config.read().unwrap().get("api-keys"),
+                Some(&json!(["bootstrap-client"]))
+            );
 
-            let (status, body, headers) = management_config_request(
-                &router, "GET", "/v8/management/config.yaml", "", None,
-            )
-            .await;
+            let (status, body, headers) =
+                management_config_request(&router, "GET", "/v8/management/config.yaml", "", None)
+                    .await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(headers["etag"], saved_etag);
             assert_eq!(headers["x-cpa-server-id"], server_id.as_str());
-            let published: Value = serde_saphyr::from_str(std::str::from_utf8(&body).unwrap()).unwrap();
+            let published: Value =
+                serde_saphyr::from_str(std::str::from_utf8(&body).unwrap()).unwrap();
             assert_eq!(published, expected);
             assert_eq!(manager.snapshot().unwrap().bytes, saved.bytes);
             assert_eq!(std::fs::read(&file).unwrap(), saved.bytes.as_ref());
@@ -779,10 +953,19 @@ async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management(
 #[test]
 fn v8_projection_preserves_positive_pinned_upload_values_and_encodings() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    let oracle: Value = serde_json::from_str(include_str!("fixtures/compat/config/upload.json")).unwrap();
+    let oracle: Value =
+        serde_json::from_str(include_str!("fixtures/compat/config/upload.json")).unwrap();
     for case in oracle["cases"].as_array().unwrap().iter().filter(|case| {
         let name = case["name"].as_str().unwrap();
-        case["prepare_ok"] == true && ["legacy/", "different leaf conflict/", "suffix/", "alias ID keys/"].iter().any(|prefix| name.starts_with(prefix))
+        case["prepare_ok"] == true
+            && [
+                "legacy/",
+                "different leaf conflict/",
+                "suffix/",
+                "alias ID keys/",
+            ]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
     }) {
         let bytes = STANDARD.decode(case["prepared"].as_str().unwrap()).unwrap();
         let source = Config::document_value(&bytes).unwrap();
@@ -793,13 +976,25 @@ fn v8_projection_preserves_positive_pinned_upload_values_and_encodings() {
             assert_eq!(&view["server"]["port"], port, "{}", case["name"]);
         }
         if source.get("remote-management").is_some() || source.get("management").is_some() {
-            let mut expected = source["remote-management"].as_object().cloned().unwrap_or_default();
+            let mut expected = source["remote-management"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
             if let Some(canonical) = source["management"].as_object() {
                 expected.extend(canonical.clone());
             }
-            assert_eq!(view["management"], Value::Object(expected), "{}", case["name"]);
+            assert_eq!(
+                view["management"],
+                Value::Object(expected),
+                "{}",
+                case["name"]
+            );
         }
-        assert_eq!(view["server"]["server-id"], source["server"]["server-id"], "{}", case["name"]);
+        assert_eq!(
+            view["server"]["server-id"], source["server"]["server-id"],
+            "{}",
+            case["name"]
+        );
         assert_eq!(view["config-version"], 8);
         if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
             assert_eq!(projected[..2], bytes[..2]);
@@ -813,75 +1008,92 @@ fn v8_projection_preserves_positive_pinned_upload_values_and_encodings() {
 fn legacy_provider_keys_project_from_the_pinned_v0_yaml_replacement() {
     let oracle: Value = serde_json::from_str(include_str!(
         "fixtures/compat/legacy_config_operations/source_v8.json"
-    )).unwrap();
+    ))
+    .unwrap();
     let case = oracle["cases"].as_array().unwrap().last().unwrap();
     let source = case["request_text"].as_str().unwrap().as_bytes();
     let projected = Config::project_v8_layout(source, &[]).unwrap();
     let view = Config::document_value(&projected).unwrap();
     assert_eq!(view["access"]["api-keys"], case["persisted"]["api-keys"]);
-    assert_eq!(view["api-keys"]["claude"][0]["base-url"], case["persisted"]["claude-api-key"][0]["base-url"]);
-    assert_eq!(view["api-keys"]["claude"][0]["keys"][0]["api-key"], case["persisted"]["claude-api-key"][0]["api-key"]);
     assert_eq!(
-        Config::parse_yaml(&projected).unwrap().get("claude-api-key"),
+        view["api-keys"]["claude"][0]["base-url"],
+        case["persisted"]["claude-api-key"][0]["base-url"]
+    );
+    assert_eq!(
+        view["api-keys"]["claude"][0]["keys"][0]["api-key"],
+        case["persisted"]["claude-api-key"][0]["api-key"]
+    );
+    assert_eq!(
+        Config::parse_yaml(&projected)
+            .unwrap()
+            .get("claude-api-key"),
         Config::parse_yaml(source).unwrap().get("claude-api-key"),
     );
-    assert!(projected.ends_with("---\n# suffix stays byte-for-byte\nopaque: \"second Ω\"\n".as_bytes()));
-    assert!(std::str::from_utf8(&projected).unwrap().contains("# retained Ω"));
+    assert!(
+        projected.ends_with("---\n# suffix stays byte-for-byte\nopaque: \"second Ω\"\n".as_bytes())
+    );
+    assert!(
+        std::str::from_utf8(&projected)
+            .unwrap()
+            .contains("# retained Ω")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn config_key_inventory_reload_keeps_managed_scope_and_quota() {
-    use oxyproxy_api::store::KeyPatch;
+async fn config_key_reload_replaces_public_authentication_without_history() {
     let (router, app, _temp) = test_server().await;
-    let store = app.store.as_ref().unwrap();
-    let now = chrono::Utc::now().timestamp();
-    let original = store
-        .authenticate("old-key", now, false)
-        .await
-        .unwrap()
-        .unwrap();
-    let group = store
-        .create_provider_group("empty".to_owned(), vec![])
-        .await
-        .unwrap();
-    store
-        .patch_key(
-            original.resource.id,
-            KeyPatch {
-                provider_group_id: Some(Some(group.id)),
-                quota_usd: Some("2".to_owned()),
-                ..Default::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
     let (status, body, _) = json_request(
         &router,
         "PUT",
         "/v0/management/api-keys",
-        json!(["old-key", "new-key"]),
+        json!(["new-key"]),
     )
     .await;
     assert_eq!((status, body), (StatusCode::OK, json!({"status":"ok"})));
-    let restored = store
-        .authenticate("old-key", now, false)
+    let redis = Arc::new(oxyproxy_api::runtime::redis_output::RedisOutput::new(
+        app.config.clone(),
+        oxyproxy_api::http::legacy::ManagementAuth::new(Default::default()),
+        oxyproxy_api::runtime::usage_output::UsageOutput::default(),
+    ));
+    let public = oxyproxy_api::runtime::http::router(app.clone(), redis, None, None)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(restored.resource.id, original.resource.id);
-    assert_eq!(restored.resource.provider_group_id, Some(group.id));
-    assert_eq!(restored.resource.quota_usd, "2.00000000");
-    assert_eq!(
-        store
-            .authenticate("new-key", now, false)
-            .await
-            .unwrap()
-            .unwrap()
-            .resource
-            .source,
-        "config"
-    );
+    for (key, expected) in [
+        (Some("old-key"), StatusCode::UNAUTHORIZED),
+        (Some("new-key"), StatusCode::OK),
+        (None, StatusCode::UNAUTHORIZED),
+    ] {
+        let mut request = AxumRequest::get("/v1/models");
+        if let Some(key) = key {
+            request = request.header("authorization", format!("Bearer {key}"));
+        }
+        assert_eq!(
+            public
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status(),
+            expected
+        );
+    }
+    let (status, _, _) = json_request(&router, "PUT", "/v0/management/api-keys", json!([])).await;
+    assert_eq!(status, StatusCode::OK);
+    for key in [None, Some("old-key")] {
+        let mut request = AxumRequest::get("/v1/models");
+        if let Some(key) = key {
+            request = request.header("authorization", format!("Bearer {key}"));
+        }
+        assert_eq!(
+            public
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+    }
     app.shutdown().await.unwrap();
 }
 

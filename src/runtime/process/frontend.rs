@@ -22,7 +22,8 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-const RELEASE: &str = "https://api.github.com/repos/monada23/OxyProxyAPI-WebUI/releases/latest";
+const RELEASE: &str =
+    "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center/releases/latest";
 const FALLBACK: &str = "https://cpamc.router-for.me/";
 const MAX: usize = 50 << 20;
 pub struct Frontend {
@@ -219,8 +220,7 @@ impl Frontend {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let release = release_url(repo);
-        self.sync_asset(&config, &release, release_fallback(&release))
-            .await;
+        self.sync_asset(&config, &release, Some(FALLBACK)).await;
     }
     async fn sync_asset(&self, config: &Config, release_url: &str, fallback: Option<&str>) {
         let mut last = self.sync.lock().await;
@@ -414,21 +414,6 @@ fn disabled(config: &Config) -> bool {
             .value
             .pointer("/remote-management/disable-control-panel")
             == Some(&Value::Bool(true))
-}
-fn release_fallback(release: &str) -> Option<&'static str> {
-    let endpoint = release
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(release)
-        .trim_end_matches('/');
-    let endpoint = endpoint
-        .strip_prefix("https://")
-        .or_else(|| endpoint.strip_prefix("http://"))
-        .unwrap_or(endpoint);
-    let default = RELEASE
-        .strip_prefix("https://")
-        .expect("HTTPS release default");
-    (!endpoint.eq_ignore_ascii_case(default)).then_some(FALLBACK)
 }
 
 pub fn release_url(repo: &str) -> String {

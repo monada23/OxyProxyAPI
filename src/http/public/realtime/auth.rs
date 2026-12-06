@@ -16,7 +16,7 @@ impl Authenticated {
     pub fn access(&self) -> CallAccess<'_> {
         match &self.secret {
             Some(secret) => CallAccess::ClientSecret { principal: &secret.principal },
-            None => CallAccess::Owner { principal: &self.public.caller_scope, provider: "" },
+            None => CallAccess::Owner { principal: &self.public.caller_scope, provider: &self.public.access.provider },
         }
     }
 }
@@ -48,7 +48,7 @@ pub(super) async fn authenticate(state: &Arc<RealtimeState>, mut request: Reques
     let public = read_request(&state.public, request).await.map_err(|failure| {
         if failure.authentication && !live { error(failure.status, &failure.message, "authentication_error", "invalid_api_key") } else { failure.response("openai") }
     })?;
-    if secret.as_ref().is_some_and(|secret| secret.issuer_principal != public.caller_scope.as_ref()) {
+    if secret.as_ref().is_some_and(|secret| secret.issuer_principal != public.caller_scope.as_ref() || secret.issuer_provider != public.access.provider.as_ref()) {
         return Err(error(StatusCode::FORBIDDEN, "Realtime client secret owner changed; reconnect", "invalid_request_error", "realtime_client_secret_scope_mismatch"));
     }
     Ok(Authenticated { public, secret })
@@ -77,7 +77,7 @@ pub(super) async fn create(State(state): State<Arc<RealtimeState>>, request: Req
     if object.get("model").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) { object.insert("model".into(), json!("gpt-realtime")); }
     let mut upstream = session.clone();
     upstream["model"] = json!(selection_model(session["model"].as_str().unwrap_or("")));
-    let (token, authorization) = match state.secrets.create(upstream, lifetime, public.caller_scope.to_string(), String::new(), Utc::now()) {
+    let (token, authorization) = match state.secrets.create(upstream, lifetime, public.caller_scope.to_string(), public.access.provider.to_string(), Utc::now()) {
         Ok(value) => value,
         Err(crate::runtime::RuntimeError::Storage(message)) if message == "Realtime client secret capacity exhausted" => {
             let mut response = error(StatusCode::TOO_MANY_REQUESTS, &message, "rate_limit_error", "realtime_client_secret_capacity_exhausted");

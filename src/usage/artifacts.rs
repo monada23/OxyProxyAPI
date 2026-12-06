@@ -467,7 +467,8 @@ pub fn normalize_detail(detail: &Value, provider: &str, executor: &str) -> Value
     if detail
         .get("token_breakdown")
         .or_else(|| detail.get("accounting_v2"))
-        .is_some()
+        .and_then(|value| serde_json::from_value::<TokenBreakdown>(value.clone()).ok())
+        .is_some_and(|breakdown| breakdown.valid())
     {
         return out;
     }

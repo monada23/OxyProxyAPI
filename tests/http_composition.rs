@@ -148,19 +148,13 @@ async fn composed_management_uses_application_authorities_and_one_destructive_us
         Body::from(r#"{"name":"team","provider_ids":[]}"#),
     )
     .await;
-    let group = value(response).await;
-    assert_eq!(group["name"], "team");
-    let group_id = group["id"].as_i64().unwrap();
-    assert_eq!(
-        app.store
-            .as_ref()
-            .unwrap()
-            .provider_groups(None, 10)
-            .await
-            .unwrap()[0]
-            .id,
-        group_id
-    );
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    for path in ["/v8/management/models", "/v1/usage"] {
+        assert_eq!(
+            request(&router, "GET", path, Body::empty()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
     redis
         .publish_usage(Bytes::from_static(br#"{"request_id":"one"}"#))
         .await;

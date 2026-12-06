@@ -90,9 +90,14 @@ impl RequestInterceptors {
             body: request.body.clone(),
             drop_chunk: false,
         };
-        let active = self.stream_active.read().unwrap_or_else(|error| error.into_inner()).clone();
+        let active = self
+            .stream_active
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
         for adapter in active.iter() {
-            if !adapter.is_active() || self.skips(adapter.native.id())
+            if !adapter.is_active()
+                || self.skips(adapter.native.id())
                 || adapter
                     .registration
                     .capabilities

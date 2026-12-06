@@ -121,7 +121,8 @@ mod stream_interception_tests {
         Arc::new(RequestContext {
             request_id: uuid::Uuid::new_v4(),
             trace_id: Arc::from("trace"),
-            key_id: None,
+            access: Default::default(),
+            client_metadata: Default::default(),
             scope: ScopeSnapshot::default(),
             requested_model: Arc::from("client-model"),
             route: Arc::from("/original"),
@@ -324,7 +325,10 @@ mod stream_interception_tests {
                     ["one", "two"]
                 );
             }
-            assert_eq!(fixture.take().len(), if matches!(mode, 8 | 9) { 0 } else { 1 });
+            assert_eq!(
+                fixture.take().len(),
+                if matches!(mode, 8 | 9) { 0 } else { 1 }
+            );
         }
         let terminating = fixture.adapter("termination-null", 11, 0, 7).await;
         let chain = RequestInterceptors::new(Arc::from([terminating]));

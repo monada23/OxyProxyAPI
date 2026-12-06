@@ -729,7 +729,7 @@ fn apply_defaults(root: &mut Value) {
         ),
         (
             "remote-management.panel-github-repository",
-            Value::from("https://github.com/monada23/OxyProxyAPI-WebUI"),
+            Value::from("https://github.com/router-for-me/Cli-Proxy-API-Management-Center"),
         ),
         (
             "credential-in-flight",

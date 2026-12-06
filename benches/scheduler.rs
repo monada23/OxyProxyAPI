@@ -20,7 +20,11 @@ impl CountingAllocator {
         let _ = ALLOCATION_COUNTS.try_with(|counts| {
             let (enabled, allocations, bytes) = counts.get();
             if enabled {
-                counts.set((true, allocations.wrapping_add(1), bytes.wrapping_add(size as u64)));
+                counts.set((
+                    true,
+                    allocations.wrapping_add(1),
+                    bytes.wrapping_add(size as u64),
+                ));
             }
         });
     }
@@ -126,7 +130,8 @@ fn main() {
                             while begin.elapsed() < Duration::from_millis(100) {
                                 let now = Instant::now();
                                 let ((), counts) = count_allocations(|| {
-                                    let lease = scheduler.acquire(black_box(&request), now).unwrap();
+                                    let lease =
+                                        scheduler.acquire(black_box(&request), now).unwrap();
                                     black_box(&lease.credential.id);
                                     drop(lease);
                                 });
@@ -169,11 +174,28 @@ fn main() {
         }
     }
     println!();
-    println!("cold_case,credentials,samples,allocs_per_first_pick,bytes_per_first_pick,p50_ns,p99_ns");
+    println!(
+        "cold_case,credentials,samples,allocs_per_first_pick,bytes_per_first_pick,p50_ns,p99_ns"
+    );
     for (label, count, strategy, affinity) in [
-        ("cold_weighted_first_pick", 1, Strategy::WeightedRoundRobin, false),
-        ("cold_weighted_first_pick", 64, Strategy::WeightedRoundRobin, false),
-        ("cold_weighted_first_pick", 1024, Strategy::WeightedRoundRobin, false),
+        (
+            "cold_weighted_first_pick",
+            1,
+            Strategy::WeightedRoundRobin,
+            false,
+        ),
+        (
+            "cold_weighted_first_pick",
+            64,
+            Strategy::WeightedRoundRobin,
+            false,
+        ),
+        (
+            "cold_weighted_first_pick",
+            1024,
+            Strategy::WeightedRoundRobin,
+            false,
+        ),
         ("cold_affinity_first_bind", 1, Strategy::RoundRobin, true),
     ] {
         let mut config = SchedulerConfig {
@@ -210,8 +232,8 @@ fn main() {
             let begin = Instant::now();
             let (valid_lease, counts) = count_allocations(|| {
                 let lease = scheduler.acquire(black_box(&request), begin).unwrap();
-                let valid_lease = lease.credential.provider.as_ref() == "p"
-                    && !lease.credential.id.is_empty();
+                let valid_lease =
+                    lease.credential.provider.as_ref() == "p" && !lease.credential.id.is_empty();
                 black_box(&lease.credential.id);
                 drop(lease);
                 valid_lease

@@ -176,7 +176,8 @@ async fn native_request_chain_patches_omits_merges_terminates_and_completes() {
     let context = RequestContext {
         request_id: uuid::Uuid::new_v4(),
         trace_id: Arc::from("trace"),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: Arc::from("model"),
         route: Arc::from("/original"),

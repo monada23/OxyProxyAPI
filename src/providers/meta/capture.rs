@@ -110,7 +110,8 @@ mod tests {
         Arc::new(RequestContext {
             request_id: uuid::Uuid::new_v4(),
             trace_id: "capture".into(),
-            key_id: None,
+            access: Default::default(),
+            client_metadata: Default::default(),
             caller_scope: "".into(),
             client_key_hash: None,
             scope: ScopeSnapshot::default(),

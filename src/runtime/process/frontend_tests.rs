@@ -461,7 +461,10 @@ async fn fallback_and_digest_rejection_reach_real_app_logger_without_secrets() {
     assert_eq!(peer.paths(), ["/metadata", "/fallback"]);
     let log = std::fs::read_to_string(directory.path().join("logs/main.log")).unwrap();
     assert!(log.contains("management asset update failed"), "{log:?}");
-    assert!(log.contains("fallback without digest verification"), "{log:?}");
+    assert!(
+        log.contains("fallback without digest verification"),
+        "{log:?}"
+    );
     assert!(
         !hook.drain().is_empty(),
         "updater warnings reach the TUI hook instead of stderr"
@@ -631,99 +634,89 @@ async fn source_accepts_assets_without_published_digest() {
 }
 
 #[test]
-fn effective_panel_source_selects_fork_without_changing_explicit_repositories() {
-    let upstream = "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center/releases/latest";
+fn effective_panel_source_selects_official_default_without_changing_explicit_repositories() {
     let custom = "https://api.github.com/repos/example/custom-panel/releases/latest";
-    for (repo, expected, fallback) in [
-        ("", RELEASE, None),
-        (" \t", RELEASE, None),
-        ("not a URL", RELEASE, None),
-        ("https://example.com/panel", RELEASE, None),
-        ("https://github.com/monada23", RELEASE, None),
-        (
-            "https://github.com/monada23/OxyProxyAPI-WebUI",
-            RELEASE,
-            None,
-        ),
-        (
-            "https://github.com/monada23/OxyProxyAPI-WebUI.git",
-            RELEASE,
-            None,
-        ),
-        (
-            "https://api.github.com/repos/monada23/OxyProxyAPI-WebUI",
-            RELEASE,
-            None,
-        ),
-        (
-            "http://API.GITHUB.COM/repos/MONADA23/OXYPROXYAPI-WEBUI/releases/latest/?source=panel#asset",
-            "http://api.github.com/repos/MONADA23/OXYPROXYAPI-WEBUI/releases/latest/?source=panel#asset",
-            None,
-        ),
+    for (repo, expected) in [
+        ("", RELEASE),
+        (" \t", RELEASE),
+        ("not a URL", RELEASE),
+        ("https://example.com/panel", RELEASE),
+        ("https://github.com/router-for-me", RELEASE),
         (
             "https://github.com/router-for-me/Cli-Proxy-API-Management-Center",
-            upstream,
-            Some(FALLBACK),
+            RELEASE,
         ),
-        (upstream, upstream, Some(FALLBACK)),
         (
-            "https://github.com/example/custom-panel.git",
-            custom,
-            Some(FALLBACK),
+            "https://github.com/router-for-me/Cli-Proxy-API-Management-Center.git",
+            RELEASE,
         ),
+        (
+            "https://api.github.com/repos/router-for-me/Cli-Proxy-API-Management-Center",
+            RELEASE,
+        ),
+        (RELEASE, RELEASE),
+        (
+            "http://API.GITHUB.COM/repos/EXAMPLE/CUSTOM-PANEL/releases/latest/?source=panel#asset",
+            "http://api.github.com/repos/EXAMPLE/CUSTOM-PANEL/releases/latest/?source=panel#asset",
+        ),
+        ("https://github.com/example/custom-panel.git", custom),
         (
             "http://api.github.com",
             "http://api.github.com/releases/latest",
-            Some(FALLBACK),
         ),
     ] {
-        let release = release_url(repo);
-        assert_eq!(release, expected, "repository {repo:?}");
-        assert_eq!(release_fallback(&release), fallback, "repository {repo:?}");
+        assert_eq!(release_url(repo), expected, "repository {repo:?}");
     }
 }
 
 #[tokio::test]
-async fn fork_source_recovers_from_release_failure_and_preserves_cached_asset() {
-    let peer = Peer::start().await;
-    let directory = tempfile::tempdir().unwrap();
-    let frontend = frontend(directory.path());
-    let config = frontend.config.read().unwrap().clone();
-    let release = peer.fixture.release.lock().unwrap().clone();
-    let fallback = release_fallback(&release_url(""));
-    assert_eq!(fallback, None);
-    *peer.fixture.release.lock().unwrap() = Value::Null;
-    frontend
-        .sync_asset(&config, &format!("{}/metadata", peer.base), fallback)
-        .await;
-    assert!(!frontend.path.exists());
-    assert_eq!(peer.paths(), ["/metadata"]);
+async fn official_source_recovers_from_release_or_download_failure_and_preserves_cached_asset() {
+    for download_failure in [false, true] {
+        let peer = Peer::start().await;
+        let directory = tempfile::tempdir().unwrap();
+        let frontend = frontend(directory.path());
+        let config = frontend.config.read().unwrap().clone();
+        let release = peer.fixture.release.lock().unwrap().clone();
+        let mut failure = Value::Null;
+        if download_failure {
+            failure = release.clone();
+            failure["assets"][0]["browser_download_url"] =
+                format!("{}/missing-asset", peer.base).into();
+            failure["assets"][0]["digest"] = "".into();
+        }
+        let metadata = format!("{}/metadata", peer.base);
+        let fallback = format!("{}/fallback", peer.base);
+        *peer.fixture.release.lock().unwrap() = failure.clone();
+        frontend
+            .sync_asset(&config, &metadata, Some(&fallback))
+            .await;
+        assert_eq!(std::fs::read(&frontend.path).unwrap(), FALLBACK_HTML);
+        let mut expected = vec!["/metadata"];
+        if download_failure {
+            expected.push("/missing-asset");
+        }
+        expected.push("/fallback");
+        assert_eq!(peer.paths(), expected);
 
-    *peer.fixture.release.lock().unwrap() = release;
-    *frontend.sync.lock().await = None;
-    frontend
-        .sync_asset(&config, &format!("{}/metadata", peer.base), fallback)
-        .await;
-    assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
-    assert_eq!(
-        peer.paths(),
-        ["/metadata", "/metadata", "/download", "/original"]
-    );
+        *peer.fixture.release.lock().unwrap() = release;
+        *frontend.sync.lock().await = None;
+        frontend
+            .sync_asset(&config, &metadata, Some(&fallback))
+            .await;
+        assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
+        expected.extend(["/metadata", "/download", "/original"]);
+        assert_eq!(peer.paths(), expected);
 
-    *peer.fixture.release.lock().unwrap() = Value::Null;
-    *frontend.sync.lock().await = None;
-    frontend
-        .sync_asset(&config, &format!("{}/metadata", peer.base), fallback)
-        .await;
-    assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
-    assert_eq!(
-        peer.paths(),
-        [
-            "/metadata",
-            "/metadata",
-            "/download",
-            "/original",
-            "/metadata"
-        ]
-    );
+        *peer.fixture.release.lock().unwrap() = failure;
+        *frontend.sync.lock().await = None;
+        frontend
+            .sync_asset(&config, &metadata, Some(&fallback))
+            .await;
+        assert_eq!(std::fs::read(&frontend.path).unwrap(), HTML);
+        expected.push("/metadata");
+        if download_failure {
+            expected.push("/missing-asset");
+        }
+        assert_eq!(peer.paths(), expected, "cached asset prevents fallback");
+    }
 }

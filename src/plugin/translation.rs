@@ -49,6 +49,19 @@ impl TranslationHooks {
         }
     }
 
+    pub(crate) fn has_request_normalizer(&self) -> bool {
+        // Activity may change after this query, so inspect registration only.
+        self.active.iter().any(|adapter| {
+            adapter.native.id() != self.skip_origin.as_ref()
+                && adapter
+                    .registration
+                    .capabilities
+                    .get("request_normalizer")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+        })
+    }
+
     pub async fn normalize_request(
         &self,
         mut input: TranslationInput<'_>,

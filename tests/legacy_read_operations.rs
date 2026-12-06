@@ -1,6 +1,9 @@
 #![recursion_limit = "256"]
 
-use axum::{body::{Body, to_bytes}, extract::ConnectInfo};
+use axum::{
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+};
 use http::{HeaderMap, Request, StatusCode};
 use oxyproxy_api::{
     config::{Config, ConfigManager},
@@ -130,11 +133,21 @@ async fn runtime_router(
 }
 
 async fn runtime_request(router: &axum::Router, method: &str, uri: &str) -> http::Response<Body> {
+    runtime_request_body(router, method, uri, Body::empty()).await
+}
+
+async fn runtime_request_body(
+    router: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Body,
+) -> http::Response<Body> {
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
         .header("Authorization", "Bearer management-secret")
-        .body(Body::empty())
+        .header("Content-Type", "application/json")
+        .body(body)
         .unwrap();
     request.extensions_mut().insert(ConnectInfo(
         "127.0.0.1:33221".parse::<std::net::SocketAddr>().unwrap(),
@@ -143,12 +156,7 @@ async fn runtime_request(router: &axum::Router, method: &str, uri: &str) -> http
 }
 
 async fn response_value(response: http::Response<Body>) -> Value {
-    serde_json::from_slice(
-        &to_bytes(response.into_body(), 2 << 20)
-            .await
-            .unwrap(),
-    )
-    .unwrap()
+    serde_json::from_slice(&to_bytes(response.into_body(), 2 << 20).await.unwrap()).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -165,7 +173,9 @@ async fn runtime_latest_version_routes_use_the_configured_loopback_proxy() {
             }
             requests.push(String::from_utf8(bytes).unwrap());
             socket
-                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
                 .await
                 .unwrap();
         }
@@ -183,7 +193,11 @@ async fn runtime_latest_version_routes_use_the_configured_loopback_proxy() {
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         let body = response_value(response).await;
         assert_eq!(body["error"], "request_failed");
-        assert!(body["message"].as_str().is_some_and(|message| !message.is_empty()));
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty())
+        );
     }
     let requests = proxy.await.unwrap();
     assert_eq!(requests.len(), 2);
@@ -198,14 +212,11 @@ async fn runtime_management_read_aliases_return_live_queue_catalog_and_log_state
     let (_, app, temp) = server(base_config()).await;
     let (router, redis) = runtime_router(app.clone()).await;
     redis
-        .publish_usage(bytes::Bytes::from_static(br#"{"request_id":"routed-usage"}"#))
+        .publish_usage(bytes::Bytes::from_static(
+            br#"{"request_id":"routed-usage"}"#,
+        ))
         .await;
-    let response = runtime_request(
-        &router,
-        "GET",
-        "/v0/management/usage-queue?count=1",
-    )
-    .await;
+    let response = runtime_request(&router, "GET", "/v0/management/usage-queue?count=1").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response_value(response).await,
@@ -229,23 +240,14 @@ async fn runtime_management_read_aliases_return_live_queue_catalog_and_log_state
     std::fs::write(logs.join("main.log"), "application log\n").unwrap();
     std::fs::write(logs.join("main.log.1"), "rotated log\n").unwrap();
     std::fs::write(logs.join("error-routed.log"), "failure").unwrap();
-    let response = runtime_request(
-        &router,
-        "GET",
-        "/v8/management/observability/logs/errors",
-    )
-    .await;
+    let response =
+        runtime_request(&router, "GET", "/v8/management/observability/logs/errors").await;
     assert_eq!(response.status(), StatusCode::OK);
     let errors = response_value(response).await;
     assert_eq!(errors["files"][0]["name"], "error-routed.log");
     assert_eq!(errors["files"][0]["size"], 7);
 
-    let response = runtime_request(
-        &router,
-        "DELETE",
-        "/v8/management/observability/logs",
-    )
-    .await;
+    let response = runtime_request(&router, "DELETE", "/v8/management/observability/logs").await;
     assert_eq!(response.status(), StatusCode::OK);
     let deleted = response_value(response).await;
     assert_eq!(deleted["success"], true);
@@ -254,16 +256,45 @@ async fn runtime_management_read_aliases_return_live_queue_catalog_and_log_state
     assert_eq!(std::fs::metadata(logs.join("main.log")).unwrap().len(), 0);
     assert!(logs.join("error-routed.log").exists());
 
-    let response = runtime_request(
-        &router,
-        "GET",
-        "/v0/management/model-definitions/claude",
-    )
-    .await;
+    let response = runtime_request(&router, "GET", "/v0/management/model-definitions/claude").await;
     assert_eq!(response.status(), StatusCode::OK);
     let models = response_value(response).await;
     assert_eq!(models["channel"], "claude");
     assert!(!models["models"].as_array().unwrap().is_empty());
+    app.shutdown().await.unwrap();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_model_catalog_reads_global_registry_without_management_workaround() {
+    let mut config = base_config();
+    config["api-keys"] = json!([]);
+    config["openai-compatibility"] = json!([{
+        "name":"catalog-fixture",
+        "base-url":"http://127.0.0.1:1/v1",
+        "api-key-entries":[{"api-key":"runtime-credential-secret"}],
+        "models":[{"name":"configured-fixture-model"}]
+    }]);
+    let (router, app, _temp) = server(config).await;
+    assert!(
+        app.config
+            .read()
+            .unwrap()
+            .get("api-keys")
+            .is_none_or(|keys| keys.as_array().is_some_and(Vec::is_empty))
+    );
+
+    let (runtime, _) = runtime_router(app.clone()).await;
+    let response = runtime_request(&runtime, "GET", "/v8/management/models").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = runtime_request(&runtime, "GET", "/v1/models").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let catalog = response_value(response).await;
+    assert!(
+        catalog["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|model| model["id"] == "configured-fixture-model")
+    );
     app.shutdown().await.unwrap();
 }
 
@@ -511,12 +542,7 @@ async fn startup_and_manual_refresh_publish_into_the_same_live_catalogs() {
     let refresh = tokio::spawn({
         let router = runtime.clone();
         async move {
-            let response = runtime_request(
-                &router,
-                "POST",
-                "/v8/management/models/refresh",
-            )
-            .await;
+            let response = runtime_request(&router, "POST", "/v8/management/models/refresh").await;
             let status = response.status();
             (status, response_value(response).await)
         }
@@ -618,16 +644,14 @@ async fn static_plugin_models_are_available_without_credentials() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn delete_session_affinity_counts_all_callers_and_scopes() {
+async fn delete_session_affinity_counts_all_callers() {
     let mut config = base_config();
     config["routing"] = json!({"strategy":"fill-first","session-affinity":true});
     config["openai-compatibility"] = json!([{"name":"Loopback","base-url":"http://127.0.0.1:1/v1","api-key-entries":[{"api-key":"upstream-key"}],"models":[{"name":"fixture-model"}]}]);
     let (router, app, _temp) = server(config).await;
     let credential = app.scheduler.credentials().into_iter().next().unwrap();
     let model = credential.models[0].clone();
-    let mut scopes = [ScopeSnapshot::default(), ScopeSnapshot::default()];
-    scopes[1].scope.revision = 1;
-    scopes[1].scope.provider_group_id = Some(7);
+    let scopes = [ScopeSnapshot::default()];
     for (index, scope) in scopes.iter().enumerate() {
         let selection = SelectionRequest {
             provider: credential.provider.clone(),
@@ -669,13 +693,13 @@ async fn delete_session_affinity_counts_all_callers_and_scopes() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let result: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(result["cache_removed"], 4);
+    assert_eq!(result["cache_removed"], 2);
     assert_eq!(
         result["removed"],
         result["cache_removed"].as_u64().unwrap() + result["lcp_removed"].as_u64().unwrap()
     );
     assert_eq!(result["active"], true);
-    for scope in &scopes {
+    for _scope in &scopes {
         for caller in ["caller-a", "caller-b"] {
             assert_eq!(
                 app.scheduler
@@ -684,7 +708,7 @@ async fn delete_session_affinity_counts_all_callers_and_scopes() {
                         &model,
                         "session-for-delete",
                         caller,
-                        scope,
+                        _scope,
                         Instant::now()
                     )
                     .status,
@@ -774,8 +798,8 @@ async fn delete_session_affinity_counts_all_callers_and_scopes() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let result: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(result["cache_removed"], 2);
+    assert_eq!(result["cache_removed"], 1);
     assert_eq!(result["lcp_removed"], 1);
-    assert_eq!(result["removed"], 3);
+    assert_eq!(result["removed"], 2);
     app.shutdown().await.unwrap();
 }

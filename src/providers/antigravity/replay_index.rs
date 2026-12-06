@@ -347,7 +347,8 @@ mod tests {
         RequestContext {
             request_id: uuid::Uuid::nil(),
             trace_id: "fixture".into(),
-            key_id: None,
+            access: Default::default(),
+            client_metadata: Default::default(),
             scope: Default::default(),
             requested_model: "gemini-2.5-flash".into(),
             route: "/v1/responses".into(),

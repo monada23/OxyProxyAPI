@@ -17,7 +17,6 @@ use oxyproxy_api::{
     registry::{ModelInfo, ModelRegistry, catalog::Catalogs},
     runtime::RuntimeTasks,
     scheduler::{Scheduler, SchedulerConfig},
-    store::Store,
     transport::Transport,
 };
 use serde_json::{Value, json};
@@ -158,41 +157,10 @@ impl Fixture {
                     .collect(),
             );
         }
-        let store = Store::open(directory.path().join("ledger.sqlite3")).unwrap();
-        store
-            .upsert_config_keys(
-                vec![("client-secret".into(), None)],
-                chrono::Utc::now().timestamp(),
-            )
-            .await
-            .unwrap();
-        store
-            .set_inventory(oxyproxy_api::store::Inventory {
-                providers: ["wire", "codex", "xai"]
-                    .into_iter()
-                    .map(|id| oxyproxy_api::store::ProviderInfo {
-                        provider_id: id.into(),
-                        display_name: id.into(),
-                    })
-                    .collect(),
-                credentials: scheduler
-                    .credentials()
-                    .iter()
-                    .map(|c| oxyproxy_api::store::CredentialInfo {
-                        credential_id: c.id.to_string(),
-                        provider_id: c.provider.to_string(),
-                        name: c.id.to_string(),
-                        auth_index: c.id.to_string(),
-                    })
-                    .collect(),
-            })
-            .await
-            .unwrap();
         let coordinator = Arc::new(Coordinator::new(
             config.clone(),
             scheduler,
             registry,
-            Some(store),
             Arc::new(RuntimeTasks::default()),
         ));
         let catalogs = Arc::new(Catalogs::embedded().unwrap());
@@ -270,8 +238,7 @@ impl Fixture {
         .await
         .unwrap_or_else(|_| {
             panic!(
-                "media handler timed out; attempts={} inflight={:?}",
-                self.attempts(),
+                "media handler timed out; inflight={:?}",
                 self.state.coordinator.in_flight_snapshot()
             )
         })
@@ -294,12 +261,6 @@ impl Fixture {
         tokio::time::timeout(std::time::Duration::from_secs(3), self.received.recv())
             .await
             .unwrap()
-            .unwrap()
-    }
-    fn attempts(&self) -> i64 {
-        rusqlite::Connection::open(self.directory.path().join("ledger.sqlite3"))
-            .unwrap()
-            .query_row("SELECT count(*) FROM attempts", [], |row| row.get(0))
             .unwrap()
     }
 }
@@ -352,7 +313,6 @@ async fn native_images_generation_reaches_real_transport() {
     let payload: Value = serde_json::from_slice(&wire.body).unwrap();
     assert_eq!(payload["unknown"], "kept");
     f.state.coordinator.tasks.join().await.unwrap();
-    assert_eq!(f.attempts(), 1);
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn json_and_multipart_edits_preserve_binary_files_and_original_capture() {
@@ -451,7 +411,7 @@ async fn xai_image_synthesized_stream_matches_source_completion_events() {
     f.state.coordinator.tasks.join().await.unwrap();
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn video_create_edit_extend_poll_content_are_real_scoped_consumers() {
+async fn video_create_edit_extend_poll_content_use_bound_credentials() {
     let mut f = Fixture::new().await;
     let cases: Value =
         serde_json::from_str(include_str!("fixtures/compat/public_media/requests.json")).unwrap();
@@ -480,7 +440,6 @@ async fn video_create_edit_extend_poll_content_are_real_scoped_consumers() {
         }
     }
     f.state.coordinator.tasks.join().await.unwrap();
-    let before = f.attempts();
     let mut other = (*f.state.coordinator.scheduler.credential("xai").unwrap()).clone();
     other.id = "xai-other".into();
     other
@@ -527,16 +486,10 @@ async fn video_create_edit_extend_poll_content_are_real_scoped_consumers() {
         assert!(!cdn.contains_key(name), "leaked {name}");
     }
     f.state.coordinator.tasks.join().await.unwrap();
-    assert_eq!(
-        f.attempts(),
-        before,
-        "poll/download must not create generation billing attempts"
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn finite_control_poll_needs_no_price_and_group_change_cannot_bypass_binding() {
-    use oxyproxy_api::store::{KeyCreate, KeyPatch};
+async fn control_poll_uses_bound_source_and_rechecks_disabled_credential() {
     let mut f = Fixture::new().await;
     output(
         f.call(
@@ -549,56 +502,14 @@ async fn finite_control_poll_needs_no_price_and_group_change_cannot_bypass_bindi
     .await;
     f.wire().await;
     f.state.coordinator.tasks.join().await.unwrap();
-    let store = f.state.coordinator.store.as_ref().unwrap().clone();
-    let key = store
-        .create_key(
-            KeyCreate {
-                name: "finite-control".into(),
-                key: Some("finite-secret".into()),
-                quota_usd: Some("1".into()),
-                ..Default::default()
-            },
-            chrono::Utc::now().timestamp(),
-        )
-        .await
-        .unwrap();
     let request = || {
         Request::get("/v1/videos/job-1")
-            .header("authorization", "Bearer finite-secret")
+            .header("authorization", "Bearer client-secret")
             .body(Body::empty())
             .unwrap()
     };
     output(f.app.clone().oneshot(request()).await.unwrap()).await;
     assert_eq!(f.wire().await.path, "/videos/job-1");
-    let group = store
-        .create_credential_group("empty".into(), vec![])
-        .await
-        .unwrap();
-    store
-        .patch_key(
-            key.resource.id,
-            KeyPatch {
-                credential_group_id: Some(Some(group.id)),
-                ..Default::default()
-            },
-            chrono::Utc::now().timestamp(),
-        )
-        .await
-        .unwrap();
-    let denied = f.app.clone().oneshot(request()).await.unwrap();
-    assert!(!denied.status().is_success());
-    to_bytes(denied.into_body(), 1 << 20).await.unwrap();
-    store
-        .patch_key(
-            key.resource.id,
-            KeyPatch {
-                credential_group_id: Some(None),
-                ..Default::default()
-            },
-            chrono::Utc::now().timestamp(),
-        )
-        .await
-        .unwrap();
     let mut credential = (*f.state.coordinator.scheduler.credential("xai").unwrap()).clone();
     credential.disabled = true;
     f.state
@@ -610,10 +521,9 @@ async fn finite_control_poll_needs_no_price_and_group_change_cannot_bypass_bindi
     assert!(!denied.status().is_success());
     to_bytes(denied.into_body(), 1 << 20).await.unwrap();
     f.state.coordinator.tasks.join().await.unwrap();
-    assert_eq!(f.attempts(), 1);
     assert!(
         f.received.try_recv().is_err(),
-        "cached source pin must not bypass current group or disabled policy"
+        "cached source pin must not bypass disabled credential policy"
     );
 }
 
@@ -635,7 +545,6 @@ async fn upstream_media_errors_preserve_status_body_and_retry_after() {
     assert_eq!(value["error"]["type"], "rate_limit_error");
     assert_eq!(f.wire().await.path, "/images/generations");
     f.state.coordinator.tasks.join().await.unwrap();
-    assert_eq!(f.attempts(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -670,17 +579,7 @@ async fn dropped_image_stream_cancels_real_transport_and_settles_once() {
         .unwrap()
         .unwrap();
     assert_eq!(f.wire().await.path, "/images/generations");
-    assert_eq!(f.attempts(), 1);
     assert_eq!(f.state.coordinator.in_flight_snapshot().0, 0);
-    let db = rusqlite::Connection::open(f.directory.path().join("ledger.sqlite3")).unwrap();
-    let (count, started): (i64, i64) = db
-        .query_row(
-            "SELECT count(*),sum(billing_status='started') FROM attempts",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((count, started), (1, 0));
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn speech_aliases_are_binary_and_never_prepend_keepalive() {
@@ -748,7 +647,6 @@ async fn media_validation_uses_route_specific_error_shapes_without_dispatch() {
         serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
     assert_eq!(value["object"], "video");
     assert_eq!(value["status"], "failed");
-    assert_eq!(f.attempts(), 0);
     assert!(f.received.try_recv().is_err());
 }
 
@@ -784,7 +682,8 @@ async fn trusted_cdn_control_strips_explicit_credentials_and_does_not_bill() {
         source_format: "openai-video".into(),
         request_id: uuid::Uuid::new_v4(),
         trace_id: "cdn-control".into(),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: Default::default(),
         route: "/openai/v1/videos/job-1/content".into(),
         target_format: "openai-video".into(),
@@ -823,5 +722,4 @@ async fn trusted_cdn_control_strips_explicit_credentials_and_does_not_bill() {
         assert!(!sent.contains_key(name), "leaked {name}");
     }
     f.state.coordinator.tasks.join().await.unwrap();
-    assert_eq!(f.attempts(), 0);
 }

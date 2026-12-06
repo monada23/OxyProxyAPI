@@ -125,7 +125,8 @@ mod tests {
         Arc::new(RequestContext {
             request_id: uuid::Uuid::new_v4(),
             trace_id: Arc::from("capture-test"),
-            key_id: None,
+            access: Default::default(),
+            client_metadata: Default::default(),
             scope: ScopeSnapshot::default(),
             requested_model: Arc::from("gpt-5.4"),
             route: Arc::from("/v1/responses"),

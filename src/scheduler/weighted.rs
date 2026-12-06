@@ -128,7 +128,10 @@ impl WeightedPool {
         self.winner = self.member_index(winner);
         self.total = total;
         let pool_weight = if self.dynamic {
-            self.members.iter().map(|m| m.weight).fold(0, i64::saturating_add)
+            self.members
+                .iter()
+                .map(|m| m.weight)
+                .fold(0, i64::saturating_add)
         } else {
             total
         };
@@ -151,11 +154,13 @@ impl WeightedPool {
             };
             member.current.saturating_add(delta)
         };
-        if bound && (0..active_len).any(|position| {
-            let index = self.member_index(position);
-            let next = next_credit(index, &self.members[index]);
-            next < -self.limit || next > self.limit
-        }) {
+        if bound
+            && (0..active_len).any(|position| {
+                let index = self.member_index(position);
+                let next = next_credit(index, &self.members[index]);
+                next < -self.limit || next > self.limit
+            })
+        {
             return;
         }
         for position in 0..active_len {
@@ -163,9 +168,12 @@ impl WeightedPool {
             let member = &mut self.members[index];
             member.current = next_credit(index, member);
         }
-        let (min, max) = self.members.iter().fold((i64::MAX, i64::MIN), |(min, max), m| {
-            (min.min(m.current), max.max(m.current))
-        });
+        let (min, max) = self
+            .members
+            .iter()
+            .fold((i64::MAX, i64::MIN), |(min, max), m| {
+                (min.min(m.current), max.max(m.current))
+            });
         let min_offset = max.saturating_sub(self.limit);
         let max_offset = min.saturating_add(self.limit);
         let offset = if min_offset > 0 || min_offset > max_offset {
