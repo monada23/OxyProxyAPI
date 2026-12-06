@@ -68,7 +68,8 @@ fn context() -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: Uuid::new_v4(),
         trace_id: "trace".into(),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: "public".into(),
         route: "/v1/chat/completions".into(),
@@ -129,7 +130,6 @@ fn coordinator(base_url: &str) -> Coordinator {
         Arc::new(Config::parse_yaml(b"port: 0\n").unwrap()),
         scheduler,
         registry,
-        None,
         Arc::new(RuntimeTasks::default()),
     );
     let transport = Arc::new(Transport::new(Default::default()).unwrap());

@@ -10,7 +10,7 @@ use oxyproxy_api::{
         HomeConfig,
         resp::{Frame, decode},
     },
-    runtime::{self, backends::BackendConfig},
+    runtime::backends::BackendConfig,
 };
 use serde_json::{Value, json};
 use std::{
@@ -33,11 +33,12 @@ fn config_bytes(directory: &std::path::Path, upstream: &str, version: &str) -> V
         "payload":{"override":[{"models":[{"name":format!("native-{version}"),"protocol":"openai"}],"params":{"temperature":if version == "one" {0.25} else {0.75}}}]}
     })).unwrap().into_bytes()
 }
-fn context(model: &str, key_id: Option<i64>) -> Arc<RequestContext> {
+fn context(model: &str) -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: Uuid::new_v4(),
         trace_id: Arc::from("assembly"),
-        key_id,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: Arc::from(model),
         route: Arc::from("/v1/chat/completions"),
@@ -52,7 +53,7 @@ fn context(model: &str, key_id: Option<i64>) -> Arc<RequestContext> {
         request_capture: None,
     })
 }
-async fn execute(app: &Application, model: &str, key_id: Option<i64>) -> Value {
+async fn execute(app: &Application, model: &str) -> Value {
     let body = Bytes::from(
         serde_json::to_vec(&json!({"model":model,"messages":[{"role":"user","content":"hello"}]}))
             .unwrap(),
@@ -74,7 +75,7 @@ async fn execute(app: &Application, model: &str, key_id: Option<i64>) -> Value {
     };
     let response = app
         .coordinator
-        .execute(request, context(model, key_id), CancellationToken::new())
+        .execute(request, context(model), CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(response.status, http::StatusCode::OK);
@@ -136,13 +137,7 @@ async fn compatible_execution_and_reload_publish_real_inventory() {
     )
     .await
     .unwrap();
-    let store = app.store.as_ref().unwrap();
-    let key = store
-        .authenticate("assembly-client", chrono::Utc::now().timestamp(), false)
-        .await
-        .unwrap()
-        .unwrap();
-    let response = execute(&app, "public-one", Some(key.resource.id)).await;
+    let response = execute(&app, "public-one").await;
     assert_eq!(response["choices"][0]["message"]["content"], "assembled");
     let before = app.scheduler.credentials();
     assert_eq!(before.len(), 1);
@@ -151,12 +146,12 @@ async fn compatible_execution_and_reload_publish_real_inventory() {
     assert_eq!(requests.lock().unwrap()[0].0, "Bearer upstream-one");
     assert_eq!(requests.lock().unwrap()[0].1["model"], "native-one");
     assert_eq!(requests.lock().unwrap()[0].1["temperature"], 0.25);
-    assert!(auth_dir.join("oxyproxy.sqlite3").is_file());
+    assert!(!auth_dir.join("oxyproxy.sqlite3").exists());
     assert!(auth_dir.join("kv.db").is_file());
     let next = config_bytes(&auth_dir, &url, "two");
     std::fs::write(&path, &next).unwrap();
     app.reload().await.unwrap();
-    execute(&app, "public-two", Some(key.resource.id)).await;
+    execute(&app, "public-two").await;
     let models = app
         .registry
         .available(&ScopeSnapshot::default(), std::time::Instant::now());
@@ -170,10 +165,6 @@ async fn compatible_execution_and_reload_publish_real_inventory() {
         app.config.read().unwrap().value["openai-compatibility"][0]["models"][0]["alias"],
         "public-two"
     );
-    assert_eq!(
-        store.credentials(None, 100).await.unwrap()[0].credential_id,
-        app.scheduler.credentials()[0].id.as_ref()
-    );
     // File-backed credentials use the same reload publisher and never erase config identities.
     app.credentials.as_ref().unwrap().save_authoritative("local.json",&json!({"type":"openai-compatible-loopback","base_url":url,"access_token":"file-key","models":[{"name":"file-native","alias":"file-public"}]})).await.unwrap();
     app.reload().await.unwrap();
@@ -183,12 +174,9 @@ async fn compatible_execution_and_reload_publish_real_inventory() {
             .iter()
             .any(|model| model.id.as_ref() == "file-public")
     );
-    execute(&app, "file-public", Some(key.resource.id)).await;
+    execute(&app, "file-public").await;
     assert_eq!(requests.lock().unwrap()[2].1["model"], "file-native");
     app.shutdown().await.unwrap();
-    // A completed shutdown releases the standalone instance lock even while handles remain.
-    let lock = runtime::InstanceLock::acquire(&auth_dir.join("oxyproxy.sqlite3")).unwrap();
-    drop(lock);
     cancel.cancel();
     server.await.unwrap().unwrap();
 }
@@ -270,12 +258,7 @@ async fn home_config_and_kv_remain_remote_across_reload_and_shutdown() {
             .unwrap(),
         "remote-value"
     );
-    assert!(
-        app.authority.is_none()
-            && app.store.is_none()
-            && app.credentials.is_none()
-            && app.config_manager.is_none()
-    );
+    assert!(app.authority.is_none() && app.credentials.is_none() && app.config_manager.is_none());
     assert!(!forbidden.exists());
     assert_eq!(app.config.read().unwrap().port(), 8317);
     assert_eq!(app.config.read().unwrap().value["api-keys"], json!([]));
@@ -458,7 +441,7 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
             let request = request.clone();
             let app = app.clone();
             async move {
-                app.coordinator.execute(request, context("public", None), CancellationToken::new()).await
+                app.coordinator.execute(request, context("public"), CancellationToken::new()).await
             }
         });
         let sender = streams.recv().await.unwrap();
@@ -493,7 +476,7 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
             let app = app.clone();
             let request = request.clone();
             async move {
-                app.coordinator.execute(request, context("public", None), CancellationToken::new()).await
+                app.coordinator.execute(request, context("public"), CancellationToken::new()).await
             }
         });
         let fresh_sender = streams.recv().await.unwrap();
@@ -511,7 +494,7 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
         let final_execution = tokio::spawn({
             let app = app.clone();
             async move {
-                app.coordinator.execute(request, context("public", None), CancellationToken::new()).await
+                app.coordinator.execute(request, context("public"), CancellationToken::new()).await
             }
         });
         let final_sender = streams.recv().await.unwrap();

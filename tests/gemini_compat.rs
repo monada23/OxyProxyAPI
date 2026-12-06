@@ -26,7 +26,8 @@ fn context(source: &str, target: &str) -> RequestContext {
     RequestContext {
         request_id: uuid::Uuid::new_v4(),
         trace_id: "gemini-fixture".into(),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         caller_scope: "fixture".into(),
         client_key_hash: None,
         request_capture: None,
@@ -270,12 +271,36 @@ fn registered_requests_responses_streams_and_counts_match_pinned_go() {
 fn interactions_responses_created_model_uses_request_precedence_only() {
     let cases = [
         (r#"{"model":"alias"}"#, r#"{"model":"translated"}"#, "alias"),
-        (r#"{"model":" alias "}"#, r#"{"model":"translated"}"#, " alias "),
-        (r#"{"request":{"model":"nested-alias"}}"#, r#"{"model":"translated"}"#, "nested-alias"),
-        (r#"{"model":" ","request":{"model":"nested-alias"}}"#, r#"{"model":"translated"}"#, "nested-alias"),
-        (r#"{"model":123}"#, r#"{"model":"translated"}"#, "translated"),
-        ("", r#"{"request":{"model":"translated-nested"}}"#, "translated-nested"),
-        (r#"{"model":"invalid""#, r#"{"model":"translated"}"#, "translated"),
+        (
+            r#"{"model":" alias "}"#,
+            r#"{"model":"translated"}"#,
+            " alias ",
+        ),
+        (
+            r#"{"request":{"model":"nested-alias"}}"#,
+            r#"{"model":"translated"}"#,
+            "nested-alias",
+        ),
+        (
+            r#"{"model":" ","request":{"model":"nested-alias"}}"#,
+            r#"{"model":"translated"}"#,
+            "nested-alias",
+        ),
+        (
+            r#"{"model":123}"#,
+            r#"{"model":"translated"}"#,
+            "translated",
+        ),
+        (
+            "",
+            r#"{"request":{"model":"translated-nested"}}"#,
+            "translated-nested",
+        ),
+        (
+            r#"{"model":"invalid""#,
+            r#"{"model":"translated"}"#,
+            "translated",
+        ),
         (r#"{"model":" "}"#, r#"{"model":null}"#, MODEL),
     ];
     for source in ["openai-response", "openai-responses", "codex"] {
@@ -299,7 +324,10 @@ fn interactions_responses_created_model_uses_request_precedence_only() {
                 .unwrap();
                 let output = events(frames);
                 assert_eq!(output.len(), 1, "{source}: {event}");
-                assert_eq!(output[0].1["response"]["model"], expected_model, "{source}: {event}, original={original}, translated={translated}");
+                assert_eq!(
+                    output[0].1["response"]["model"], expected_model,
+                    "{source}: {event}, original={original}, translated={translated}"
+                );
             }
         }
     }

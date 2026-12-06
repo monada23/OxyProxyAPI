@@ -175,6 +175,20 @@ impl AsyncWrite for TrackedStream {
         }
         result
     }
+    fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[io::IoSlice<'_>]) -> Poll<io::Result<usize>> {
+        let mut socket = self.0.socket.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(stream) = socket.stream.as_mut() else {
+            return Poll::Ready(Err(io::Error::from(io::ErrorKind::ConnectionAborted)));
+        };
+        let result = Pin::new(stream).poll_write_vectored(cx, bufs);
+        if result.is_pending() {
+            socket.write = Some(cx.waker().clone());
+        }
+        result
+    }
+    fn is_write_vectored(&self) -> bool {
+        true
+    }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let mut socket = self.0.socket.lock().unwrap_or_else(|e| e.into_inner());
         match socket.stream.as_mut() {
@@ -208,6 +222,18 @@ impl AsyncWrite for ClientIo {
         match self.get_mut() {
             Self::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::Tls(stream) => Pin::new(stream).poll_write(cx, buf),
+        }
+    }
+    fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[io::IoSlice<'_>]) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
+            Self::Tls(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
+        }
+    }
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            Self::Plain(stream) => stream.is_write_vectored(),
+            Self::Tls(stream) => stream.is_write_vectored(),
         }
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -396,6 +422,26 @@ mod tests {
             dropped: Notify::new(),
         });
         (peer, TrackedStream(state.clone()), state)
+    }
+
+    #[tokio::test]
+    async fn vectored_response_preserves_header_and_body_bytes() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut peer, stream, _) = pair().await;
+        let mut stream = ClientIo::Plain(stream);
+        let header = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n";
+        let mut slices = [io::IoSlice::new(header), io::IoSlice::new(b"hello")];
+        let mut remaining = slices.as_mut_slice();
+        while !remaining.is_empty() {
+            let written = stream.write_vectored(remaining).await.unwrap();
+            assert!(written > 0);
+            io::IoSlice::advance_slices(&mut remaining, written);
+        }
+        let mut received = vec![0; header.len() + 5];
+        peer.read_exact(&mut received).await.unwrap();
+        assert_eq!(&received[..header.len()], header);
+        assert_eq!(&received[header.len()..], b"hello");
     }
 
     #[tokio::test]

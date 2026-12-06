@@ -404,7 +404,8 @@ fn management_context(model: &str, operation: &str) -> RequestContext {
     RequestContext {
         request_id: Uuid::new_v4(),
         trace_id: Arc::from(""),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: Arc::from(model),
         route: Arc::from(format!("management:{operation}")),

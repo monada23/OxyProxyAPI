@@ -1,14 +1,14 @@
 mod auth;
 pub mod auth_operations;
 mod config_operations;
-pub mod plugin_operations;
 pub mod plugin_http;
-mod routes;
+pub mod plugin_operations;
 pub(crate) mod read_operations;
-pub use read_operations::ReadOperations;
+mod routes;
 pub(crate) use auth::{AuthenticatedManagement, ConfigServerIdentity};
 pub use config_operations::ConfigOperations;
 pub use plugin_operations::PluginOperations;
+pub use read_operations::ReadOperations;
 
 pub use auth::{ManagementAuth, ManagementAuthConfig};
 pub use routes::{LegacyState, routes};

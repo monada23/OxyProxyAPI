@@ -14,16 +14,17 @@ use uuid::Uuid;
 
 use super::state::PublicState;
 use crate::{
-    core::{ExecutionRequest, RequestContext, ScopeSnapshot},
+    core::{
+        AccessIdentity, ClientRequestMetadata, ExecutionRequest, RequestContext, ScopeSnapshot,
+    },
     home::HomeClient,
     http::{
         body::{RequestBodyError, decode_body},
-        common::{authentication_candidates, json_response},
+        common::{TrustedProxies, authentication_candidates, json_response, resolve_client_ip},
     },
     logging::{RequestCapture, RequestInfo},
     plugin::adapters::PluginAdapter,
     scheduler::caller_scope as salted_caller_scope,
-    store::{KeyIdentity, StoreError},
 };
 
 pub struct PublicRequest {
@@ -34,7 +35,8 @@ pub struct PublicRequest {
     pub path: Arc<str>,
     pub query: Vec<(String, String)>,
     pub request_id: Uuid,
-    pub key_id: Option<i64>,
+    pub access: AccessIdentity,
+    pub client_metadata: ClientRequestMetadata,
     pub scope: ScopeSnapshot,
     pub caller_scope: Arc<str>,
     pub client_key_hash: Option<[u8; 32]>,
@@ -86,7 +88,8 @@ impl PublicRequest {
                 .filter(|v| !v.is_empty())
                 .map(Arc::from)
                 .unwrap_or_else(|| Arc::from(self.request_id.to_string())),
-            key_id: self.key_id,
+            access: self.access.clone(),
+            client_metadata: self.client_metadata.clone(),
             scope: self.scope.clone(),
             requested_model: model.into(),
             route: route.into(),
@@ -243,12 +246,13 @@ pub async fn read_request(
                 == Some(true)
     });
     let identity = if home.is_some() {
-        Some(AuthIdentity {
-            key_id: None,
+        Some(AccessIdentity {
             principal: authentication_candidates(&parts.headers, parts.uri.query())
                 .into_iter()
                 .next()
-                .map(|(key, _)| key),
+                .map(|(key, _)| Arc::from(key))
+                .unwrap_or_default(),
+            ..Default::default()
         })
     } else if !frontend_auth {
         Some(
@@ -340,26 +344,56 @@ pub async fn read_request(
             .await?
         }
     };
-    let scope = if let (Some(key), Some(store)) = (identity.key_id, &state.coordinator.store) {
-        store
-            .scope(key)
-            .await
-            .map_err(store_request_error)?
-            .snapshot()
-    } else {
-        ScopeSnapshot::default()
-    };
+    let scope = ScopeSnapshot::default();
     let request_id = Uuid::new_v4();
-    let caller_scope = identity
-        .principal
-        .as_deref()
+    let principal = (!identity.principal.is_empty()).then_some(identity.principal.as_ref());
+    let caller_scope = principal
         .map(salted_caller_scope)
         .map(Arc::from)
-        .unwrap_or_else(|| Arc::from(""));
-    let client_key_hash = identity
-        .principal
-        .as_deref()
-        .map(|key| Sha256::digest(key.as_bytes()).into());
+        .unwrap_or_default();
+    let client_key_hash = principal.map(|key| Sha256::digest(key.as_bytes()).into());
+    let direct = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|address| address.0.ip());
+    let trusted = parts.extensions.get::<TrustedProxies>();
+    let client_metadata = ClientRequestMetadata {
+        endpoint: Arc::from(format!(
+            "{} {}",
+            parts.method,
+            parts
+                .extensions
+                .get::<axum::extract::MatchedPath>()
+                .map_or(parts.uri.path(), |path| path.as_str()),
+        )),
+        client_ip: direct
+            .map(|address| Arc::from(address.to_string()))
+            .unwrap_or_default(),
+        resolved_client_ip: resolve_client_ip(
+            direct,
+            &parts.headers,
+            trusted.map_or(&[], |proxies| proxies.0.as_ref()),
+        )
+        .map(|address| Arc::from(address.to_string()))
+        .unwrap_or_default(),
+        x_forwarded_for: Arc::from(
+            parts
+                .headers
+                .get_all("x-forwarded-for")
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .collect::<Vec<_>>()
+                .join(", ")
+                .trim(),
+        ),
+        user_agent: parts
+            .headers
+            .get(header::USER_AGENT)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| Arc::from(value.trim()))
+            .unwrap_or_default(),
+        ..Default::default()
+    };
     let body = decoded.clone().unwrap_or_else(|| raw.clone());
     let request_capture = state
         .logger
@@ -404,7 +438,8 @@ pub async fn read_request(
         path: Arc::from(parts.uri.path()),
         query,
         request_id,
-        key_id: identity.key_id,
+        access: identity,
+        client_metadata,
         scope,
         caller_scope,
         client_key_hash,
@@ -415,12 +450,6 @@ pub async fn read_request(
         inbound_query,
     })
 }
-#[derive(Default)]
-struct AuthIdentity {
-    key_id: Option<i64>,
-    principal: Option<String>,
-}
-
 async fn authenticate(
     state: &PublicState,
     plugins: &[Arc<PluginAdapter>],
@@ -431,52 +460,30 @@ async fn authenticate(
     query: &[(String, String)],
     raw: &[u8],
     decoded: Option<&[u8]>,
-) -> Result<AuthIdentity, PublicRequestError> {
+) -> Result<AccessIdentity, PublicRequestError> {
     let query_string = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(query.iter().map(|(k, v)| (k, v)))
         .finish();
     let candidates = authentication_candidates(headers, Some(&query_string));
-    let configured_keys: Vec<String> = state.config.read().unwrap_or_else(|e| e.into_inner()).value
-        ["api-keys"]
+    let config = state
+        .config
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let configured_keys = config.value["api-keys"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let mut policy_error = None;
-    if let Some(store) = &state.coordinator.store {
-        for (secret, _) in &candidates {
-            match store
-                .authenticate(secret.clone(), chrono::Utc::now().timestamp(), false)
-                .await
-            {
-                Ok(Some(KeyIdentity { resource, .. })) => {
-                    return Ok(AuthIdentity {
-                        key_id: Some(resource.id),
-                        principal: Some(secret.clone()),
-                    });
-                }
-                Ok(None) => {}
-                Err(error @ (StoreError::Disabled | StoreError::Expired)) => {
-                    policy_error.get_or_insert(error);
-                }
-                Err(error) => return Err(store_request_error(error)),
-            }
-        }
-        if let Some(error) = policy_error {
-            return Err(store_request_error(error));
-        }
-    } else {
-        for (secret, _) in &candidates {
-            if configured_keys.contains(secret) {
-                return Ok(AuthIdentity {
-                    key_id: None,
-                    principal: Some(secret.clone()),
-                });
-            }
+        .filter(|v| !v.is_empty());
+    for (secret, _) in &candidates {
+        if configured_keys.clone().any(|key| key == secret) {
+            return Ok(AccessIdentity {
+                principal: Arc::from(secret.as_str()),
+                provider: Arc::from("config-inline"),
+                is_native_key: true,
+            });
         }
     }
     if frontend_auth
@@ -485,15 +492,7 @@ async fn authenticate(
     {
         return Ok(identity);
     }
-    let store_required = if let Some(store) = &state.coordinator.store {
-        store
-            .authentication_required()
-            .await
-            .map_err(store_request_error)?
-    } else {
-        false
-    };
-    if store_required || !configured_keys.is_empty() || frontend_auth {
+    if configured_keys.clone().next().is_some() || frontend_auth {
         return Err(PublicRequestError {
             status: StatusCode::UNAUTHORIZED,
             message: if candidates.is_empty() {
@@ -505,7 +504,7 @@ async fn authenticate(
             authentication: true,
         });
     }
-    Ok(AuthIdentity::default())
+    Ok(AccessIdentity::default())
 }
 async fn authenticate_plugins(
     plugins: &[Arc<PluginAdapter>],
@@ -515,7 +514,7 @@ async fn authenticate_plugins(
     query: &[(String, String)],
     raw: &[u8],
     decoded: Option<&[u8]>,
-) -> Result<Option<AuthIdentity>, PublicRequestError> {
+) -> Result<Option<AccessIdentity>, PublicRequestError> {
     if !plugins.iter().any(|plugin| {
         plugin.is_active()
             && plugin
@@ -565,8 +564,13 @@ async fn authenticate_plugins(
             continue;
         }
         let cancel = CancellationToken::new();
-        if !matches!(plugin.invoke(cancel.clone(),"frontend_auth.identifier",json!({})).await,Ok(Value::String(id)) if !id.trim().is_empty())
-        {
+        let Ok(Value::String(provider)) = plugin
+            .invoke(cancel.clone(), "frontend_auth.identifier", json!({}))
+            .await
+        else {
+            continue;
+        };
+        if provider.trim().is_empty() {
             continue;
         }
         let Ok(response) = plugin
@@ -576,12 +580,14 @@ async fn authenticate_plugins(
             continue;
         };
         if response["Authenticated"].as_bool() == Some(true) {
-            return Ok(Some(AuthIdentity {
-                key_id: None,
+            return Ok(Some(AccessIdentity {
                 principal: response["Principal"]
                     .as_str()
-                    .filter(|v| !v.is_empty())
-                    .map(str::to_owned),
+                    .map(Arc::from)
+                    .unwrap_or_default(),
+                is_native_key: provider.trim().eq_ignore_ascii_case("config-inline")
+                    || provider.trim().eq_ignore_ascii_case("config-api-key"),
+                provider: Arc::from(provider),
             }));
         }
         let status = response["DenyStatusCode"]
@@ -605,19 +611,4 @@ async fn authenticate_plugins(
         }
     }
     Ok(None)
-}
-fn store_request_error(error: StoreError) -> PublicRequestError {
-    let (status, message) = match error {
-        StoreError::Disabled => (StatusCode::FORBIDDEN, "Key disabled"),
-        StoreError::Expired => (StatusCode::FORBIDDEN, "Key expired"),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Authentication service unavailable",
-        ),
-    };
-    PublicRequestError {
-        status,
-        message: message.into(),
-        authentication: true,
-    }
 }

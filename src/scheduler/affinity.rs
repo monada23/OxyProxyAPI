@@ -1,4 +1,3 @@
-use crate::core::Scope;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
@@ -51,61 +50,45 @@ impl AffinityConfig {
 }
 #[derive(Clone)]
 struct Entry {
-    provider_group: Option<i64>,
-    credential_group: Option<i64>,
     model: Arc<str>,
     credential: Arc<str>,
     expires: Instant,
     sequence: u64,
 }
 impl Entry {
-    fn matches(&self, scope: &Scope, model: &str) -> bool {
-        self.provider_group == scope.provider_group_id
-            && self.credential_group == scope.credential_group_id
-            && self.model.as_ref() == model
+    fn matches(&self, model: &str) -> bool {
+        self.model.as_ref() == model
     }
 }
 #[derive(Default)]
 pub(super) struct SessionCache {
-    // Revision is deliberately not part of the key: every use rechecks membership.
-    // Nested model/scope entries permit borrowed session lookup without allocation.
+    // Candidate membership is rechecked by selection; borrowed session lookup allocates nothing.
     entries: HashMap<Arc<str>, Vec<Entry>>,
     order: BTreeMap<u64, Arc<str>>,
     sequence: u64,
     count: usize,
 }
 impl SessionCache {
-    pub fn lookup(
-        &self,
-        session: &str,
-        scope: &Scope,
-        model: &str,
-        now: Instant,
-    ) -> Option<Arc<str>> {
+    pub fn lookup(&self, session: &str, model: &str, now: Instant) -> Option<Arc<str>> {
         let entries = self.entries.get(session)?;
-        let entry = entries.iter().find(|entry| entry.matches(scope, model))?;
+        let entry = entries.iter().find(|entry| entry.matches(model))?;
         if entry.expires > now {
             Some(Arc::clone(&entry.credential))
         } else {
             None
         }
     }
-    pub fn latest(&self, session: &str, scope: &Scope, now: Instant) -> Option<Arc<str>> {
+    pub fn latest(&self, session: &str, now: Instant) -> Option<Arc<str>> {
         self.entries
             .get(session)?
             .iter()
-            .filter(|entry| {
-                entry.provider_group == scope.provider_group_id
-                    && entry.credential_group == scope.credential_group_id
-                    && entry.expires > now
-            })
+            .filter(|entry| entry.expires > now)
             .max_by_key(|entry| entry.sequence)
             .map(|entry| Arc::clone(&entry.credential))
     }
     pub fn bind(
         &mut self,
         session: Arc<str>,
-        scope: &Scope,
         model: &str,
         credential: Arc<str>,
         now: Instant,
@@ -118,7 +101,7 @@ impl SessionCache {
                 config.ttl
             };
         let entries = self.entries.entry(Arc::clone(&session)).or_default();
-        if let Some(old) = entries.iter_mut().find(|entry| entry.matches(scope, model)) {
+        if let Some(old) = entries.iter_mut().find(|entry| entry.matches(model)) {
             old.expires = expires;
             // Binding order is independent of TTL refresh and eviction order.
             self.order.remove(&old.sequence);
@@ -129,8 +112,6 @@ impl SessionCache {
         } else {
             self.sequence += 1;
             entries.push(Entry {
-                provider_group: scope.provider_group_id,
-                credential_group: scope.credential_group_id,
                 model: Arc::from(model),
                 credential,
                 expires,
@@ -157,22 +138,12 @@ impl SessionCache {
             }
         }
     }
-    pub fn remove(&mut self, session: &str, scope: &Scope) {
-        if let Some(entries) = self.entries.get_mut(session) {
-            entries.retain(|entry| {
-                if entry.provider_group == scope.provider_group_id
-                    && entry.credential_group == scope.credential_group_id
-                {
-                    self.order.remove(&entry.sequence);
-                    self.count -= 1;
-                    false
-                } else {
-                    true
-                }
-            });
-            if entries.is_empty() {
-                self.entries.remove(session);
+    pub fn remove(&mut self, session: &str) {
+        if let Some(entries) = self.entries.remove(session) {
+            for entry in &entries {
+                self.order.remove(&entry.sequence);
             }
+            self.count -= entries.len();
         }
     }
     pub fn invalidate_sessions(&mut self, sessions: &[Arc<str>]) -> usize {
@@ -225,42 +196,18 @@ mod tests {
         let bounded = crate::scheduler::bound_session_identity(&raw);
         assert_ne!(raw, bounded.as_ref());
         for caller in ["", "caller-a", "caller-b"] {
-            for group in [None, Some(7)] {
-                let key = if caller.is_empty() {
-                    bounded.clone()
-                } else {
-                    Arc::from(format!("{caller}\0{bounded}"))
-                };
-                cache.bind(
-                    key,
-                    &Scope {
-                        provider_group_id: group,
-                        ..Default::default()
-                    },
-                    "model",
-                    Arc::from("auth"),
-                    now,
-                    &config,
-                );
-            }
+            let key = if caller.is_empty() {
+                bounded.clone()
+            } else {
+                Arc::from(format!("{caller}\0{bounded}"))
+            };
+            cache.bind(key, "model", Arc::from("auth"), now, &config);
         }
         let child: Arc<str> = Arc::from(format!("caller-a\0{bounded}:agent:child"));
-        cache.bind(
-            child.clone(),
-            &Scope::default(),
-            "model",
-            Arc::from("auth"),
-            now,
-            &config,
-        );
-        assert_eq!(cache.invalidate_sessions(&[bounded]), 6);
+        cache.bind(child.clone(), "model", Arc::from("auth"), now, &config);
+        assert_eq!(cache.invalidate_sessions(&[bounded]), 3);
         assert_eq!(cache.count, 1);
         assert_eq!(cache.order.len(), 1);
-        assert_eq!(
-            cache
-                .lookup(&child, &Scope::default(), "model", now)
-                .as_deref(),
-            Some("auth")
-        );
+        assert_eq!(cache.lookup(&child, "model", now).as_deref(), Some("auth"));
     }
 }

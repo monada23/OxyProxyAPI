@@ -63,7 +63,10 @@ impl Scheduler {
             let credential = &slot.credential;
             if !scope_allows_credential(&request.scope, &credential.id)
                 || request.excluded.contains(&credential.id)
-                || request.pinned.as_ref().is_some_and(|id| *id != credential.id)
+                || request
+                    .pinned
+                    .as_ref()
+                    .is_some_and(|id| *id != credential.id)
                 || credential.disabled
                 || credential.status.as_ref() == "disabled"
                 || !supports_model(credential, model)
@@ -96,22 +99,26 @@ impl Scheduler {
                 status: Arc::clone(&credential.status),
                 quota_deadline,
                 cooldown_reason,
-                attributes: credential.attributes.iter()
+                attributes: credential
+                    .attributes
+                    .iter()
                     .filter(|(key, _)| !sensitive_attribute(key))
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect(),
             });
         }
-        candidates.sort_unstable_by(|a, b| {
-            b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id))
-        });
+        candidates
+            .sort_unstable_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
         candidates
     }
 }
 
 impl ContinuityObservationOptions {
     fn allows(self, credential: &CredentialSnapshot) -> bool {
-        if self.required_auth_kind.is_some_and(|kind| auth_kind(credential) != Some(kind)) {
+        if self
+            .required_auth_kind
+            .is_some_and(|kind| auth_kind(credential) != Some(kind))
+        {
             return false;
         }
         if self.credential_policy == Some(CandidateCredentialPolicy::CodexAlphaSearchV1)
@@ -119,8 +126,11 @@ impl ContinuityObservationOptions {
         {
             return false;
         }
-        !self.disallow_free_auth || !credential.attributes.get("plan_type")
-            .is_some_and(|plan| plan.trim().eq_ignore_ascii_case("free"))
+        !self.disallow_free_auth
+            || !credential
+                .attributes
+                .get("plan_type")
+                .is_some_and(|plan| plan.trim().eq_ignore_ascii_case("free"))
     }
 }
 
@@ -131,33 +141,77 @@ fn auth_kind(credential: &CredentialSnapshot) -> Option<CandidateAuthKind> {
     for kind in [
         credential.attributes.get("auth_kind").map(String::as_str),
         credential.metadata.get("auth_kind").and_then(Value::as_str),
-    ].into_iter().flatten() {
-        if ["apikey", "api_key", "api-key"].iter().any(|name| kind.trim().eq_ignore_ascii_case(name)) {
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if ["apikey", "api_key", "api-key"]
+            .iter()
+            .any(|name| kind.trim().eq_ignore_ascii_case(name))
+        {
             return Some(CandidateAuthKind::ApiKey);
         }
-        if ["oauth", "oauth2"].iter().any(|name| kind.trim().eq_ignore_ascii_case(name)) {
+        if ["oauth", "oauth2"]
+            .iter()
+            .any(|name| kind.trim().eq_ignore_ascii_case(name))
+        {
             return Some(CandidateAuthKind::OAuth);
         }
     }
-    if credential.attributes.get("api_key").is_some_and(|key| !key.trim().is_empty()) {
+    if credential
+        .attributes
+        .get("api_key")
+        .is_some_and(|key| !key.trim().is_empty())
+    {
         return Some(CandidateAuthKind::ApiKey);
     }
-    if ["access_token", "refresh_token", "id_token", "email", "token_type", "expires_at", "expired"]
-        .iter().any(|key| credential.metadata.get(*key).and_then(Value::as_str)
-            .is_some_and(|value| !value.trim().is_empty()))
-        || ["token", "siwc", "service_account"].iter().any(|key| credential.metadata.get(*key)
-            .and_then(Value::as_object).is_some_and(|value| !value.is_empty()))
-    {
+    if [
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "email",
+        "token_type",
+        "expires_at",
+        "expired",
+    ]
+    .iter()
+    .any(|key| {
+        credential
+            .metadata
+            .get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty())
+    }) || ["token", "siwc", "service_account"].iter().any(|key| {
+        credential
+            .metadata
+            .get(*key)
+            .and_then(Value::as_object)
+            .is_some_and(|value| !value.is_empty())
+    }) {
         return Some(CandidateAuthKind::OAuth);
     }
     None
 }
 
 fn sensitive_attribute(key: &str) -> bool {
-    let compact: String = key.trim().chars()
+    let compact: String = key
+        .trim()
+        .chars()
         .filter(|c| !matches!(c, '_' | '-' | '.' | ' '))
-        .map(|c| c.to_ascii_lowercase()).collect();
-    ["apikey", "token", "secret", "cookie", "credential", "password", "storage",
-        "authorization", "authheader", "proxyurl"]
-        .iter().any(|fragment| compact.contains(fragment))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    [
+        "apikey",
+        "token",
+        "secret",
+        "cookie",
+        "credential",
+        "password",
+        "storage",
+        "authorization",
+        "authheader",
+        "proxyurl",
+    ]
+    .iter()
+    .any(|fragment| compact.contains(fragment))
 }

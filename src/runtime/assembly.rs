@@ -23,14 +23,13 @@ use crate::{
         catalog::{Catalogs, Models},
     },
     runtime::{
-        InstanceLock, Result, RuntimeError, RuntimeTasks,
+        Result, RuntimeError, RuntimeTasks,
         backends::{Authority, BackendConfig},
         credentials::{self, Credentials, RefreshJournal},
         kv::BoltStore,
         wsrelay,
     },
     scheduler::{AffinityConfig, RebindPolicy, RetryConfig, Scheduler, SchedulerConfig, Strategy},
-    store::{CredentialInfo, Inventory, ProviderInfo, Store},
     translate::common::signature::SignatureCache,
     transport::{TlsConfig, Transport, TransportConfig},
 };
@@ -128,12 +127,10 @@ pub struct Application {
     pub logger: Arc<Logger>,
     pub app_logger: Arc<AppLogger>,
     pub tasks: Arc<RuntimeTasks>,
-    pub store: Option<Arc<Store>>,
     pub plugins: Arc<RwLock<Arc<[Arc<PluginAdapter>]>>>,
     pub home: Option<Arc<HomeRuntime>>,
     pub relay: Arc<wsrelay::Manager>,
     pub tunnel: Arc<super::tunnel::Hub>,
-    instance_lock: Mutex<Option<InstanceLock>>,
     kv: Option<Arc<BoltStore>>,
     home_plugins: AsyncMutex<super::home_plugins::HomePlugins>,
     signatures: Arc<SignatureCache>,
@@ -227,17 +224,12 @@ impl Application {
             .as_ref()
             .map(|authority| Credentials::open_with_authority(authority.clone()).map(Arc::new))
             .transpose()?;
-        let (instance_lock, store, kv, refresh_journal) = if let Some(authority) = &authority {
-            let database = authority.auth_dir().join("oxyproxy.sqlite3");
-            // Store owns the ledger lock; keep application ownership separate, not a second lock of that file.
-            let lock =
-                InstanceLock::acquire(&authority.auth_dir().join("oxyproxy-runtime.sqlite3"))?;
+        let (kv, refresh_journal) = if let Some(authority) = &authority {
             let kv = Arc::new(BoltStore::open(&authority.auth_dir().join("kv.db"))?);
             let journal = Arc::new(authority.refresh_journal()?);
-            let store = Store::open(database).map_err(storage)?;
-            (Some(lock), Some(store), Some(kv), Some(journal))
+            (Some(kv), Some(journal))
         } else {
-            (None, None, None, None)
+            (None, None)
         };
         let catalogs = Arc::new(Catalogs::embedded().map_err(invalid)?);
         let registry = Arc::new(ModelRegistry::default());
@@ -248,7 +240,6 @@ impl Application {
             current_config.clone(),
             scheduler.clone(),
             registry.clone(),
-            store.clone(),
             tasks.clone(),
         ));
         if let Some(credentials) = &credentials {
@@ -295,12 +286,10 @@ impl Application {
             logger,
             app_logger,
             tasks,
-            store,
             plugins: Arc::new(RwLock::new(Arc::from([]))),
             home,
             relay: wsrelay::Manager::new(wsrelay::Options::default()),
             tunnel: super::tunnel::Hub::new(),
-            instance_lock: Mutex::new(instance_lock),
             kv,
             refresh_journal,
             signatures: Arc::new(SignatureCache::default()),
@@ -510,57 +499,7 @@ impl Application {
                 executor_ids.insert(Arc::from(plugin.provider.as_str()));
             }
         }
-        let published_providers: BTreeSet<_> = executor_ids
-            .iter()
-            .cloned()
-            .chain(
-                state
-                    .loaded
-                    .iter()
-                    .flat_map(|plugin| plugin.auth_providers.iter().cloned()),
-            )
-            .chain(
-                credentials
-                    .iter()
-                    .filter(|auth| auth.attributes.contains_key("auth_plugin_id"))
-                    .map(|auth| auth.provider.clone()),
-            )
-            .collect();
-        if let Some(store) = &self.store {
-            let keys: Vec<_> = config.value["api-keys"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(|key| (key.to_owned(), None))
-                .collect();
-            store
-                .upsert_config_keys(keys, chrono::Utc::now().timestamp())
-                .await
-                .map_err(storage)?;
-            store
-                .set_inventory(Inventory {
-                    providers: published_providers
-                        .iter()
-                        .map(|provider| ProviderInfo {
-                            provider_id: provider.to_string(),
-                            display_name: provider.to_string(),
-                        })
-                        .collect(),
-                    credentials: credentials
-                        .iter()
-                        .filter(|credential| published_providers.contains(&credential.provider))
-                        .map(|credential| CredentialInfo {
-                            credential_id: credential.id.to_string(),
-                            provider_id: credential.provider.to_string(),
-                            name: credential.label.to_string(),
-                            auth_index: credential.auth_index.to_string(),
-                        })
-                        .collect(),
-                })
-                .await
-                .map_err(storage)?;
-        }
+
         // Remove stale explicit plugin bindings too, not merely global executor identities.
         for provider in &state.executors {
             self.coordinator.remove_executor(provider);
@@ -1061,15 +1000,6 @@ impl Application {
         if let Some(kv) = &self.kv {
             kv.close();
         }
-        if let Some(store) = &self.store {
-            if let Err(error) = store.shutdown().await {
-                failure.get_or_insert_with(|| storage(error));
-            }
-        }
-        self.instance_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
         *done = Some(
             failure
                 .as_ref()
@@ -1099,9 +1029,6 @@ fn same_credential(a: &CredentialSnapshot, b: &CredentialSnapshot) -> bool {
 }
 fn invalid(error: impl std::fmt::Display) -> RuntimeError {
     RuntimeError::Invalid(error.to_string())
-}
-fn storage(error: impl std::fmt::Display) -> RuntimeError {
-    RuntimeError::Storage(error.to_string())
 }
 fn unsigned(config: &Value, key: &str) -> u64 {
     config[key].as_u64().unwrap_or(0)

@@ -44,7 +44,8 @@ fn context(source: &str, caller: &str) -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: uuid::Uuid::nil(),
         trace_id: Arc::from(""),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: Default::default(),
         requested_model: Arc::from("kimi-k3"),
         route: Arc::from("/v1/messages"),

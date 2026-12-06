@@ -435,7 +435,7 @@ fn owner_scope(context: &RequestContext, tier: &str) -> Uuid {
         &Uuid::NAMESPACE_URL,
         format!(
             "copilot-owner:{tier}\0{}\0{}",
-            context.key_id.map(|id| id.to_string()).unwrap_or_default(),
+            context.caller_scope,
             context.session_id.as_deref().unwrap_or_default()
         )
         .as_bytes(),

@@ -41,7 +41,8 @@ fn context(format: &str) -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: uuid::Uuid::new_v4(),
         trace_id: Arc::from("meta-fixture"),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         caller_scope: Arc::from(""),
         client_key_hash: None,
         scope: ScopeSnapshot::default(),

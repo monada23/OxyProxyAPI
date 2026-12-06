@@ -19,7 +19,8 @@ fn context(model: &str) -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: uuid::Uuid::new_v4(),
         trace_id: Arc::from("devin-test"),
-        key_id: None,
+        access: Default::default(),
+        client_metadata: Default::default(),
         scope: ScopeSnapshot::default(),
         requested_model: Arc::from(model),
         route: Arc::from("/v1/chat/completions"),
@@ -484,15 +485,32 @@ async fn media_signatures_and_business_tool_results_reach_the_frozen_wire() {
 }
 
 #[tokio::test]
-async fn real_execution_task_settles_accepted_truncation_as_pending_not_free() {
+async fn real_execution_task_publishes_accepted_truncation_and_releases_capacity() {
     use oxyproxy_api::{
-        core::{AdmissionRequest, SelectionRequest, execution::ExecutionTask},
+        core::{
+            SelectionRequest,
+            execution::ExecutionTask,
+            usage_publication::{PublishFuture, UsagePublisher},
+        },
+        plugin::services::UsageRecord,
         providers::ProviderExecutor,
         runtime::RuntimeTasks,
         scheduler::Scheduler,
-        store::{CredentialInfo, Inventory, KeyCreate, PriceCreate, ProviderInfo, Store},
-        usage::{PriceSpec, PricingMode, TokenRates},
     };
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Published(Mutex<Vec<UsageRecord>>);
+    impl UsagePublisher for Published {
+        fn publish<'a>(
+            &'a self,
+            record: UsageRecord,
+            _cancel: CancellationToken,
+        ) -> PublishFuture<'a> {
+            Box::pin(async move { self.0.lock().unwrap().push(record) })
+        }
+    }
+
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/compat/devin/semantic.json")).unwrap();
     let hex = fixture["cases"][0]["frames_hex"].as_str().unwrap();
@@ -501,56 +519,14 @@ async fn real_execution_task_settles_accepted_truncation_as_pending_not_free() {
         .chunks_exact(2)
         .map(|h| u8::from_str_radix(std::str::from_utf8(h).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
-    frames.truncate(frames.len() - 7); // The real text and usage arrive, but the EOS trailer does not.
+    frames.truncate(frames.len() - 7);
     let (base, _, server) =
         serve_once(200, "Content-Type: application/connect+proto\r\n", frames).await;
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("ledger.sqlite3")).unwrap();
-    store
-        .set_inventory(Inventory {
-            providers: vec![ProviderInfo {
-                provider_id: "devin".into(),
-                display_name: "Devin".into(),
-            }],
-            credentials: vec![CredentialInfo {
-                credential_id: "devin-test".into(),
-                provider_id: "devin".into(),
-                name: "test".into(),
-                auth_index: "0".into(),
-            }],
-        })
-        .await
-        .unwrap();
-    let now = chrono::Utc::now().timestamp();
-    let key = store
-        .create_key(
-            KeyCreate {
-                name: "finite".into(),
-                quota_usd: Some("1".into()),
-                ..Default::default()
-            },
-            now,
-        )
-        .await
-        .unwrap()
-        .resource
-        .id;
-    let admission = store
-        .admit(AdmissionRequest {
-            request_id: uuid::Uuid::new_v4(),
-            key_id: key,
-            now,
-        })
-        .await
-        .unwrap();
-    let mut ctx = (*context("devin/swe-2")).clone();
-    ctx.request_id = admission.request_id;
-    ctx.key_id = Some(key);
-    ctx.scope = admission.scope.clone();
-    let ctx = Arc::new(ctx);
+    let ctx = context("devin/swe-2");
     let mut auth = (*credential(&base)).clone();
     auth.models = Arc::from([Arc::from("devin/swe-2")]);
     auth.status = "active".into();
+    auth.capacity = 1;
     let auth = Arc::new(auth);
     let provider = Arc::new(ProviderExecutor::Devin(provider()));
     let mut prepared = provider
@@ -562,51 +538,23 @@ async fn real_execution_task_settles_accepted_truncation_as_pending_not_free() {
         )
         .await
         .unwrap();
-    store
-        .create_price(PriceCreate {
-            provider_id: "devin".into(),
-            upstream_model: prepared.upstream_model.to_string(),
-            service_tier: "".into(),
-            operation: "generate".into(),
-            spec: PriceSpec {
-                mode: PricingMode::Local,
-                reported_field: None,
-                token_rates: Some(TokenRates {
-                    input_uncached: "1".into(),
-                    input_cache_read: "0.1".into(),
-                    input_cache_write: "1".into(),
-                    output_non_reasoning: "2".into(),
-                    output_reasoning: "2".into(),
-                    unclassified: "0".into(),
-                }),
-                metric_rates: vec![],
-            },
-        })
-        .await
-        .unwrap();
     let scheduler = Arc::new(Scheduler::default());
     scheduler.replace(vec![auth]).unwrap();
+    let selection = SelectionRequest {
+        provider: "devin".into(),
+        model: "devin/swe-2".into(),
+        scope: ctx.scope.clone(),
+        ..Default::default()
+    };
     let lease = scheduler
-        .acquire(
-            &SelectionRequest {
-                provider: "devin".into(),
-                model: "devin/swe-2".into(),
-                scope: ctx.scope.clone(),
-                ..Default::default()
-            },
-            std::time::Instant::now(),
-        )
+        .acquire(&selection, std::time::Instant::now())
         .unwrap();
     let tasks = RuntimeTasks::default();
-    let task = ExecutionTask::start(
-        scheduler,
-        lease,
-        ctx,
-        &mut prepared,
-        Some((store.clone(), admission)),
-    )
-    .await
-    .unwrap();
+    let published = Arc::new(Published::default());
+    let task = ExecutionTask::start(scheduler.clone(), lease, ctx, &mut prepared)
+        .await
+        .unwrap()
+        .with_usage_publisher(Some(published.clone()));
     let response = task
         .execute(provider, prepared, &tasks, CancellationToken::new())
         .await
@@ -614,18 +562,13 @@ async fn real_execution_task_settles_accepted_truncation_as_pending_not_free() {
     assert!(response.body.collect().await.is_err());
     tasks.join().await.unwrap();
     server.await.unwrap();
-    let summary = store.usage(key, None, None, now).await.unwrap();
-    assert_eq!(summary.unresolved_attempts, 1);
-    assert!(
-        store
-            .admit(AdmissionRequest {
-                request_id: uuid::Uuid::new_v4(),
-                key_id: key,
-                now
-            })
-            .await
-            .is_err(),
-        "finite key must block until reconciliation"
-    );
-    store.shutdown().await.unwrap();
+    let records = published.0.lock().unwrap();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].failed);
+    assert_eq!(records[0].provider, "devin");
+    assert_eq!(records[0].detail["input_tokens"], 115);
+    assert_eq!(records[0].detail["output_tokens"], 20);
+    scheduler
+        .acquire(&selection, std::time::Instant::now())
+        .unwrap();
 }

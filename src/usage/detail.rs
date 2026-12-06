@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::HashSet;
 
 pub const TOOL_METRICS: &[&str] = &[
     "web_search_calls",
@@ -55,72 +54,6 @@ const TOKEN_FIELDS: &[&str] = &[
     "image_count",
 ];
 
-pub fn validate_spec(spec: &PriceSpec) -> Result<(), UsageError> {
-    match spec.mode {
-        PricingMode::Reported => {
-            if !matches!(
-                spec.reported_field.as_deref(),
-                Some("cost" | "cost_in_usd_ticks")
-            ) || spec.token_rates.is_some()
-                || !spec.metric_rates.is_empty()
-            {
-                return Err(UsageError::InvalidNumber(
-                    "reported price requires only reported_field".into(),
-                ));
-            }
-        }
-        PricingMode::Local => {
-            if spec.reported_field.is_some() {
-                return Err(UsageError::InvalidNumber(
-                    "local price cannot include reported_field".into(),
-                ));
-            }
-            let rates = spec
-                .token_rates
-                .as_ref()
-                .ok_or_else(|| UsageError::MissingMetric("token_rates".into()))?;
-            for value in [
-                &rates.input_uncached,
-                &rates.input_cache_read,
-                &rates.input_cache_write,
-                &rates.output_non_reasoning,
-                &rates.output_reasoning,
-                &rates.unclassified,
-            ] {
-                decimal_ticks(value)?;
-            }
-            let mut metrics = HashSet::new();
-            for rate in &spec.metric_rates {
-                if rate.per <= 0
-                    || !(TOOL_METRICS.contains(&rate.metric.as_str())
-                        || MEDIA_METRICS.contains(&rate.metric.as_str()))
-                    || !metrics.insert(rate.metric.as_str())
-                {
-                    return Err(UsageError::InvalidNumber(
-                        "metric must be supported, unique and have positive per".into(),
-                    ));
-                }
-                decimal_ticks(&rate.usd)?;
-            }
-            if metrics.contains("image_count") && metrics.contains("media_counts.completion_media")
-            {
-                return Err(UsageError::InvalidNumber("image metrics overlap".into()));
-            }
-            let summaries = usize::from(metrics.contains("num_server_side_tools_used"))
-                + usize::from(metrics.contains("tool_calls_executed"));
-            if summaries > 1
-                || (summaries > 0
-                    && metrics.iter().filter(|m| TOOL_METRICS.contains(m)).count() > 1)
-            {
-                return Err(UsageError::InvalidNumber(
-                    "tool summary metrics overlap".into(),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn select_fields(value: &Value, names: &[&str]) -> Value {
     let mut out = Map::new();
     for name in names {
@@ -134,7 +67,7 @@ fn select_fields(value: &Value, names: &[&str]) -> Value {
     Value::Object(out)
 }
 
-/// Persist only the usage schema; provider payloads and arbitrary metadata never enter SQLite.
+/// Keep only the CPA usage schema, without arbitrary provider response metadata.
 pub fn sanitize_detail(detail: &Value) -> Value {
     let mut out = Map::new();
     for key in TOKEN_FIELDS {

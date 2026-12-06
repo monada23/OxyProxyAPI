@@ -270,8 +270,7 @@ pub fn scope(auth: &str, context: &RequestContext, request: &ExecutionRequest) -
         .metadata
         .get("caller_scope")
         .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| context.key_id.map(|id| id.to_string()).unwrap_or_default());
+        .unwrap_or(&context.caller_scope);
     let session = context.session_id.as_deref().unwrap_or_default();
     let scope = Uuid::new_v5(
         &Uuid::NAMESPACE_URL,

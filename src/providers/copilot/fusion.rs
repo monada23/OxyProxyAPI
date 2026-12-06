@@ -41,7 +41,11 @@ impl CopilotProvider {
             parent.select_primary(&phase)?;
             let response = self
                 .send_prepared(&prepared, &state, &context, &cancel)
-                .await?;
+                .await
+                .inspect_err(|error| phase.observation.record_failure(Arc::new(error.clone())))?;
+            phase
+                .observation
+                .observe_response_headers(&response.headers);
             return Ok((prepared, response));
         }
         let draft_response = self
@@ -50,6 +54,9 @@ impl CopilotProvider {
         let (mut response, mut draft, mut draft_error) = match draft_response {
             Ok(response) => {
                 let status = response.status;
+                phase
+                    .observation
+                    .observe_response_headers(&response.headers);
                 let headers = response.headers;
                 match read_output(response.body, &state.route.format, prepared.stream, &cancel)
                     .await
@@ -61,8 +68,9 @@ impl CopilotProvider {
             Err(error) => (None, Output::default(), Some(error)),
         };
         draft.native.publish(prepared.observation.as_ref());
-        if draft_error.is_some() {
-            phase.observation.mark_failed();
+        phase.observation.complete();
+        if let Some(error) = &draft_error {
+            phase.observation.record_failure(Arc::new(error.clone()));
         }
         if continuation && repeats_answered(&plan, &draft.native.message, &state.route.format) {
             draft_error = Some(repeated_tool());
@@ -150,28 +158,34 @@ impl CopilotProvider {
                             .send_prepared(&review_prepared, &review_state, &context, &cancel)
                             .await
                         {
-                            Ok(response) => match read_output(
-                                response.body,
-                                &review_state.route.format,
-                                false,
-                                &cancel,
-                            )
-                            .await
-                            {
-                                Ok(output) => {
-                                    output.native.publish(review_prepared.observation.as_ref());
-                                    if !output.native.tools {
-                                        verdict = output.native.text;
+                            Ok(response) => {
+                                review_phase
+                                    .observation
+                                    .observe_response_headers(&response.headers);
+                                let result = read_output(
+                                    response.body,
+                                    &review_state.route.format,
+                                    false,
+                                    &cancel,
+                                )
+                                .await;
+                                review_phase.observation.complete();
+                                match result {
+                                    Ok(output) => {
+                                        output.native.publish(review_prepared.observation.as_ref());
+                                        if !output.native.tools {
+                                            verdict = output.native.text;
+                                        }
+                                    }
+                                    Err((output, error)) => {
+                                        output.native.publish(review_prepared.observation.as_ref());
+                                        review_phase.observation.record_failure(Arc::new(error));
+                                        reason = "judge_call_failed".into();
                                     }
                                 }
-                                Err((output, _)) => {
-                                    output.native.publish(review_prepared.observation.as_ref());
-                                    review_phase.observation.mark_failed();
-                                    reason = "judge_call_failed".into();
-                                }
-                            },
-                            Err(_) => {
-                                review_phase.observation.mark_failed();
+                            }
+                            Err(error) => {
+                                review_phase.observation.record_failure(Arc::new(error));
                                 reason = "judge_call_failed".into();
                             }
                         }
@@ -251,31 +265,49 @@ impl CopilotProvider {
         if !buffer {
             parent.select_primary(&final_phase)?;
             return final_response
-                .map(|response| (next, response))
+                .map(|response| {
+                    final_phase
+                        .observation
+                        .observe_response_headers(&response.headers);
+                    (next, response)
+                })
+                .inspect_err(|error| {
+                    final_phase
+                        .observation
+                        .record_failure(Arc::new(error.clone()))
+                })
                 .map_err(repair_error);
         }
         let final_result = match final_response {
             Ok(response) => {
                 let status = response.status;
+                final_phase
+                    .observation
+                    .observe_response_headers(&response.headers);
                 let headers = response.headers;
-                match read_output(
+                let result = read_output(
                     response.body,
                     &final_state.route.format,
                     next.stream,
                     &cancel,
                 )
-                .await
-                {
+                .await;
+                final_phase.observation.complete();
+                match result {
                     Ok(output) => Ok((status, headers, output)),
                     Err((output, error)) => {
                         output.native.publish(next.observation.as_ref());
-                        final_phase.observation.mark_failed();
+                        final_phase
+                            .observation
+                            .record_failure(Arc::new(error.clone()));
                         Err(error)
                     }
                 }
             }
             Err(error) => {
-                final_phase.observation.mark_failed();
+                final_phase
+                    .observation
+                    .record_failure(Arc::new(error.clone()));
                 Err(error)
             }
         };
@@ -1273,7 +1305,8 @@ mod pinned_tests {
             let context = Arc::new(RequestContext {
                 request_id: Uuid::new_v4(),
                 trace_id: Arc::from("fixture"),
-                key_id: None,
+                access: Default::default(),
+                client_metadata: Default::default(),
                 scope: Default::default(),
                 requested_model: Arc::from("copilot/fusion-max"),
                 route: Arc::from("/v1/chat/completions"),

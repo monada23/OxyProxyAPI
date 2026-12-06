@@ -31,25 +31,48 @@ pub type ProviderId = Arc<str>;
 pub type CredentialId = Arc<str>;
 pub const UPSTREAM_REVISION: &str = "1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd";
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Scope {
-    pub provider_group_id: Option<i64>,
-    pub credential_group_id: Option<i64>,
-    pub revision: u64,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct ScopeSnapshot {
-    pub scope: Scope,
     pub providers: Option<Arc<HashSet<ProviderId>>>,
     pub credentials: Option<Arc<HashSet<CredentialId>>>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct AccessIdentity {
+    pub principal: Arc<str>,
+    pub provider: Arc<str>,
+    pub is_native_key: bool,
+}
+
+impl std::fmt::Debug for AccessIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AccessIdentity")
+            .field("principal", &"[REDACTED]")
+            .field("provider", &self.provider)
+            .field("is_native_key", &self.is_native_key)
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientRequestMetadata {
+    pub endpoint: Arc<str>,
+    pub client_ip: Arc<str>,
+    pub resolved_client_ip: Arc<str>,
+    pub x_forwarded_for: Arc<str>,
+    pub user_agent: Arc<str>,
+    pub node_kind: Arc<str>,
+    pub is_fork: bool,
+    pub is_compaction: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct RequestContext {
     pub request_id: Uuid,
     pub trace_id: Arc<str>,
-    pub key_id: Option<i64>,
+    pub access: AccessIdentity,
+    pub client_metadata: ClientRequestMetadata,
     pub scope: ScopeSnapshot,
     pub requested_model: Arc<str>,
     pub route: Arc<str>,
@@ -218,75 +241,4 @@ impl ExecutionError {
                 .or_else(|| source.source())?;
         }
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct UsageRecord {
-    pub execution_id: Uuid,
-    pub parent_attempt_id: Uuid,
-    pub request_id: Uuid,
-    pub key_id: i64,
-    pub provider: ProviderId,
-    pub credential_id: CredentialId,
-    pub model: Arc<str>,
-    pub requested_model: Arc<str>,
-    pub service_tier: Arc<str>,
-    pub operation: Arc<str>,
-    pub pricing_revision: Option<(i64, i64)>,
-    pub additional: bool,
-    pub failed: bool,
-    pub completed_at: i64,
-    pub detail: Value,
-}
-
-#[derive(Clone, Debug)]
-pub struct AdmissionRequest {
-    pub request_id: Uuid,
-    pub key_id: i64,
-    pub now: i64,
-}
-
-#[derive(Clone, Debug)]
-pub struct Admission {
-    pub request_id: Uuid,
-    pub key_id: i64,
-    pub scope: ScopeSnapshot,
-    pub generations: [i64; 4],
-}
-
-#[derive(Clone, Debug)]
-pub struct AttemptStart {
-    pub attempt_id: Uuid,
-    pub admission: Admission,
-    pub credential_id: CredentialId,
-    pub provider: ProviderId,
-    pub model: Arc<str>,
-    pub requested_model: Arc<str>,
-    pub service_tier: Arc<str>,
-    pub operation: Arc<str>,
-    pub pricing_revision: Option<(i64, i64)>,
-    pub now: i64,
-}
-
-#[derive(Clone, Debug)]
-pub struct Settlement {
-    pub attempt_id: Uuid,
-    pub key_id: i64,
-    pub records: Vec<UsageRecord>,
-    pub completed_at: i64,
-    pub accepted: bool,
-    pub failed: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct ResetCommand {
-    pub key_id: i64,
-    pub counters: Vec<String>,
-    pub now: i64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct ResetResult {
-    pub key_id: i64,
-    pub generations: [i64; 4],
 }

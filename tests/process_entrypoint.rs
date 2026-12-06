@@ -181,7 +181,7 @@ fn cloud_standby_is_signal_only_and_does_not_watch_new_config() {
 }
 #[cfg(unix)]
 #[test]
-fn actual_server_health_management_and_sigterm_release_state_lock() {
+fn actual_server_health_management_and_sigterm_allow_restart() {
     let directory = tempfile::tempdir().unwrap();
     let plugins = compile_native(directory.path());
     let events = directory.path().join("events");

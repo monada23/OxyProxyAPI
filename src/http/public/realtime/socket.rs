@@ -12,7 +12,6 @@ pub(super) async fn upgrade(
     request: Request,
 ) -> Response {
     let uri = request.uri().clone();
-    let headers = request.headers().clone();
     let authenticated = match auth::authenticate(&state, request, true).await { Ok(value) => value, Err(error) => return error };
     let upgrade = match upgrade {
         Ok(upgrade) => upgrade,
@@ -75,13 +74,14 @@ pub(super) async fn upgrade(
     let upgrade = if let Some(protocol) = protocol { upgrade.protocols([protocol]) } else { upgrade };
     let response = upgrade.max_message_size(16 << 20).on_upgrade(move |downstream| async move {
         let _guard = guard.take().unwrap_or_else(|| SocketGuard(runtime.clone()));
-        relay(state, downstream, socket, runtime, lease, uri, headers).await;
+        relay(downstream, socket, runtime, lease).await;
     });
     response
 }
 
-async fn relay(state: Arc<RealtimeState>, mut downstream: WebSocket, mut upstream: wreq::ws::WebSocket, runtime: Arc<RealtimeSession>, lease: Option<crate::runtime::realtime::CallLease>, uri: http::Uri, headers: HeaderMap) {
+async fn relay(mut downstream: WebSocket, mut upstream: wreq::ws::WebSocket, runtime: Arc<RealtimeSession>, lease: Option<crate::runtime::realtime::CallLease>) {
     let cancel = runtime.cancel.clone();
+    let context = runtime.context();
     loop {
         tokio::select! { biased;
             _ = cancel.cancelled() => break,
@@ -94,13 +94,6 @@ async fn relay(state: Arc<RealtimeState>, mut downstream: WebSocket, mut upstrea
                     Message::Close(frame) => { let _ = upstream.send(UpstreamMessage::Close(frame.map(|frame| wreq::ws::message::CloseFrame { code: frame.code.into(), reason: frame.reason.to_string().into() }))).await; break; }
                 };
                 if let Some(payload) = payload {
-                    let mut request = Request::new(Body::from(payload.clone()));
-                    *request.uri_mut() = uri.clone(); *request.headers_mut() = headers.clone();
-                    *request.method_mut() = http::Method::POST;
-                    request.headers_mut().remove(header::CONTENT_ENCODING);
-                    request.headers_mut().remove(header::CONTENT_LENGTH);
-                    let authenticated = match auth::authenticate(&state, request, true).await { Ok(public) => public, Err(response) => { send_error(&mut downstream, response).await; break; } };
-                    let context = authenticated.public.context(runtime.context().requested_model.clone(), authenticated.public.path.clone(), "realtime", "codex");
                     match runtime.before_input(&payload, &context).await {
                         Ok(Some(payload)) => { outgoing = if matches!(outgoing, UpstreamMessage::Text(_)) { UpstreamMessage::text(String::from_utf8_lossy(&payload).into_owned()) } else { UpstreamMessage::Binary(payload) }; },
                         Ok(None) => {},

@@ -112,7 +112,6 @@ async fn responses_native_plugin_http_stream_and_compact() {
         config.clone(),
         scheduler.clone(),
         registry,
-        None,
         Arc::new(RuntimeTasks::default()),
     ));
     coordinator.register_plugin_executor(
@@ -198,9 +197,16 @@ async fn responses_native_plugin_http_stream_and_compact() {
                 .iter()
                 .any(|message| message.contains("response.completed"))
         );
-        for event in ["response.created", "\"delta\":\"hello\"", "response.completed"] {
+        for event in [
+            "response.created",
+            "\"delta\":\"hello\"",
+            "response.completed",
+        ] {
             assert_eq!(
-                messages.iter().filter(|message| message.contains(event)).count(),
+                messages
+                    .iter()
+                    .filter(|message| message.contains(event))
+                    .count(),
                 2,
                 "{path}: expected {event} for both create and append turns"
             );
@@ -266,7 +272,10 @@ async fn responses_native_plugin_http_stream_and_compact() {
             }
             tokio::task::yield_now().await;
         }
-        assert!(pending.is_finished(), "heartbeat did not commit response headers");
+        assert!(
+            pending.is_finished(),
+            "heartbeat did not commit response headers"
+        );
         let response = pending.await.unwrap().unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
@@ -279,7 +288,14 @@ async fn responses_native_plugin_http_stream_and_compact() {
         );
         let mut response_body = response.into_body().into_data_stream();
         let first = response_body.next().await.unwrap().unwrap();
-        assert_eq!(first.as_ref(), if streaming { &b": keep-alive\n\n"[..] } else { &b" "[..] });
+        assert_eq!(
+            first.as_ref(),
+            if streaming {
+                &b": keep-alive\n\n"[..]
+            } else {
+                &b" "[..]
+            }
+        );
         assert!(!*release.0.lock().unwrap());
         *release.0.lock().unwrap() = true;
         release.1.notify_one();
@@ -480,6 +496,11 @@ async fn responses_preparation_continues_one_framer_across_empty_and_fragmented_
         body: Body::from_stream(futures_util::stream::iter(chunks)),
         incomplete: false,
         metadata: Default::default(),
-    }).await.unwrap();
-    assert_eq!(to_bytes(response.body, 4096).await.unwrap(), Bytes::from([bytes.as_ref(), b"\n"].concat()));
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        to_bytes(response.body, 4096).await.unwrap(),
+        Bytes::from([bytes.as_ref(), b"\n"].concat())
+    );
 }

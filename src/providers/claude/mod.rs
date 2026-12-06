@@ -325,12 +325,11 @@ impl ClaudeProvider {
         if policy.cli && policy.cloak {
             prepared_state.aliases = aliases::remap(
                 &mut body,
-                &format!(
-                    "client-key:{}",
-                    context
-                        .key_id
-                        .map_or_else(|| "anonymous".into(), |id| id.to_string())
-                ),
+                if context.caller_scope.is_empty() {
+                    "cpa-claude-mcp-default-caller"
+                } else {
+                    &context.caller_scope
+                },
             );
         }
         let mut original_translated: Value = serde_json::from_slice(&translated.body)
@@ -413,12 +412,16 @@ impl ClaudeProvider {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         let scope = state::hash(&format!(
-            "claude\0{}://{}{}\0{}\0{:?}",
+            "claude\0{}://{}{}\0{}\0{}",
             endpoint.scheme(),
             endpoint.host_str().unwrap_or(""),
             endpoint.path(),
             credential.id,
-            context.key_id
+            if context.caller_scope.is_empty() {
+                "cpa-claude-thread-default-caller"
+            } else {
+                &context.caller_scope
+            }
         ));
         let policy_hash = state::hash(&format!(
             "{}\0{}\0{}",

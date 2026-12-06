@@ -515,7 +515,8 @@ mod tests {
             let context = RequestContext {
                 request_id: uuid::Uuid::nil(),
                 trace_id: Arc::from(""),
-                key_id: None,
+                access: Default::default(),
+                client_metadata: Default::default(),
                 scope: Default::default(),
                 requested_model: Arc::from("kimi-k3-256k"),
                 route: Arc::from("/v1/messages"),

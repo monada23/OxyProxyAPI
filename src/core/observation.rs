@@ -1,6 +1,6 @@
 use std::{
     fmt,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -11,7 +11,6 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::ExecutionError;
-use crate::store::{PhaseStart, Store};
 
 #[derive(Debug)]
 pub struct AdditionalUsage {
@@ -36,6 +35,9 @@ pub struct ObservedUsage {
     pub accepted: bool,
     pub terminal: bool,
     pub failed: bool,
+    pub failure: Option<Arc<ExecutionError>>,
+    pub completed: Option<Duration>,
+    pub response_headers: HeaderMap,
     pub primary_detail: Option<Value>,
     pub additional: Vec<AdditionalUsage>,
     pub phases: Vec<ExecutionPhase>,
@@ -44,23 +46,18 @@ pub struct ObservedUsage {
     pub first_token_event: Option<Duration>,
 }
 
-struct PhaseAuthority {
-    store: Arc<Store>,
-    parent_attempt_id: Uuid,
-}
-
 struct ObservationState {
     usage: Mutex<ObservedUsage>,
-    authority: OnceLock<PhaseAuthority>,
     started: Instant,
+    requested_at: chrono::DateTime<chrono::Utc>,
 }
 
 impl Default for ObservationState {
     fn default() -> Self {
         Self {
             usage: Mutex::new(ObservedUsage::default()),
-            authority: OnceLock::new(),
             started: Instant::now(),
+            requested_at: chrono::Utc::now(),
         }
     }
 }
@@ -77,20 +74,6 @@ impl fmt::Debug for ExecutionObservation {
 }
 
 impl ExecutionObservation {
-    pub(super) fn bind_phases(
-        &self,
-        store: Arc<Store>,
-        parent_attempt_id: Uuid,
-    ) -> Result<(), crate::store::StoreError> {
-        self.0
-            .authority
-            .set(PhaseAuthority {
-                store,
-                parent_attempt_id,
-            })
-            .map_err(|_| crate::store::StoreError::Conflict("observation_already_started".into()))
-    }
-
     pub async fn begin_phase(
         &self,
         model: Arc<str>,
@@ -98,20 +81,6 @@ impl ExecutionObservation {
         operation: Arc<str>,
     ) -> Result<ExecutionPhase, ExecutionError> {
         let execution_id = Uuid::new_v4();
-        if let Some(authority) = self.0.authority.get() {
-            authority
-                .store
-                .begin_phase(PhaseStart {
-                    execution_id,
-                    parent_attempt_id: authority.parent_attempt_id,
-                    model: model.clone(),
-                    service_tier: service_tier.clone(),
-                    operation: operation.clone(),
-                    now: chrono::Utc::now().timestamp(),
-                })
-                .await
-                .map_err(|error| phase_error(error.to_string()))?;
-        }
         let phase = ExecutionPhase {
             execution_id,
             model,
@@ -189,6 +158,39 @@ impl ExecutionObservation {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .failed = true;
+    }
+
+    pub fn record_failure(&self, error: Arc<ExecutionError>) {
+        let mut usage = self.0.usage.lock().unwrap_or_else(|e| e.into_inner());
+        usage.failed = true;
+        usage
+            .completed
+            .get_or_insert_with(|| self.0.started.elapsed());
+        if !error.headers.is_empty() {
+            usage.response_headers = error.headers.clone();
+        }
+        usage.failure = Some(error);
+    }
+
+    pub fn observe_response_headers(&self, headers: &HeaderMap) {
+        self.0
+            .usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .response_headers = headers.clone();
+    }
+
+    pub fn complete(&self) {
+        self.0
+            .usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .completed
+            .get_or_insert_with(|| self.0.started.elapsed());
+    }
+
+    pub(crate) fn started_at(&self) -> (chrono::DateTime<chrono::Utc>, Duration) {
+        (self.0.requested_at, self.0.started.elapsed())
     }
 
     pub fn replace_primary_detail(&self, detail: Value) {

@@ -4,7 +4,7 @@ pub(crate) use file::serve_file;
 use axum::{body::Body, extract::Request, middleware::Next, response::Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{collections::HashSet, net::IpAddr, sync::Arc};
 
 pub const EXPOSED_HEADERS: &str = "X-CPA-TRACE-ID, X-CPA-VERSION, X-CPA-COMMIT, X-CPA-BUILD-DATE, X-CPA-SUPPORT-PLUGIN, X-CPA-SERVER-ID, X-CPA-HOME-VERSION, X-CPA-HOME-BUILD-DATE, X-SERVER-VERSION, X-SERVER-BUILD-DATE, Location, Retry-After, ETag, X-Request-Id, OpenAI-Request-Id";
 const ALLOWED_HEADERS: &str =
@@ -262,4 +262,138 @@ pub fn response_with_body(status: StatusCode, content_type: HeaderValue, body: B
         .headers_mut()
         .insert(HeaderName::from_static("content-type"), content_type);
     response
+}
+
+/// Frozen at listener composition, independently of live configuration reloads.
+#[derive(Clone, Default)]
+pub(crate) struct TrustedProxies(pub(crate) Arc<[String]>);
+impl TrustedProxies {
+    pub(crate) fn from_config(config: &Value) -> Self {
+        Self(
+            config["trusted-proxies"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+}
+
+fn canonical_ip(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(address) => address
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(address)),
+        address => address,
+    }
+}
+fn trusted_proxy(peer: IpAddr, entries: &[String]) -> bool {
+    entries.iter().any(|entry| {
+        if let Ok(address) = entry.parse::<IpAddr>() {
+            return canonical_ip(address) == peer;
+        }
+        let Some((address, prefix)) = entry.split_once('/') else {
+            return false;
+        };
+        let Ok(address) = address.parse::<IpAddr>() else {
+            return false;
+        };
+        let Ok(prefix) = prefix.parse::<u8>() else {
+            return false;
+        };
+        let address = canonical_ip(address);
+        match (address, peer) {
+            (IpAddr::V4(network), IpAddr::V4(peer)) if prefix <= 32 => {
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix)
+                };
+                u32::from(network) & mask == u32::from(peer) & mask
+            }
+            (IpAddr::V6(network), IpAddr::V6(peer)) if prefix <= 128 => {
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - prefix)
+                };
+                u128::from(network) & mask == u128::from(peer) & mask
+            }
+            _ => false,
+        }
+    })
+}
+
+pub(crate) fn resolve_client_ip(
+    direct: Option<IpAddr>,
+    headers: &HeaderMap,
+    entries: &[String],
+) -> Option<IpAddr> {
+    let direct = canonical_ip(direct?);
+    if !trusted_proxy(direct, entries) {
+        return Some(direct);
+    }
+    if let Some(forwarded) = headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+    {
+        if let Ok(mut addresses) = forwarded
+            .split(',')
+            .map(|item| item.trim().parse::<IpAddr>().map(canonical_ip))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            if !addresses.is_empty() {
+                addresses.push(direct);
+                while addresses.len() > 1
+                    && trusted_proxy(*addresses.last().expect("nonempty chain"), entries)
+                {
+                    addresses.pop();
+                }
+                return addresses.last().copied();
+            }
+        }
+    }
+    headers
+        .get("x-real-ip")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .map(canonical_ip)
+        .or(Some(direct))
+}
+
+#[cfg(test)]
+mod client_ip_tests {
+    use super::*;
+
+    #[test]
+    fn trusted_chain_ignores_invalid_entries_and_freezes_startup_config() {
+        let mut config = json!({"trusted-proxies":["localhost", "bad/33", "10.0.0.0/8", "::1"]});
+        let frozen = TrustedProxies::from_config(&config);
+        config["trusted-proxies"] = json!(["0.0.0.0/0"]);
+        let headers = HeaderMap::from_iter([
+            (
+                HeaderName::from_static("x-forwarded-for"),
+                HeaderValue::from_static("198.51.100.1, 203.0.113.2, 10.0.0.2"),
+            ),
+            (
+                HeaderName::from_static("x-real-ip"),
+                HeaderValue::from_static("127.0.0.1"),
+            ),
+        ]);
+        assert_eq!(
+            resolve_client_ip(Some("10.0.0.1".parse().unwrap()), &headers, &frozen.0),
+            Some("203.0.113.2".parse().unwrap())
+        );
+        assert_eq!(
+            resolve_client_ip(Some("203.0.113.5".parse().unwrap()), &headers, &frozen.0),
+            Some("203.0.113.5".parse().unwrap())
+        );
+        assert_eq!(
+            resolve_client_ip(Some("10.0.0.1".parse().unwrap()), &headers, &[]),
+            Some("10.0.0.1".parse().unwrap())
+        );
+    }
 }

@@ -90,7 +90,8 @@ mod tests {
         let mut context = RequestContext {
             request_id: Uuid::new_v4(),
             trace_id: Arc::from("fixture"),
-            key_id: None,
+            access: Default::default(),
+            client_metadata: Default::default(),
             scope: Default::default(),
             requested_model: Arc::from("fixture"),
             route: Arc::from("/v1/chat/completions"),

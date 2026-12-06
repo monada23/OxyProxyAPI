@@ -1,4 +1,4 @@
-use axum::{body::Body, Router};
+use axum::{Router, body::Body};
 use http::Request;
 use oxyproxy_api::{
     config::Config,
@@ -15,21 +15,20 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn gemini_model_list_route_matches_pinned_go_cases() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/compat/public_gemini_model_list/model_list.json"))
-            .unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "fixtures/compat/public_gemini_model_list/model_list.json"
+    ))
+    .unwrap();
     assert_eq!(fixture["source"], UPSTREAM_REVISION);
 
     let api_keys = serde_json::to_string(&fixture["input"]["api_keys"]).unwrap();
-    let config = Arc::new(
-        Config::parse_yaml(format!("api-keys: {api_keys}\n").as_bytes()).unwrap(),
-    );
+    let config =
+        Arc::new(Config::parse_yaml(format!("api-keys: {api_keys}\n").as_bytes()).unwrap());
     let registry = Arc::new(ModelRegistry::default());
     let coordinator = Arc::new(Coordinator::new(
         config.clone(),
         Arc::new(Scheduler::default()),
         registry.clone(),
-        None,
         Arc::new(RuntimeTasks::default()),
     ));
     let directory = tempfile::tempdir().unwrap();

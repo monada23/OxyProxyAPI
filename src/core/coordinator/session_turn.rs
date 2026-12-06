@@ -3,19 +3,23 @@ use crate::core::{PreparedExecution, home_execution::HomeGrant};
 use std::{fmt, sync::atomic::AtomicBool};
 
 pub(crate) struct WebsocketRetry {
-    pub(crate) admission: Option<crate::core::Admission>,
     pub(crate) lifecycle: Option<RequestLifecycle>,
     pub(crate) source: Arc<SessionRuntime>,
     pub(crate) error: ExecutionError,
 }
 
 pub(crate) fn self_contained(payload: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(payload).ok().is_some_and(|value| {
-        value["type"] == "response.create"
-            && value.get("previous_response_id").is_none_or(|parent| {
-                parent.is_null() || parent.as_str().is_some_and(|parent| parent.trim().is_empty())
-            })
-    })
+    serde_json::from_slice::<Value>(payload)
+        .ok()
+        .is_some_and(|value| {
+            value["type"] == "response.create"
+                && value.get("previous_response_id").is_none_or(|parent| {
+                    parent.is_null()
+                        || parent
+                            .as_str()
+                            .is_some_and(|parent| parent.trim().is_empty())
+                })
+        })
 }
 
 /// Authority is bound to one server-created socket, never to a client request ID.
@@ -97,7 +101,9 @@ impl Coordinator {
             },
             duplex,
             cancel: match owner {
-                ExecutionOwner::Home { grant, .. } => grant.home.client.execution_cancel().child_token(),
+                ExecutionOwner::Home { grant, .. } => {
+                    grant.home.client.execution_cancel().child_token()
+                }
                 _ => CancellationToken::new(),
             },
             retirement: CancellationToken::new(),
@@ -116,7 +122,10 @@ impl Coordinator {
 }
 impl SessionRuntime {
     pub(crate) fn take_rejection(&self) -> Option<ExecutionError> {
-        self.rejection.lock().unwrap_or_else(|error| error.into_inner()).take()
+        self.rejection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
     }
 
     pub(crate) async fn reject_turn(
@@ -125,16 +134,32 @@ impl SessionRuntime {
         task: ExecutionTask,
         error: ExecutionError,
     ) -> crate::runtime::Result<()> {
-        let (admission, lifecycle) = task.finish_websocket_rejection(&error).await?;
-        *self.rejection.lock().unwrap_or_else(|error| error.into_inner()) = Some(error.clone());
-        input.retry = Some(Box::new(WebsocketRetry { admission, lifecycle, source: self.clone(), error }));
-        self.handoff.lock().unwrap_or_else(|error| error.into_inner()).2.insert(0, input);
+        let lifecycle = task.finish_websocket_rejection(&error).await?;
+        *self
+            .rejection
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(error.clone());
+        input.retry = Some(Box::new(WebsocketRetry {
+            lifecycle,
+            source: self.clone(),
+            error,
+        }));
+        self.handoff
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .2
+            .insert(0, input);
         self.retirement.cancel();
         Ok(())
     }
 
-    pub(crate) fn can_reject_turn(&self, input: &super::WebsocketInput, error: &ExecutionError) -> bool {
-        self.duplex && self_contained(&input.request.payload)
+    pub(crate) fn can_reject_turn(
+        &self,
+        input: &super::WebsocketInput,
+        error: &ExecutionError,
+    ) -> bool {
+        self.duplex
+            && self_contained(&input.request.payload)
             && !self.committed.load(Ordering::SeqCst)
             && codex_continuity::websocket_rejection(error)
             && input.request.metadata.get("required_upstream_websocket") != Some(&Value::Bool(true))
@@ -156,7 +181,7 @@ impl SessionRuntime {
     }
     pub(crate) fn check_owner(&self, supplied: &RequestContext) -> Result<(), ExecutionError> {
         if self.context.caller_scope != supplied.caller_scope
-            || self.context.key_id != supplied.key_id
+            || self.context.access != supplied.access
             || self.context.client_key_hash != supplied.client_key_hash
             || self.context.execution_session_id != supplied.execution_session_id
         {
@@ -228,7 +253,7 @@ impl SessionRuntime {
         }
         if let Some(task) = self.take_initial() {
             if let Err(error) = Box::pin(task.finish_turn(false)).await {
-                tracing::error!(%error, "websocket bootstrap settlement failed");
+                tracing::error!(%error, "websocket bootstrap completion failed");
             }
         }
     }
@@ -268,17 +293,6 @@ impl SessionRuntime {
                 ));
             }
         } else {
-            let ceiling = if context.key_id.is_some()
-                && !self
-                    .request
-                    .metadata
-                    .contains_key("skip_interceptor_plugin_id")
-            {
-                ScopeSnapshot::default()
-            } else {
-                context.scope.clone()
-            };
-            self.coordinator.http_scope(&mut context, &ceiling).await?;
             let Some(current) = self.coordinator.scheduler.credential(&self.credential.id) else {
                 return Ok(false);
             };
@@ -334,8 +348,12 @@ impl SessionRuntime {
         let mut request = self.request.clone();
         let kind = value["type"].as_str().unwrap_or("").to_owned();
         let mut context = (*supplied).clone();
-        request.metadata.insert("request_id".into(), json!(context.request_id));
-        request.metadata.insert("selected_auth_id".into(), json!(self.credential.id));
+        request
+            .metadata
+            .insert("request_id".into(), json!(context.request_id));
+        request
+            .metadata
+            .insert("selected_auth_id".into(), json!(self.credential.id));
         let interceptors = self
             .coordinator
             .interceptors
@@ -417,47 +435,12 @@ impl SessionRuntime {
             Arc::make_mut(state).session_runtime = None;
         }
         prepared.observation = None;
-        let ledger = if let Some(key_id) = context.key_id.filter(|_| self.home.is_none()) {
-            let store = self.coordinator.store.as_ref().ok_or_else(|| {
-                failure(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "storage_unavailable",
-                    "Ledger unavailable",
-                )
-            })?;
-            let admission = match store
-                .admit(AdmissionRequest {
-                    request_id: context.request_id,
-                    key_id,
-                    now: chrono::Utc::now().timestamp(),
-                })
-                .await
-            {
-                Ok(admission) => admission,
-                Err(error) => return Err(store_error(error).await),
-            };
-            context.scope = restricted_scope(
-                admission.scope.clone(),
-                self.request
-                    .metadata
-                    .contains_key("skip_interceptor_plugin_id")
-                    .then_some(&self.context.scope),
-            );
-            if !allows(&context.scope, &self.credential) {
-                return Err(failure(
-                    StatusCode::FORBIDDEN,
-                    "scope_denied",
-                    "websocket credential is outside caller scope",
-                ));
-            }
-            Some((store.clone(), admission))
-        } else {
-            None
-        };
         // This recheck is at the single writer's actual boundary, after all async hooks/preparation.
         self.authorize(&supplied).await?;
         check_cancel(&cancel)?;
-        if !steer { self.committed.store(false, Ordering::SeqCst); }
+        if !steer {
+            self.committed.store(false, Ordering::SeqCst);
+        }
         let owner = ExecutionOwner::Retained {
             credential: self.credential.clone(),
             home: self.home.clone(),
@@ -489,38 +472,28 @@ impl SessionRuntime {
                 .zip(context.request_capture.clone()),
         );
         let context = Arc::new(context);
-        let task = if ledger.is_some() {
-            match ExecutionTask::start_owned(owner, context, &mut prepared, ledger).await {
-                Ok(task) => task,
-                Err(error) => return Err(store_error(error).await),
-            }
-        } else {
-            ExecutionTask::unmetered(
-                owner,
-                context,
-                prepared.observation.get_or_insert_default().clone(),
-                false,
-            )
-        };
+        let task = ExecutionTask::start_owned(owner, context, &mut prepared).await?;
         let task = task
             .with_prepared_usage(&prepared)
             .with_usage_publisher(self.coordinator.usage_publisher())
             .with_error_policy(super::super::request_scoped::Policy {
-                rules: super::super::request_scoped::resolve_rules(&self.credential,
-                    &self.coordinator.config.read().unwrap_or_else(|error| error.into_inner()).value),
+                rules: super::super::request_scoped::resolve_rules(
+                    &self.credential,
+                    &self
+                        .coordinator
+                        .config
+                        .read()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .value,
+                ),
                 refresh_unauthorized: super::super::request_scoped::refreshable(&self.credential),
             });
-        let task = if self.home.is_some() {
-            task.with_home_usage(&prepared)
-        } else {
-            task
-        };
         let task = task.with_lifecycle(lifecycle).with_in_flight(in_flight);
         if let Err(error) = self.authorize(&supplied).await {
             if let Err(settlement) = task.finish_turn(true).await {
                 return Err(failure(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "storage_unavailable",
+                    "execution_failed",
                     &settlement.to_string(),
                 ));
             }

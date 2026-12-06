@@ -15,23 +15,25 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    Admission, AttemptOutcome, AttemptStart, CredentialLease, ExecutionError, ExecutionObservation,
-    ExecutionResponse, PreparedExecution, RequestContext, Settlement, UsageRecord,
+    AttemptOutcome, CredentialLease, ExecutionError, ExecutionObservation, ExecutionResponse,
+    PreparedExecution, RequestContext,
     inflight::InFlightExecution,
+    stream_preparation::{
+        AttemptStreamPreparation, StreamFailureOrigin, StreamInterceptionOptions,
+        StreamPreparationFailure, StreamPreparationFuture,
+    },
     usage_publication::{self, UsageMetadata, UsagePublisher},
-    stream_preparation::{AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure, StreamPreparationFuture, StreamInterceptionOptions},
 };
 use crate::{
     core::lifecycle::RequestLifecycle,
     core::{
-        home_execution::{HomeGrant, HomeUsage},
+        home_execution::HomeGrant,
         plugin_execution::{Executor, PreparedCall},
     },
     plugin::{CompletionOutcome, RequestInterceptors},
     providers::ProviderExecutor,
-    runtime::{RuntimeError, RuntimeTasks},
+    runtime::RuntimeTasks,
     scheduler::Scheduler,
-    store::{PhaseCompletion, PriceBook, Store, StoreError},
 };
 
 const BODY_CAPACITY: usize = 16;
@@ -53,18 +55,23 @@ impl ResponseTransform {
         stream_options: Option<StreamInterceptionOptions>,
     ) -> Result<ExecutionResponse, StreamPreparationFailure> {
         match self {
-            Self::Function(f) => f(response).await.map_err(|error| StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation)),
-            Self::Captured(f) => f(response).await.map_err(|error| StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation)),
-            Self::Streaming(f) => f(AttemptStreamPreparation::new(response, capture, cancel, stream_options)).await,
+            Self::Function(f) => f(response).await.map_err(|error| {
+                StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation)
+            }),
+            Self::Captured(f) => f(response).await.map_err(|error| {
+                StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation)
+            }),
+            Self::Streaming(f) => {
+                f(AttemptStreamPreparation::new(
+                    response,
+                    capture,
+                    cancel,
+                    stream_options,
+                ))
+                .await
+            }
         }
     }
-}
-
-struct Accounting {
-    store: Arc<Store>,
-    attempt: AttemptStart,
-    prices: PriceBook,
-    execution_id: Uuid,
 }
 
 pub(crate) enum ExecutionOwner {
@@ -105,6 +112,19 @@ enum Operation {
     Response(ExecutionResponse),
 }
 
+fn requested_service_tier(payload: &[u8]) -> Arc<str> {
+    serde_json::from_slice::<std::collections::BTreeMap<String, &serde_json::value::RawValue>>(
+        payload,
+    )
+    .ok()
+    .and_then(|body| {
+        body.get("service_tier")
+            .and_then(|tier| serde_json::from_str::<String>(tier.get()).ok())
+    })
+    .map(Arc::from)
+    .unwrap_or_default()
+}
+
 fn usage_metadata(
     prepared: &PreparedExecution,
     credential: &super::CredentialSnapshot,
@@ -120,16 +140,7 @@ fn usage_metadata(
         execution_id: Uuid::new_v4(),
         model: prepared.upstream_model.clone(),
         service_tier: prepared.service_tier.clone(),
-        requested_service_tier: serde_json::from_slice::<serde_json::Value>(
-            &prepared.original_payload,
-        )
-        .ok()
-        .and_then(|body| {
-            body.get("service_tier")
-                .and_then(serde_json::Value::as_str)
-                .map(Arc::from)
-        })
-        .unwrap_or_default(),
+        requested_service_tier: requested_service_tier(&prepared.original_payload),
         operation: prepared.operation.clone(),
         stream: prepared.stream,
         executor_type: prepared
@@ -146,12 +157,6 @@ fn usage_metadata(
             .map(Arc::from)
             .unwrap_or_else(|| Arc::from(prepared.request.url.as_str())),
         reasoning_effort: Arc::from(value("reasoning_effort")),
-        is_native_key: prepared
-            .metadata
-            .get("is_native_key")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
-        access_provider: Arc::from(value("access_provider")),
         requested_at: chrono::Utc::now(),
         started: Instant::now(),
     }
@@ -174,10 +179,8 @@ pub struct ExecutionTask {
     owner: ExecutionOwner,
     context: Arc<RequestContext>,
     observation: ExecutionObservation,
-    accounting: Option<Accounting>,
     count_tokens: bool,
     lifecycle: Option<RequestLifecycle>,
-    home_usage: Option<HomeUsage>,
     response_transform: Option<ResponseTransform>,
     stream_capture: Option<crate::plugin::AfterAuthCapture>,
     stream_interceptors: Option<RequestInterceptors>,
@@ -192,19 +195,16 @@ pub struct ExecutionTask {
 }
 
 impl ExecutionTask {
-    /// Preparation is complete before this durable pre-send boundary.
     pub async fn start(
         scheduler: Arc<Scheduler>,
         lease: CredentialLease,
         context: Arc<RequestContext>,
         prepared: &mut PreparedExecution,
-        ledger: Option<(Arc<Store>, Admission)>,
-    ) -> Result<Self, StoreError> {
+    ) -> Result<Self, ExecutionError> {
         Self::start_owned(
             ExecutionOwner::Local { scheduler, lease },
             context,
             prepared,
-            ledger,
         )
         .await
     }
@@ -213,75 +213,16 @@ impl ExecutionTask {
         owner: ExecutionOwner,
         context: Arc<RequestContext>,
         prepared: &mut PreparedExecution,
-        ledger: Option<(Arc<Store>, Admission)>,
-    ) -> Result<Self, StoreError> {
-        let credential = owner.credential();
-        let usage_metadata = usage_metadata(prepared, &credential);
-        let accounting = match ledger {
-            Some((store, admission)) => {
-                if context.key_id != Some(admission.key_id)
-                    || context.request_id != admission.request_id
-                {
-                    return Err(StoreError::Conflict("admission_mismatch".into()));
-                }
-                let prices = store.price_book().await?;
-                let pricing_revision = prices
-                    .find(
-                        &credential.provider,
-                        &prepared.upstream_model,
-                        &prepared.service_tier,
-                        &prepared.operation,
-                    )
-                    .map(|price| (price.id, price.revision));
-                let attempt = AttemptStart {
-                    attempt_id: Uuid::new_v4(),
-                    admission,
-                    credential_id: credential.id.clone(),
-                    provider: credential.provider.clone(),
-                    model: prepared.upstream_model.clone(),
-                    requested_model: context.requested_model.clone(),
-                    service_tier: prepared.service_tier.clone(),
-                    operation: prepared.operation.clone(),
-                    pricing_revision,
-                    now: chrono::Utc::now().timestamp(),
-                };
-                store
-                    .start_attempt_with_prices(attempt.clone(), prices.clone())
-                    .await?;
-                Some(Accounting {
-                    store,
-                    attempt,
-                    prices,
-                    execution_id: usage_metadata.execution_id,
-                })
-            }
-            None if context.key_id.is_some() => return Err(StoreError::Closed),
-            None => None,
-        };
-        let observation = prepared.observation.get_or_insert_default().clone();
-        if let Some(accounting) = &accounting {
-            observation.bind_phases(accounting.store.clone(), accounting.attempt.attempt_id)?;
-        }
-        Ok(Self {
+    ) -> Result<Self, ExecutionError> {
+        let metadata = usage_metadata(prepared, &owner.credential());
+        let mut task = Self::unmetered(
             owner,
             context,
-            lifecycle: None,
-            home_usage: None,
-            response_transform: None,
-            stream_capture: None,
-            stream_interceptors: None,
-            stream_passthrough_headers: false,
-            keepalive_seconds: None,
-            session_runtime: None,
-            in_flight: None,
-            observation,
-            accounting,
-            count_tokens: prepared.operation.as_ref() == "count_tokens",
-            usage_metadata: Some(usage_metadata),
-            usage_publisher: None,
-            error_policy: None,
-            http_dispatch_fence: None,
-        })
+            prepared.observation.get_or_insert_default().clone(),
+            prepared.operation.as_ref() == "count_tokens",
+        );
+        task.usage_metadata = Some(metadata);
+        Ok(task)
     }
 
     pub fn with_lifecycle(mut self, lifecycle: RequestLifecycle) -> Self {
@@ -299,7 +240,10 @@ impl ExecutionTask {
         self
     }
 
-    pub(crate) fn with_stream_capture(mut self, capture: Option<crate::plugin::AfterAuthCapture>) -> Self {
+    pub(crate) fn with_stream_capture(
+        mut self,
+        capture: Option<crate::plugin::AfterAuthCapture>,
+    ) -> Self {
         self.stream_capture = capture;
         self
     }
@@ -340,8 +284,7 @@ impl ExecutionTask {
     pub(crate) async fn finish_websocket_rejection(
         mut self,
         error: &ExecutionError,
-    ) -> crate::runtime::Result<(Option<Admission>, Option<RequestLifecycle>)> {
-        let admission = self.accounting.as_ref().map(|accounting| accounting.attempt.admission.clone());
+    ) -> crate::runtime::Result<Option<RequestLifecycle>> {
         let lifecycle = self.lifecycle.take();
         let in_flight = self.in_flight.clone();
         let outcome = self.error_policy.as_ref().map_or_else(
@@ -349,8 +292,10 @@ impl ExecutionTask {
             |policy| policy.error(error, &self.owner.credential().provider).0,
         );
         self.finish(outcome, false, false).await?;
-        if let Some(execution) = in_flight { execution.end(); }
-        Ok((admission, lifecycle))
+        if let Some(execution) = in_flight {
+            execution.end();
+        }
+        Ok(lifecycle)
     }
 
     pub(crate) async fn finish_turn(self, failed: bool) -> crate::runtime::Result<()> {
@@ -385,11 +330,6 @@ impl ExecutionTask {
         }
     }
 
-    pub(crate) fn with_home_usage(mut self, prepared: &PreparedExecution) -> Self {
-        self.home_usage = Some(HomeUsage::new(prepared, "codex".into()));
-        self
-    }
-
     pub fn with_usage_publisher(mut self, publisher: Option<Arc<dyn UsagePublisher>>) -> Self {
         self.usage_publisher = publisher;
         self
@@ -412,12 +352,10 @@ impl ExecutionTask {
             owner,
             context,
             observation,
-            accounting: None,
             usage_metadata: None,
             usage_publisher: None,
             count_tokens,
             lifecycle: None,
-            home_usage: None,
             response_transform: None,
             keepalive_seconds: None,
             stream_capture: None,
@@ -462,13 +400,6 @@ impl ExecutionTask {
         if let Some(metadata) = &mut self.usage_metadata {
             metadata.executor_type = executor_type(&executor, &self.owner.credential());
         }
-        if matches!(&self.owner, ExecutionOwner::Home { .. }) {
-            let executor_type = match &executor {
-                Executor::Native(_) => self.owner.credential().provider.to_string(),
-                Executor::Plugin { adapter, .. } => format!("plugin:{}", adapter.native.id()),
-            };
-            self.home_usage = Some(HomeUsage::new(&prepared.prepared, executor_type));
-        }
         if let Some(runtime) = &self.session_runtime {
             if runtime.duplex {
                 runtime.attach_initial(Self {
@@ -481,10 +412,8 @@ impl ExecutionTask {
                     },
                     context: self.context.clone(),
                     observation: self.observation.clone(),
-                    accounting: self.accounting.take(),
                     count_tokens: self.count_tokens,
                     lifecycle: None,
-                    home_usage: self.home_usage.take(),
                     response_transform: None,
                     stream_capture: None,
                     stream_interceptors: None,
@@ -502,7 +431,6 @@ impl ExecutionTask {
         self.launch(Operation::Execute(executor, prepared), tasks, cancel)
             .await
     }
-
 
     pub(crate) async fn control_attempt(
         mut self,
@@ -616,7 +544,13 @@ impl ExecutionTask {
             let _ = send.send(super::request_scoped::ControlAttempt::Finished { result, action });
             settlement
         });
-        let result = receive.await.unwrap_or_else(|_| super::request_scoped::ControlAttempt::Finished { result: Err(task_error("control task stopped")), action: None });
+        let result =
+            receive
+                .await
+                .unwrap_or_else(|_| super::request_scoped::ControlAttempt::Finished {
+                    result: Err(task_error("control task stopped")),
+                    action: None,
+                });
         let _ = guard.disarm();
         result
     }
@@ -631,9 +565,10 @@ impl ExecutionTask {
         let (reply, response) = oneshot::channel();
         tasks.spawn(self.run(operation, cancel, shutdown, reply));
         let result = response.await.unwrap_or_else(|_| {
-            Err(StreamPreparationFailure::new(task_error(
-                "execution task stopped before returning response headers",
-            ), StreamFailureOrigin::Presentation))
+            Err(StreamPreparationFailure::new(
+                task_error("execution task stopped before returning response headers"),
+                StreamFailureOrigin::Presentation,
+            ))
         });
         let _ = guard.disarm();
         result
@@ -650,7 +585,9 @@ impl ExecutionTask {
         let context = self.context.clone();
         let call_cancel = cancel.clone();
         let direct_plugin = match &operation {
-            Operation::Execute(Executor::Plugin { adapter, .. }, _) => Some(adapter.native.id().to_owned()),
+            Operation::Execute(Executor::Plugin { adapter, .. }, _) => {
+                Some(adapter.native.id().to_owned())
+            }
             _ => None,
         };
         let fence = self.http_dispatch_fence.take();
@@ -662,10 +599,15 @@ impl ExecutionTask {
             let execution = async move {
                 if fence.is_some_and(|fence| {
                     (fence.replay && fence.committed.load(std::sync::atomic::Ordering::SeqCst))
-                        || fence.deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+                        || fence
+                            .deadline
+                            .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
                 }) {
-                    return Err(super::coordinator::failure(StatusCode::SERVICE_UNAVAILABLE,
-                        "continuity_terminated", "HTTP dispatch boundary closed"));
+                    return Err(super::coordinator::failure(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "continuity_terminated",
+                        "HTTP dispatch boundary closed",
+                    ));
                 }
                 match operation {
                     Operation::Execute(executor, prepared) => {
@@ -727,7 +669,9 @@ impl ExecutionTask {
                         };
                         result.map_err(|mut failure| {
                             if failure.origin != StreamFailureOrigin::ExecutorChunk {
-                                if failure.error.replay != super::ReplayDisposition::StructuredRejection {
+                                if failure.error.replay
+                                    != super::ReplayDisposition::StructuredRejection
+                                {
                                     failure.error.request_scoped = true;
                                 }
                                 failure.error.accepted = true;
@@ -738,13 +682,16 @@ impl ExecutionTask {
                     None => Ok(response),
                 }
             }
-            Err(error) => Err(StreamPreparationFailure::new(error, if cancel.is_cancelled() {
-                StreamFailureOrigin::Cancellation
-            } else if direct_plugin.is_some() {
-                StreamFailureOrigin::PluginInvocation
-            } else {
-                StreamFailureOrigin::ExecutorInvocation
-            })),
+            Err(error) => Err(StreamPreparationFailure::new(
+                error,
+                if cancel.is_cancelled() {
+                    StreamFailureOrigin::Cancellation
+                } else if direct_plugin.is_some() {
+                    StreamFailureOrigin::PluginInvocation
+                } else {
+                    StreamFailureOrigin::ExecutorInvocation
+                },
+            )),
         };
         match response {
             Err(mut failure) => {
@@ -753,20 +700,24 @@ impl ExecutionTask {
                 failure.error.stream_truncated |= accepted && !terminal;
                 let outcome = self.error_policy.as_ref().map_or_else(
                     || super::coordinator::error_outcome(&failure.error),
-                    |policy| policy.error(&failure.error, &self.owner.credential().provider).0,
+                    |policy| {
+                        policy
+                            .error(&failure.error, &self.owner.credential().provider)
+                            .0
+                    },
                 );
                 let settlement = self.finish(outcome, false, cancel.is_cancelled()).await;
                 let failure = match &settlement {
                     Ok(()) => failure,
-                    Err(error) => StreamPreparationFailure::new(task_error(&error.to_string()), StreamFailureOrigin::Presentation),
+                    Err(error) => StreamPreparationFailure::new(
+                        task_error(&error.to_string()),
+                        StreamFailureOrigin::Presentation,
+                    ),
                 };
                 let _ = reply.send(Err(failure));
                 settlement
             }
             Ok(response) => {
-                if let Some(report) = &mut self.home_usage {
-                    report.attribution = response.metadata.get("plugin_attribution").cloned();
-                }
                 let mut input = response.body.into_data_stream();
                 let (sender, receiver) = mpsc::channel(BODY_CAPACITY);
                 let response_body = ForwardedBody {
@@ -820,13 +771,19 @@ impl ExecutionTask {
                             let mut source: &(dyn std::error::Error + 'static) = error;
                             loop {
                                 if let Some(error) = source.downcast_ref::<ExecutionError>() {
-                                    stream_error_outcome = Some(policy.error(error, &self.owner.credential().provider).0);
+                                    stream_error_outcome = Some(
+                                        policy.error(error, &self.owner.credential().provider).0,
+                                    );
                                     break;
                                 }
-                                let Some(next) = source.downcast_ref::<io::Error>()
+                                let Some(next) = source
+                                    .downcast_ref::<io::Error>()
                                     .and_then(io::Error::get_ref)
                                     .map(|error| error as &(dyn std::error::Error + 'static))
-                                    .or_else(|| source.source()) else { break; };
+                                    .or_else(|| source.source())
+                                else {
+                                    break;
+                                };
                                 source = next;
                             }
                         }
@@ -865,7 +822,7 @@ impl ExecutionTask {
                     }
                     outcome = classified;
                 }
-                // Keep the body channel open until settlement and capacity release finish.
+                // Keep the body channel open until usage publication and capacity release finish.
                 let result = self.finish(outcome, true, cancel.is_cancelled()).await;
                 if let Err(error) = &result {
                     let _ = sender.send(Err(io::Error::other(error.to_string()))).await;
@@ -882,7 +839,8 @@ impl ExecutionTask {
         request_complete: bool,
         canceled: bool,
     ) -> crate::runtime::Result<()> {
-        self.finish_recorded(outcome, request_complete, canceled, true).await
+        self.finish_recorded(outcome, request_complete, canceled, true)
+            .await
     }
 
     async fn finish_recorded(
@@ -922,26 +880,29 @@ impl ExecutionTask {
             outcome.success = false;
             outcome.stream_truncated = true;
         }
-        let mut plugin_records = if self.usage_publisher.is_some() && !self.count_tokens {
-            let (selection_id, home_selection) = match &self.owner {
-                ExecutionOwner::Home { grant, .. } => {
-                    (grant.selection_id.as_str(), Some(&grant.selection))
-                }
-                ExecutionOwner::Retained {
-                    home: Some(grant), ..
-                } => (grant.selection_id.as_str(), Some(&grant.selection)),
-                _ => ("", None),
-            };
+        let (selection_id, home_selection, home_grant) = match &self.owner {
+            ExecutionOwner::Home { grant, .. } => (
+                grant.selection_id.as_str(),
+                Some(&grant.selection),
+                Some(grant),
+            ),
+            ExecutionOwner::Retained {
+                home: Some(grant), ..
+            } => (
+                grant.selection_id.as_str(),
+                Some(&grant.selection),
+                Some(grant),
+            ),
+            _ => ("", None, None),
+        };
+        let plugin_records = if record
+            && (self.usage_publisher.is_some() || home_grant.is_some())
+            && !self.count_tokens
+        {
             let execution_id = self
-                .accounting
+                .usage_metadata
                 .as_ref()
-                .map(|accounting| accounting.execution_id)
-                .or_else(|| self.home_usage.as_ref().map(|report| report.execution_id))
-                .or_else(|| {
-                    self.usage_metadata
-                        .as_ref()
-                        .map(|metadata| metadata.execution_id)
-                })
+                .map(|metadata| metadata.execution_id)
                 .unwrap_or_else(Uuid::new_v4);
             self.usage_metadata
                 .as_ref()
@@ -956,22 +917,12 @@ impl ExecutionTask {
                         execution_id,
                         selection_id,
                         home_selection,
+                        home_grant.map(|grant| grant.client_identity.as_str()),
                     )
                 })
         } else {
             Vec::new()
         };
-        if let ExecutionOwner::Home { grant, .. }
-        | ExecutionOwner::Retained {
-            home: Some(grant), ..
-        } = &self.owner
-        {
-            for record in &mut plugin_records {
-                if record.api_key.is_empty() {
-                    record.api_key.clone_from(&grant.client_identity);
-                }
-            }
-        }
         let completion = if request_complete {
             self.lifecycle.as_ref().map(|lifecycle| {
                 (
@@ -990,205 +941,43 @@ impl ExecutionTask {
         } else {
             None
         };
-        let result = if let Some(accounting) = self.accounting {
-            let attempt = accounting.attempt;
-            let completed_at = chrono::Utc::now().timestamp();
-            let mut records = Vec::with_capacity(
-                observed.additional.len()
-                    + phases.len()
-                    + usize::from(
-                        phases.is_empty() && observed.terminal && observed.primary_detail.is_some(),
-                    ),
-            );
-            if phases.is_empty()
-                && observed.terminal
-                && let Some(detail) = observed.primary_detail
-            {
-                records.push(UsageRecord {
-                    execution_id: accounting.execution_id,
-                    parent_attempt_id: attempt.attempt_id,
-                    request_id: attempt.admission.request_id,
-                    key_id: attempt.admission.key_id,
-                    provider: attempt.provider.clone(),
-                    credential_id: attempt.credential_id.clone(),
-                    model: attempt.model.clone(),
-                    requested_model: attempt.requested_model.clone(),
-                    service_tier: attempt.service_tier.clone(),
-                    operation: attempt.operation.clone(),
-                    pricing_revision: attempt.pricing_revision,
-                    additional: false,
-                    failed: !outcome.success,
-                    completed_at,
-                    detail,
-                });
-            }
-            for usage in observed.additional {
-                let pricing_revision = accounting
-                    .prices
-                    .find(
-                        &attempt.provider,
-                        &usage.model,
-                        &usage.service_tier,
-                        &usage.operation,
-                    )
-                    .map(|price| (price.id, price.revision));
-                records.push(UsageRecord {
-                    execution_id: usage.execution_id,
-                    parent_attempt_id: attempt.attempt_id,
-                    request_id: attempt.admission.request_id,
-                    key_id: attempt.admission.key_id,
-                    provider: attempt.provider.clone(),
-                    credential_id: attempt.credential_id.clone(),
-                    model: usage.model,
-                    requested_model: attempt.requested_model.clone(),
-                    service_tier: usage.service_tier,
-                    operation: usage.operation,
-                    pricing_revision,
-                    additional: true,
-                    failed: !outcome.success,
-                    completed_at,
-                    detail: usage.detail,
-                });
-            }
-            let mut completions = Vec::with_capacity(phases.len());
-            for (phase, usage) in phases {
-                let failed = usage.failed || (usage.accepted && !usage.terminal);
-                completions.push(PhaseCompletion {
-                    execution_id: phase.execution_id,
-                    primary: Some(phase.execution_id) == observed.primary_phase,
-                    accepted: usage.accepted,
-                    terminal: usage.terminal,
-                    failed,
-                    additional_execution_ids: usage
-                        .additional
-                        .iter()
-                        .map(|child| child.execution_id)
-                        .collect(),
-                });
-                if usage.terminal
-                    && let Some(detail) = usage.primary_detail
-                {
-                    let pricing_revision = accounting
-                        .prices
-                        .find(
-                            &attempt.provider,
-                            &phase.model,
-                            &phase.service_tier,
-                            &phase.operation,
-                        )
-                        .map(|price| (price.id, price.revision));
-                    records.push(UsageRecord {
-                        execution_id: phase.execution_id,
-                        parent_attempt_id: attempt.attempt_id,
-                        request_id: attempt.admission.request_id,
-                        key_id: attempt.admission.key_id,
-                        provider: attempt.provider.clone(),
-                        credential_id: attempt.credential_id.clone(),
-                        model: phase.model,
-                        requested_model: attempt.requested_model.clone(),
-                        service_tier: phase.service_tier,
-                        operation: phase.operation,
-                        pricing_revision,
-                        additional: Some(phase.execution_id) != observed.primary_phase,
-                        failed,
-                        completed_at,
-                        detail,
-                    });
-                }
-                for additional in usage.additional {
-                    let pricing_revision = accounting
-                        .prices
-                        .find(
-                            &attempt.provider,
-                            &additional.model,
-                            &additional.service_tier,
-                            &additional.operation,
-                        )
-                        .map(|price| (price.id, price.revision));
-                    records.push(UsageRecord {
-                        execution_id: additional.execution_id,
-                        parent_attempt_id: attempt.attempt_id,
-                        request_id: attempt.admission.request_id,
-                        key_id: attempt.admission.key_id,
-                        provider: attempt.provider.clone(),
-                        credential_id: attempt.credential_id.clone(),
-                        model: additional.model,
-                        requested_model: attempt.requested_model.clone(),
-                        service_tier: additional.service_tier,
-                        operation: additional.operation,
-                        pricing_revision,
-                        additional: true,
-                        failed,
-                        completed_at,
-                        detail: additional.detail,
-                    });
-                }
-            }
-            let settlement = Settlement {
-                attempt_id: attempt.attempt_id,
-                key_id: attempt.admission.key_id,
-                records,
-                completed_at,
-                accepted: outcome.accepted,
-                failed: !outcome.success,
-            };
-            let settled = if completions.is_empty() {
-                accounting.store.settle(settlement).await
-            } else {
-                accounting
-                    .store
-                    .settle_phases(settlement, completions)
-                    .await
-            };
-            settled.map_err(|error| RuntimeError::Storage(error.to_string()))
-        } else if let (
-            ExecutionOwner::Home { credential, grant }
-            | ExecutionOwner::Retained {
-                credential,
-                home: Some(grant),
-            },
-            Some(report),
-        ) = (&self.owner, &self.home_usage)
-        {
-            grant.publish(
-                report,
-                &self.context,
-                credential,
-                &observed,
-                &phases,
-                &outcome,
-            );
-            Ok(())
-        } else {
-            Ok(())
-        };
+        if let Some(grant) = home_grant {
+            grant.publish(&plugin_records);
+        }
         if let Some(publisher) = &self.usage_publisher {
             for record in plugin_records {
                 publisher.publish(record, CancellationToken::new()).await;
             }
         }
-        let owner_outcome = runtime.as_ref().and_then(|runtime| runtime.take_rejection())
-            .map_or_else(|| outcome.clone(), |error| self.error_policy.as_ref().map_or_else(
-                || super::coordinator::error_outcome(&error),
-                |policy| policy.error(&error, &self.owner.credential().provider).0,
-            ));
-        if record { self.owner.complete(owner_outcome); } else { drop(self.owner); }
-        if let Some(runtime) = runtime { runtime.released.cancel(); }
+        let owner_outcome = runtime
+            .as_ref()
+            .and_then(|runtime| runtime.take_rejection())
+            .map_or_else(
+                || outcome.clone(),
+                |error| {
+                    self.error_policy.as_ref().map_or_else(
+                        || super::coordinator::error_outcome(&error),
+                        |policy| policy.error(&error, &self.owner.credential().provider).0,
+                    )
+                },
+            );
+        if record {
+            self.owner.complete(owner_outcome);
+        } else {
+            drop(self.owner);
+        }
+        if let Some(runtime) = runtime {
+            runtime.released.cancel();
+        }
         if let Some((lifecycle, outcome, status, error)) = completion {
-            if let Err(error) = &result {
-                lifecycle
-                    .complete(CompletionOutcome::Failed, 503, &error.to_string())
-                    .await;
-            } else {
-                lifecycle
-                    .complete(outcome, status, error.as_deref().unwrap_or(""))
-                    .await;
-            }
+            lifecycle
+                .complete(outcome, status, error.as_deref().unwrap_or(""))
+                .await;
         }
         if canceled && let Some(execution) = self.in_flight {
             execution.end();
         }
-        result
+        Ok(())
     }
 }
 
@@ -1228,5 +1017,31 @@ fn task_error(message: &str) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::requested_service_tier;
+
+    #[test]
+    fn original_tier_retains_last_field_and_json_string_semantics() {
+        for payload in [
+            r#"{"messages":[{"content":"hi"}],"service_tier":"priority"}"#,
+            r#"{"service_tier":"default","service_tier":"priority"}"#,
+            r#"{"service_tier":"def\u0061ult","service\u005ftier":"priority"}"#,
+            r#"{"service_tier":null,"service_tier":"priority"}"#,
+            r#"{"service_tier":"priority","service_tier":null}"#,
+            r#"{"messages":[],"service_tier":"default"}"#,
+        ] {
+            let original: serde_json::Value = serde_json::from_str(payload).unwrap();
+            assert_eq!(
+                requested_service_tier(payload.as_bytes()).as_ref(),
+                original
+                    .get("service_tier")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+            );
+        }
     }
 }

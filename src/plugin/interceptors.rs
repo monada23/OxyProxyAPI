@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::{Arc, RwLock}};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, RwLock},
+};
 
 use axum::body::Body;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -97,7 +100,10 @@ impl RequestInterceptors {
     }
 
     pub fn publish(&mut self, active: Arc<[Arc<PluginAdapter>]>) {
-        *self.stream_active.write().unwrap_or_else(|error| error.into_inner()) = active.clone();
+        *self
+            .stream_active
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = active.clone();
         self.active = active;
     }
 
@@ -117,17 +123,26 @@ impl RequestInterceptors {
     }
 
     fn skips(&self, plugin_id: &str) -> bool {
-        self.skip_plugin_ids.iter().any(|skipped| skipped.as_ref() == plugin_id)
+        self.skip_plugin_ids
+            .iter()
+            .any(|skipped| skipped.as_ref() == plugin_id)
     }
 
     pub(crate) fn has_stream_interceptor(&self) -> bool {
-        let active = self.stream_active.read().unwrap_or_else(|error| error.into_inner()).clone();
+        let active = self
+            .stream_active
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
         active.iter().any(|adapter| {
             adapter.is_active()
                 && !self.skips(adapter.native.id())
-                && adapter.registration.capabilities
+                && adapter
+                    .registration
+                    .capabilities
                     .get("response_stream_interceptor")
-                    .and_then(Value::as_bool) == Some(true)
+                    .and_then(Value::as_bool)
+                    == Some(true)
         })
     }
 
@@ -312,9 +327,7 @@ impl RequestInterceptors {
 
     /// Await from the runtime-owned completion task, not the response body/handler.
     pub async fn complete(&self, completion: RequestCompletion) {
-        let Ok(completion) = serde_json::to_value(completion) else {
-            return;
-        };
+        let mut serialized = None;
         let mut calls = tokio::task::JoinSet::new();
         for adapter in self.active.iter() {
             if !adapter.is_active()
@@ -328,8 +341,17 @@ impl RequestInterceptors {
             {
                 continue;
             }
+            if serialized.is_none() {
+                let Ok(value) = serde_json::to_value(&completion) else {
+                    return;
+                };
+                serialized = Some(value);
+            }
             let adapter = adapter.clone();
-            let completion = completion.clone();
+            let completion = serialized
+                .as_ref()
+                .expect("completion serialized for active plugin")
+                .clone();
             calls.spawn(async move {
                 if let Err(error) = adapter
                     .invoke(CancellationToken::new(), "request.complete", completion)

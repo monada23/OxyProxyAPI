@@ -221,10 +221,7 @@ impl Executor {
                         .await?
                 };
                 observation.mark_accepted();
-                let parser = PluginUsageParser::new(
-                    format.clone(),
-                    serde_json::from_slice(&request.payload).unwrap_or(Value::Null),
-                );
+                let parser = PluginUsageParser::new(format.clone());
                 let body = response.body.into_data_stream();
                 response.body = Body::from_stream(stream::unfold(
                     (body, observation, parser, false),
@@ -245,7 +242,6 @@ impl Executor {
                             }
                             None => {
                                 if !failed {
-                                    parser.finish(&observation);
                                     observation.mark_terminal();
                                 }
                                 None
@@ -279,7 +275,14 @@ impl Executor {
         context: Arc<RequestContext>,
         cancel: CancellationToken,
     ) -> Result<ExecutionResponse, ExecutionError> {
-        self.http_request_control(request, credential, context, cancel, super::coordinator::ControlAuthorization::Credential).await
+        self.http_request_control(
+            request,
+            credential,
+            context,
+            cancel,
+            super::coordinator::ControlAuthorization::Credential,
+        )
+        .await
     }
 
     pub async fn http_request_control(
@@ -293,10 +296,16 @@ impl Executor {
         if authorization == super::coordinator::ControlAuthorization::None {
             if let Self::Native(provider) = self {
                 if let ProviderExecutor::Xai(provider) = provider.as_ref() {
-                    return provider.control_http_request(request, credential, cancel, authorization).await;
+                    return provider
+                        .control_http_request(request, credential, cancel, authorization)
+                        .await;
                 }
             }
-            return Err(failure(StatusCode::BAD_REQUEST, "invalid_request", "Unauthenticated control HTTP requires an xAI executor"));
+            return Err(failure(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Unauthenticated control HTTP requires an xAI executor",
+            ));
         }
         match self {
             Self::Native(provider) => provider.http_request(request, credential, cancel).await,
@@ -391,28 +400,24 @@ const MAX_USAGE_JSON: usize = 16 << 20;
 
 struct PluginUsageParser {
     format: Arc<str>,
-    request: Value,
     pending: Vec<u8>,
     depth: usize,
     quoted: bool,
     escaped: bool,
     oversized: bool,
     claude_usage: serde_json::Map<String, Value>,
-    image: Option<Value>,
 }
 
 impl PluginUsageParser {
-    fn new(format: Arc<str>, request: Value) -> Self {
+    fn new(format: Arc<str>) -> Self {
         Self {
             format,
-            request,
             pending: Vec::new(),
             depth: 0,
             quoted: false,
             escaped: false,
             oversized: false,
             claude_usage: serde_json::Map::new(),
-            image: None,
         }
     }
 
@@ -490,27 +495,6 @@ impl PluginUsageParser {
         }
         if let Some(detail) = crate::usage::parse_provider(format, &value) {
             observation.replace_primary_detail(detail);
-        }
-        if matches!(format, "codex" | "openai") {
-            if let Some(detail) =
-                crate::usage::parse_codex_image_with_context(&value, &[], &self.request)
-            {
-                self.image = Some(detail);
-            }
-        }
-    }
-
-    fn finish(self, observation: &ExecutionObservation) {
-        if let Some(detail) = self.image {
-            let model = self
-                .request
-                .get("tools")
-                .and_then(Value::as_array)
-                .and_then(|tools| tools.iter().find(|tool| tool["type"] == "image_generation"))
-                .and_then(|tool| tool["model"].as_str())
-                .filter(|model| !model.is_empty())
-                .unwrap_or("gpt-image-2");
-            observation.publish_additional(model.into(), "".into(), "images".into(), detail);
         }
     }
 }

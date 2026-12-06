@@ -5,8 +5,7 @@ use super::{Result, assembly::Application, redis_output::RedisOutput};
 use crate::{
     config::{ConfigSnapshot, ConfigWriteError},
     http::{
-        common::json_response,
-        extensions,
+        common::{TrustedProxies, json_response},
         legacy::{
             self, ConfigOperations, LegacyOperation, LegacyOperations, LegacyState,
             ManagementAuthConfig, PluginOperations, ReadOperations,
@@ -131,6 +130,7 @@ struct Management {
     local_password: Option<Arc<str>>,
     environment_password: Option<Arc<str>>,
     ephemeral_server_id: Arc<str>,
+    trusted_proxies: TrustedProxies,
 }
 impl Management {
     fn refresh(&self) -> bool {
@@ -169,17 +169,7 @@ impl Management {
                     .map(|id| Arc::from(id.to_string()))
                     .unwrap_or_else(|| self.ephemeral_server_id.clone()),
             ),
-            trusted_proxies: config
-                .get("trusted-proxies")
-                .and_then(Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            trusted_proxies: self.trusted_proxies.0.to_vec(),
         });
         enabled && !home
     }
@@ -202,6 +192,12 @@ pub async fn router(
     local_password: Option<String>,
     management_password: Option<String>,
 ) -> Result<Router> {
+    let trusted_proxies = TrustedProxies::from_config(
+        &app.config
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .value,
+    );
     let management = Management {
         app: app.clone(),
         redis: redis.clone(),
@@ -211,6 +207,7 @@ pub async fn router(
             .filter(|v| !v.is_empty())
             .map(Arc::from),
         ephemeral_server_id: uuid::Uuid::new_v4().to_string().into(),
+        trusted_proxies: trusted_proxies.clone(),
     };
     management.refresh();
     app.coordinator.set_usage_publisher(Some(Arc::new(
@@ -247,15 +244,9 @@ pub async fn router(
             reads: ReadOperations::new(app.clone()),
             redis: redis.clone(),
         });
-        let mut routes = legacy::routes(LegacyState::new(manager.as_ref().clone(), operations))
-            .layer(middleware::from_fn_with_state(
-                plugins,
-                legacy::plugin_http::management,
-            ));
-        if let Some(store) = &app.store {
-            routes = routes.nest("/v8/management/oxyproxy", extensions::routes(store.clone()));
-            router = router.merge(extensions::self_usage_routes(store.clone()));
-        }
+        let routes = legacy::routes(LegacyState::new(manager.as_ref().clone(), operations)).layer(
+            middleware::from_fn_with_state(plugins, legacy::plugin_http::management),
+        );
         router = router.merge(redis.management.protect(routes).layer(
             middleware::from_fn_with_state(management.clone(), management_available),
         ));
@@ -291,7 +282,9 @@ pub async fn router(
             }),
         );
     }
-    Ok(router.layer(middleware::from_fn_with_state(app, home_gate)))
+    Ok(router
+        .layer(axum::Extension(trusted_proxies))
+        .layer(middleware::from_fn_with_state(app, home_gate)))
 }
 
 /// Apply global middleware after merging the management frontend and plugin routes.

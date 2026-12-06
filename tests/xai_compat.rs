@@ -19,7 +19,6 @@ use oxyproxy_api::{
     providers::xai::{CLI_CHAT_BASE, DEFAULT_API_BASE, XaiProvider},
     registry::catalog::Catalogs,
     transport::{Transport, TransportConfig},
-    usage::{PriceSpec, PricingMode, price_execution},
 };
 use serde_json::{Value, json};
 use std::{
@@ -40,7 +39,8 @@ fn context(session: Option<&str>) -> Arc<RequestContext> {
     Arc::new(RequestContext {
         request_id: Uuid::new_v4(),
         trace_id: "fixture".into(),
-        key_id: Some(1),
+        access: Default::default(),
+        client_metadata: Default::default(),
         caller_scope: "".into(),
         client_key_hash: None,
         scope: ScopeSnapshot::default(),
@@ -211,20 +211,12 @@ async fn http_nonstream_and_stream_have_one_exact_primary_cost() {
         assert!(observed.additional.is_empty());
         let detail = observed.primary_detail.unwrap();
         assert_eq!(detail["cost_in_usd_ticks"], 101);
-        let spec = PriceSpec {
-            mode: PricingMode::Reported,
-            reported_field: Some("cost_in_usd_ticks".into()),
-            token_rates: None,
-            metric_rates: Vec::new(),
-        };
-        let price = price_execution(&detail, &spec).unwrap();
-        assert_eq!(price.cost_ticks, Some(2));
         provider.update_config(Arc::new(json!({})));
     }
     task.abort();
 }
 #[tokio::test]
-async fn accepted_truncation_does_not_invent_terminal_or_zero_bill() {
+async fn accepted_truncation_preserves_incomplete_usage_observation() {
     let router = Router::new().route(
         "/v1/responses",
         post(|| async {

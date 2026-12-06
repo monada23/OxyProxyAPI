@@ -160,7 +160,6 @@ fn scoped_catalog_tracks_quota_recovery_and_registration_epochs() {
     let scope = ScopeSnapshot {
         providers: Some(Arc::new(HashSet::from([Arc::from("provider-1")]))),
         credentials: Some(Arc::new(HashSet::from([c1.clone(), c2]))),
-        ..Default::default()
     };
     let now = Instant::now();
     registry.suspend(

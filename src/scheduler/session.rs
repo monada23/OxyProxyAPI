@@ -218,13 +218,11 @@ pub fn resolve_session(input: SessionInput<'_>) -> SessionInfo {
     let mut parent = first_body(&root, nested, PARENTS);
     if parent.is_none() {
         for container in ["metadata", "extra_body"] {
-            for path in PARENTS {
-                let key = format!("{container}.{path}");
-                if let Some(value) = candidate(&root, &key).or_else(|| candidate(nested, &key)) {
-                    parent = Some(value);
-                    break;
-                }
-            }
+            parent = first_body(
+                root.get(container).unwrap_or(&Value::Null),
+                nested.get(container).unwrap_or(&Value::Null),
+                PARENTS,
+            );
             if parent.is_some() {
                 break;
             }

@@ -23,7 +23,7 @@ pub mod wsrelay;
 
 use std::{
     fs::{File, OpenOptions},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Mutex,
 };
 use tokio::task::JoinSet;
@@ -48,25 +48,6 @@ pub enum RuntimeError {
 }
 
 pub type Result<T> = std::result::Result<T, RuntimeError>;
-
-pub struct InstanceLock {
-    _file: File,
-    pub path: PathBuf,
-}
-impl InstanceLock {
-    pub fn acquire(database: &Path) -> Result<Self> {
-        let path = database.with_extension("sqlite3.lock");
-        let file = secure_options()
-            .create(true)
-            .read(true)
-            .write(true)
-            .open(&path)?;
-        file.try_lock().map_err(|error| {
-            RuntimeError::Storage(format!("state directory already locked: {error}"))
-        })?;
-        Ok(Self { _file: file, path })
-    }
-}
 
 pub(crate) fn secure_options() -> OpenOptions {
     let mut options = OpenOptions::new();

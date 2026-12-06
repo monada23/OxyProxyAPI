@@ -1,13 +1,13 @@
 [package]
 name = "oxyproxy-api"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 description = "Rust implementation of the CLIProxyAPI wire and configuration contracts"
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "multipart", "tokio", "ws", "query", "original-uri"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "multipart", "tokio", "ws", "query", "original-uri", "matched-path"] }
 async-trait = { version = "0.1", default-features = false }
 async-compression = { version = "=0.4.54", default-features = false, features = ["tokio", "gzip"] }
 base64 = { version = "0.22", default-features = false, features = ["std"] }
@@ -33,7 +33,6 @@ hyper-util = { version = "=0.1.21", default-features = false, features = ["serve
 libloading = "0.9"
 multer = { version = "3", default-features = false }
 gjson = { version = "=0.8.1", default-features = false }
-rusqlite = { version = "0.43", default-features = false, features = ["bundled", "serde_json", "cache"] }
 serde = { version = "1", features = ["derive", "rc"] }
 regex = { version = "=1.13.2", default-features = false, features = ["std", "perf", "unicode"] }
 serde_json = { version = "1", features = ["raw_value", "preserve_order", "arbitrary_precision"] }
@@ -60,6 +59,9 @@ http-body-util = "0.1"
 brotli = { version = "9", default-features = false, features = ["std"] }
 zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2"] }
 
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["asm"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
 
@@ -71,7 +73,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
