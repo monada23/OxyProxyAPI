@@ -47,8 +47,10 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let stop = CancellationToken::new();
+        let startup = config.read().unwrap().clone();
         let task = tokio::spawn(server::serve(
             listener,
+            startup,
             config.clone(),
             router,
             redis,
@@ -446,6 +448,17 @@ async fn production_management_and_public_consumers_preserve_source_error_status
         assert!(response.closes());
         wire.eof().await;
     }
+    let files = app.logger.reader(false).error_logs().unwrap();
+    let public_log = files
+        .iter()
+        .find_map(|file| {
+            let text =
+                std::fs::read_to_string(directory.path().join("logs").join(&file.name)).unwrap();
+            text.contains("URL: /v1/chat/completions").then_some(text)
+        })
+        .unwrap();
+    assert!(public_log.contains("Status: 413"));
+    assert!(public_log.contains("REQUEST BODY CAPTURE INCOMPLETE"));
     let mut wire = server.wire().await;
     wire.send(b"PUT /v8/management/config HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\n\r\n")
         .await;

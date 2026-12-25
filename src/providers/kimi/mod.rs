@@ -17,7 +17,7 @@ use crate::{
     runtime::{RuntimeError, credentials::Credentials},
     translate::common::{
         payload::{self, PayloadInput},
-        summary, thinking,
+        thinking,
         thinking_pipeline::{self, ThinkingInput},
     },
     transport::Transport,
@@ -82,7 +82,6 @@ impl KimiProvider {
         let original_model = request.model.clone();
         let model = normalize_model(&request.model);
         let base_model = thinking::parse_suffix(&model).model.to_owned();
-        request.model = Arc::from(model);
         let base = base_url(&credential);
         let source = request.source_format.clone();
         if native == "openai-response" {
@@ -129,14 +128,11 @@ impl KimiProvider {
             };
             let mut prepared = self
                 .claude
-                .prepare(request, Arc::new(auth), context.clone(), cancel)
+                .prepare_kimi(request, Arc::new(auth), context.clone(), cancel)
                 .await?;
             let delegated = match &prepared.state {
                 Some(crate::providers::PreparedState::Claude(state)) => {
                     let mut state = (**state).clone();
-                    if count {
-                        state.local_count = false;
-                    }
                     state.replay = None;
                     state.replay_applied = false;
                     state.response_model = Some(original_model.clone());
@@ -184,21 +180,27 @@ impl KimiProvider {
                 &base_model,
                 original.clone(),
                 network_stream,
+                false,
                 &context,
                 cancel.clone(),
             )
             .await?
         };
-        let translated = openai::translate_request_with_hooks(
-            &source,
-            native,
-            &base_model,
-            request.payload.clone(),
-            network_stream,
-            &context,
-            cancel.clone(),
-        )
-        .await?;
+        let translated = if native == "openai-response" {
+            request.payload.clone()
+        } else {
+            openai::translate_request_with_hooks(
+                &source,
+                native,
+                &base_model,
+                request.payload.clone(),
+                network_stream,
+                false,
+                &context,
+                cancel.clone(),
+            )
+            .await?
+        };
         let baseline: Value = serde_json::from_slice(&baseline)
             .map_err(|e| openai::failure(StatusCode::BAD_REQUEST, e.to_string()))?;
         let mut body: Value = serde_json::from_slice(&translated)
@@ -213,6 +215,27 @@ impl KimiProvider {
         if native == "openai-response" {
             body["stream"] = json!(network_stream);
         }
+        let info = self
+            .catalogs
+            .lookup_in(thinking::parse_suffix(&original_model).model, "kimi");
+        let summary = if native == "openai-response" {
+            let source_body: Value = serde_json::from_slice(&request.payload)
+                .map_err(|e| openai::failure(StatusCode::BAD_REQUEST, e.to_string()))?;
+            super::request_summary::request_summary(
+                &body,
+                &source_body,
+                if original == request.payload {
+                    &[]
+                } else {
+                    &original
+                },
+                &source,
+                "codex",
+                info.as_deref(),
+            )
+        } else {
+            Default::default()
+        };
         thinking_pipeline::apply(
             &mut body,
             ThinkingInput {
@@ -224,12 +247,9 @@ impl KimiProvider {
                     "kimi"
                 },
                 provider: "kimi",
-                model_info: self
-                    .catalogs
-                    .lookup_in(thinking::parse_suffix(&original_model).model, "kimi")
-                    .as_deref(),
+                model_info: info.as_deref(),
                 source: Some(&baseline),
-                summary: summary::extract(&baseline, &source, false),
+                summary,
                 configuration_updates_changed: false,
             },
         )
@@ -392,7 +412,7 @@ impl KimiProvider {
         {
             streaming::execute(&self.transport, prepared, state, credential, cancel).await
         } else {
-            openai::execute_compatible_request(&self.transport, prepared, credential, cancel)
+            openai::execute_request(&self.transport, prepared, credential, cancel, true)
                 .await
                 .map_err(|mut error| {
                     error.retry_after = None;

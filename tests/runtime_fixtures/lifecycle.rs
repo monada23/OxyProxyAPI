@@ -252,3 +252,18 @@ fn discovery_draft_legacy_tokens_paths_and_wire_budgets() {
         BTreeMap::from([("responses".into(), "/v1/responses".into())])
     );
 }
+
+#[test]
+fn discovery_duplicate_txt_budget_recovers_after_a_smaller_update() {
+    let mut records = ["txtvers=1", "path=/", "tls=0", "auth=1"]
+        .map(str::to_owned)
+        .to_vec();
+    records.extend(vec![format!("x={}", "a".repeat(199)); 2]);
+    let mut service = DiscoveredService::default();
+    let before = apply_txt_records(&mut service, &records);
+    records.pop();
+    let after = apply_txt_records(&mut service, &records);
+    assert_eq!((before, after), (false, true));
+    assert_eq!(service.raw_txt["x"], "a".repeat(199));
+    assert_eq!(service.path, "/");
+}

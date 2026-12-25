@@ -1,6 +1,8 @@
 //! Request orchestration. Only ExecutionTask owns a started operation through completion.
+mod antigravity_credits;
 mod codex_continuity;
 mod credential_management;
+pub(crate) mod home_local_executor;
 use codex_continuity::{ContinuitySession, Gate};
 pub mod realtime;
 mod session_control;
@@ -34,6 +36,7 @@ use super::{
     home_execution::{HomeExecution, HomeUsageQueue},
     inflight::{InFlightExecution, InFlightTracker},
     lifecycle::RequestLifecycle,
+    model_alias::resolve as resolve_model_alias,
     plugin_execution::Executor,
     presentation::ResponsePresentation,
     usage_publication::UsagePublisher,
@@ -73,6 +76,7 @@ pub struct Coordinator {
     hooks: Arc<RwLock<Option<Arc<TranslationHooks>>>>,
     credentials: Arc<RwLock<Option<Arc<Credentials>>>>,
     home: Arc<RwLock<Option<Arc<HomeExecution>>>>,
+    home_aliases: Arc<super::home_session_alias::HomeSessionAliasCache>,
     home_usage: Arc<HomeUsageQueue>,
     home_required: Arc<AtomicBool>,
     logger: Arc<RwLock<Option<Arc<crate::logging::Logger>>>>,
@@ -88,11 +92,12 @@ impl Coordinator {
         tasks: Arc<RuntimeTasks>,
     ) -> Self {
         let home_required = config.value.pointer("/home/enabled") == Some(&Value::Bool(true));
+        let config = Arc::new(RwLock::new(config));
         Self {
             scheduler,
             registry,
             tasks,
-            config: Arc::new(RwLock::new(config)),
+            config: config.clone(),
             executors: Arc::default(),
             plugin_executors: Arc::default(),
             plugin_auth: Arc::default(),
@@ -102,11 +107,51 @@ impl Coordinator {
             hooks: Arc::default(),
             credentials: Arc::default(),
             home: Arc::default(),
-            home_usage: Arc::default(),
+            home_aliases: Arc::default(),
+            home_usage: Arc::new(HomeUsageQueue::new(config)),
             home_required: Arc::new(AtomicBool::new(home_required)),
             logger: Arc::default(),
             in_flight: Arc::default(),
             usage_publisher: Arc::default(),
+        }
+    }
+    /// Reuse pinned refresh/persistence and its grant fences for permanent-token quota checks.
+    pub async fn revalidate_devin_quotas(
+        &self,
+        now: Instant,
+        wall: chrono::DateTime<chrono::Utc>,
+        cancel: CancellationToken,
+    ) {
+        if self.home_required.load(Ordering::Acquire) {
+            return;
+        }
+        for credential in self.scheduler.claim_devin_quota_revalidation(now, wall) {
+            if cancel.is_cancelled() {
+                return;
+            }
+            if self
+                .scheduler
+                .credential(&credential.id)
+                .is_none_or(|current| {
+                    (
+                        current.registration_epoch,
+                        current.credential_version,
+                        current.generation,
+                    ) != (
+                        credential.registration_epoch,
+                        credential.credential_version,
+                        credential.generation,
+                    )
+                })
+            {
+                continue;
+            }
+            if let Err(error) = self
+                .management_refresh(&credential.id, cancel.child_token())
+                .await
+            {
+                tracing::warn!(credential_id = %credential.id, status = %error.status, "Devin quota revalidation failed");
+            }
         }
     }
 
@@ -125,11 +170,15 @@ impl Coordinator {
     }
 
     pub fn set_config(&self, config: Arc<Config>) {
+        let previous_home_ttl = self.home_session_ttl();
         self.home_required.store(
             config.value.pointer("/home/enabled") == Some(&Value::Bool(true)),
             Ordering::Release,
         );
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = config;
+        if previous_home_ttl != self.home_session_ttl() {
+            self.home_aliases.clear();
+        }
     }
     pub fn set_credentials(&self, credentials: Arc<Credentials>) {
         *self.credentials.write().unwrap_or_else(|e| e.into_inner()) = Some(credentials);
@@ -171,24 +220,69 @@ impl Coordinator {
         provider: ProviderId,
         adapter: Arc<PluginAdapter>,
         bridge: Arc<StreamBridge>,
-        format: Arc<str>,
+        catalogs: Arc<crate::registry::catalog::Catalogs>,
+        models: Arc<[Arc<crate::registry::ModelInfo>]>,
     ) {
+        self.bind_plugin_executor(provider, adapter, bridge, catalogs, models, true);
+    }
+
+    pub(crate) fn bind_plugin_executor(
+        &self,
+        provider: ProviderId,
+        adapter: Arc<PluginAdapter>,
+        bridge: Arc<StreamBridge>,
+        catalogs: Arc<crate::registry::catalog::Catalogs>,
+        models: Arc<[Arc<crate::registry::ModelInfo>]>,
+        make_default: bool,
+    ) {
+        let mut bindings = self
+            .plugin_executors
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         let executor = Executor::Plugin {
             adapter: adapter.clone(),
             bridge,
-            format,
+            input_formats: super::plugin_execution::declared_formats(
+                &adapter.registration.capabilities,
+                "executor_input_formats",
+            ),
+            output_formats: super::plugin_execution::declared_formats(
+                &adapter.registration.capabilities,
+                "executor_output_formats",
+            ),
+            provider: provider.clone(),
+            config: self.config.clone(),
+            catalogs,
+            registry: self.registry.clone(),
+            models,
+            local: None,
+            authless: false,
+            primary_binding: bindings
+                .iter()
+                .find_map(|((plugin, provider), executor)| {
+                    (plugin == adapter.native.id()
+                        && matches!(
+                            executor,
+                            Executor::Plugin {
+                                primary_binding: true,
+                                ..
+                            }
+                        ))
+                    .then_some(provider)
+                })
+                .is_none_or(|primary| primary == &provider),
         };
-        self.plugin_executors
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                (adapter.native.id().to_owned(), provider.clone()),
-                executor.clone(),
-            );
-        self.executors
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(provider, executor);
+        bindings.insert(
+            (adapter.native.id().to_owned(), provider.clone()),
+            executor.clone(),
+        );
+        drop(bindings);
+        if make_default {
+            self.executors
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(provider, executor);
+        }
     }
     pub fn register_plugin_auth_provider(
         &self,
@@ -227,19 +321,21 @@ impl Coordinator {
             .unwrap_or_else(|e| e.into_inner())
             .retain(|(_, id), _| id.as_ref() != provider);
     }
-    /// Publish one immutable Home lifetime; clearing it never permits local fallback.
     pub fn set_home(&self, client: Arc<HomeClient>, releases: Arc<ReleaseFlusher>) {
         self.home_usage.bind(Some(client.clone()));
         self.home_usage.start(&self.tasks);
-        let home = HomeExecution::new(client, releases, self.home_usage.clone());
-        self.home
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .replace(home);
+        *self.home.write().unwrap_or_else(|e| e.into_inner()) = Some(HomeExecution::new(
+            client,
+            releases,
+            self.home_usage.clone(),
+            self.home_aliases.clone(),
+            self.scheduler.clone(),
+        ));
         self.home_required.store(true, Ordering::Release);
     }
     pub fn clear_home(&self) {
         self.home_usage.bind(None);
+        self.home_aliases.clear();
         self.home.write().unwrap_or_else(|e| e.into_inner()).take();
     }
     pub fn execution_authority(
@@ -259,7 +355,11 @@ impl Coordinator {
             (None, None) => !authority.required,
             _ => false,
         };
-        if !matches {
+        let healthy = authority
+            .home
+            .as_ref()
+            .is_none_or(|home| home.client.heartbeat_ok());
+        if !matches || !healthy {
             return Err(failure(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "home_unavailable",
@@ -396,7 +496,7 @@ impl Coordinator {
                 .clone(),
             required: self.home_required.load(Ordering::Acquire),
         });
-        let home_headers = request
+        let mut home_headers = request
             .metadata
             .remove("home_dispatch_headers")
             .map(serde_json::from_value::<BTreeMap<String, String>>)
@@ -408,9 +508,58 @@ impl Coordinator {
                     "Invalid trusted Home headers",
                 )
             })?;
+        let home_query = request
+            .metadata
+            .remove("home_dispatch_query")
+            .map(serde_json::from_value::<BTreeMap<String, String>>)
+            .transpose()
+            .map_err(|_| {
+                failure(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Invalid trusted Home query",
+                )
+            })?;
         let cancel = cancel.child_token();
         let guard = cancel.clone().drop_guard();
         let mut context = (*context).clone();
+        context.antigravity_credits = false;
+        if authority.home.is_some() {
+            let query_credential = home_query_credential(home_query.as_ref(), &request.query);
+            let query_injected = home_query_injection(&request.headers, query_credential);
+            let headers = home_headers
+                .get_or_insert_with(|| home_dispatch_headers(&request.headers, query_injected));
+            if context.caller_scope.is_empty() {
+                context.caller_scope =
+                    home_request_caller_scope(&request.headers, headers, query_injected)
+                        .unwrap_or_default();
+            }
+            if request
+                .source_format
+                .trim()
+                .eq_ignore_ascii_case("openai-image")
+            {
+                let user_agent = request
+                    .headers
+                    .get_all(http::header::USER_AGENT)
+                    .iter()
+                    .filter_map(|value| value.to_str().ok())
+                    .map(str::trim)
+                    .find(|value| !value.is_empty())
+                    .or_else(|| {
+                        headers
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+                            .map(|(_, value)| value.trim())
+                            .filter(|value| !value.is_empty())
+                    })
+                    .unwrap_or_default();
+                if !crate::http::common::is_codex_client_user_agent(user_agent) {
+                    headers.insert("user-agent".into(), "codex_cli_rs".into());
+                }
+            }
+        }
+
         if request.metadata.contains_key("skip_interceptor_plugin_id") {
             context.request_id = Uuid::new_v4();
         }
@@ -493,7 +642,7 @@ impl Coordinator {
                     _ = run_cancel.cancelled(), if home_owned => Err(canceled()),
                     result = coordinator.run(
                         request, context, interceptors, run_lifecycle, run_cancel.clone(),
-                        response_transform, home_headers, authority, execution,
+                        response_transform, home_headers, home_query, authority, execution,
                         run_committed, continuity_wait, websocket_retry,
                     ) => result,
                 }
@@ -562,11 +711,12 @@ impl Coordinator {
         cancel: CancellationToken,
         response_transform: Option<ResponseTransform>,
         home_headers: Option<BTreeMap<String, String>>,
+        home_query: Option<BTreeMap<String, String>>,
         authority: ExecutionAuthority,
         in_flight: Option<InFlightExecution>,
         committed: Arc<AtomicBool>,
         continuity_wait: tokio::sync::watch::Sender<bool>,
-        mut websocket_retry: Option<Box<session_turn::WebsocketRetry>>,
+        websocket_retry: Option<Box<session_turn::WebsocketRetry>>,
     ) -> Result<ExecutionResponse, ExecutionError> {
         request.metadata.remove("public_stream_keepalive_seconds");
         request.metadata.remove("public_http_generation");
@@ -637,15 +787,37 @@ impl Coordinator {
             .metadata
             .contains_key("skip_interceptor_plugin_id")
             .then(|| context.scope.clone());
-        if home.is_none() {
+        let mut home_local = match &home {
+            Some(home) => {
+                self.authorize_home_local_executor(
+                    &mut request,
+                    &mut context,
+                    home,
+                    home_headers.as_ref(),
+                    home_query.as_ref(),
+                    &cancel,
+                )
+                .await?
+            }
+            None => None,
+        };
+        let local_plugin = home_local.is_some();
+        let mut standalone_executor = if home.is_none() {
             self.route_plugins(&mut request, &context, cancel.clone())
-                .await?;
-        }
+                .await?
+        } else {
+            None
+        };
+        let direct_plugin = standalone_executor.is_some();
         let mut retry = self.scheduler.retry_state();
+        let mut home_retry_limit = None;
+        let mut home_round_pending = false;
+        let mut home_round_waited = false;
         let mut rejected = HashSet::<CredentialId>::new();
         let mut last_rejection = None;
         let mut last_error = None;
-        let mut observed_credentials = if home.is_none() {
+        let mut attempted_auths = HashSet::new();
+        let mut observed_credentials = if home.is_none() && !direct_plugin {
             self.scheduler.credentials()
         } else {
             Vec::new()
@@ -668,7 +840,11 @@ impl Coordinator {
                 _ = cancel.cancelled() => return Err(canceled()),
                 _ = resume.source.released.cancelled() => {}
             }
+            if let Some(grant) = &resume.source.home {
+                self.release_home_before_redispatch(grant, &cancel).await?;
+            }
             retry.record_attempt(&resume.source.credential);
+            attempted_auths.insert(resume.source.credential.id.clone());
             request.metadata.remove("auth_id");
             rejected.insert(resume.source.credential.id.clone());
             if !self
@@ -705,10 +881,14 @@ impl Coordinator {
             continuity.prior_attempt = true;
             last_error = Some(resume.error);
         }
+        let mut pending_release: Option<Arc<super::home_execution::HomeGrant>> = None;
         loop {
             let mut source_bootstrap_credential = None;
             loop {
                 check_cancel(&cancel)?;
+                if let Some(grant) = pending_release.take() {
+                    self.release_home_before_redispatch(&grant, &cancel).await?;
+                }
                 if (local_http || (native_websocket_turn && websocket_failover_used))
                     && (continuity.terminated
                         || continuity.expired()
@@ -724,14 +904,80 @@ impl Coordinator {
                         )
                     }));
                 }
-                if retry.round_full()
-                    && ((last_rejection.is_some() && last_error.is_none())
-                        || !retry.next_round(&observed_credentials))
-                {
-                    break;
+                if retry.round_full() {
+                    let advance = if home.is_some() {
+                        last_error.as_ref().is_some_and(|error: &ExecutionError| {
+                            matches!(
+                                error.status.as_u16(),
+                                403 | 408 | 429 | 500 | 502 | 503 | 504
+                            )
+                        }) && retry.next_home_round(home_retry_limit)
+                    } else {
+                        self.advance_local_round(
+                            &request,
+                            &context,
+                            &session,
+                            &rejected,
+                            &mut retry,
+                            last_error.as_ref(),
+                            &continuity,
+                            &cancel,
+                        )
+                        .await?
+                    };
+                    if (last_rejection.is_some() && last_error.is_none()) || !advance {
+                        break;
+                    }
+                    if home.is_some() {
+                        home_round_pending = true;
+                        home_round_waited = false;
+                    }
                 }
                 let mut continuity_unavailable = false;
-                let selected = if let Some(home) = &home {
+                let retained = if home.is_some() && !local_plugin {
+                    self.retained_home_websocket(
+                        &request,
+                        &context,
+                        &retry,
+                        &rejected,
+                        last_error.is_some(),
+                        &cancel,
+                    )
+                    .await?
+                } else {
+                    None
+                };
+                let selected = if let Some(local) = home_local.take() {
+                    Ok(local)
+                } else if local_plugin {
+                    return Err(last_error.unwrap_or_else(|| {
+                        failure(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "local_executor_unavailable",
+                            "Local plugin executor is unavailable",
+                        )
+                    }));
+                } else if let Some(executor) = standalone_executor.take() {
+                    let Executor::Plugin { provider, .. } = &executor else {
+                        unreachable!("direct plugin executor")
+                    };
+                    Ok((
+                        ExecutionOwner::Retained {
+                            credential: Arc::new(CredentialSnapshot {
+                                provider: provider.clone(),
+                                status: Arc::from("active"),
+                                ..Default::default()
+                            }),
+                            home: None,
+                            reused: false,
+                            completion: None,
+                        },
+                        executor,
+                        request.model.clone(),
+                    ))
+                } else if let Some(retained) = retained {
+                    Ok(retained)
+                } else if let Some(home) = &home {
                     let selection_model = request
                         .metadata
                         .get("auth_selection_model")
@@ -751,11 +997,50 @@ impl Coordinator {
                             .into(),
                         requested_model: context.requested_model.to_string(),
                     });
-                    dispatch.session_id = session.session_id.as_deref().unwrap_or("").into();
-                    dispatch.parent_session_id =
-                        session.parent_session_id.as_deref().unwrap_or("").into();
-                    dispatch.session_aliases =
-                        session.aliases.iter().map(ToString::to_string).collect();
+                    let lcp_binding = if !session.count_tokens {
+                        home.prepare_lcp(
+                            &context.caller_scope,
+                            &mut session,
+                            self.home_session_ttl(),
+                            &HomeExecution::lcp_provider(&request.source_format, &request.metadata),
+                            selection_model,
+                        )?
+                    } else {
+                        None
+                    };
+                    let mut session_binding = None;
+                    if lcp_binding.is_none() && !session.count_tokens {
+                        if let Some(binding) = home.canonicalize_session(
+                            &context.caller_scope,
+                            &session,
+                            self.home_session_ttl(),
+                        ) {
+                            dispatch.session_id = binding.canonical.to_string();
+                            dispatch.session_aliases =
+                                binding.aliases.iter().map(ToString::to_string).collect();
+                            dispatch.parent_session_id = session
+                                .parent_session_id
+                                .as_deref()
+                                .filter(|_| !session.keepalive)
+                                .and_then(|parent| {
+                                    home.canonicalize_parent(
+                                        &context.caller_scope,
+                                        parent,
+                                        binding.ttl,
+                                    )
+                                })
+                                .filter(|parent| parent.as_ref() != binding.canonical.as_ref())
+                                .map_or_else(String::new, |parent| parent.to_string());
+                            session_binding = Some(binding);
+                        } else {
+                            dispatch.session_id =
+                                session.session_id.as_deref().unwrap_or("").into();
+                            dispatch.parent_session_id =
+                                session.parent_session_id.as_deref().unwrap_or("").into();
+                            dispatch.session_aliases =
+                                session.aliases.iter().map(ToString::to_string).collect();
+                        }
+                    }
                     dispatch.retry_round = Some(i32::try_from(retry.round()).unwrap_or(i32::MAX));
                     let mut excluded: Vec<_> = retry
                         .excluded()
@@ -765,28 +1050,54 @@ impl Coordinator {
                     excluded.sort_unstable();
                     excluded.dedup();
                     dispatch.excluded_auth_ids = Some(excluded);
+                    dispatch.headers = home_headers.clone().unwrap_or_default();
                     dispatch.pinned_auth_id = request
                         .metadata
                         .get("auth_id")
                         .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .into();
-                    dispatch.headers = home_headers.clone().unwrap_or_else(|| {
-                        request
-                            .headers
-                            .iter()
-                            .filter_map(|(name, value)| {
-                                value
-                                    .to_str()
-                                    .ok()
-                                    .map(|value| (name.to_string(), value.to_owned()))
-                            })
-                            .collect()
-                    });
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            self.executor("copilot", "")
+                                .ok()?
+                                .continuation(&request, &context)
+                                .map(|id| id.to_string())
+                        })
+                        .unwrap_or_default();
+                    if let Some(binding) = &lcp_binding {
+                        HomeExecution::apply_lcp_binding(
+                            &mut dispatch,
+                            binding,
+                            session.keepalive,
+                        )?;
+                    }
+                    if lcp_binding.is_none() && session.keepalive && !session.count_tokens {
+                        HomeExecution::pin_keepalive(&mut dispatch, session_binding.as_ref())?;
+                    }
                     dispatch.executor_plugins = self.home_plugin_providers();
-                    dispatch.normalize();
+                    let mut selected_session = super::home_execution::HomeSelectedSession::prepare(
+                        &mut dispatch,
+                        &session,
+                        &request,
+                        &context,
+                        lcp_binding.as_ref(),
+                    );
                     match home.dispatch(&dispatch, &cancel).await {
                         Ok(selected) => {
+                            home_retry_limit = Some(
+                                match selected
+                                    .request_retry
+                                    .filter(|_| dispatch.pinned_auth_id.is_empty())
+                                {
+                                    Some(limit) => limit,
+                                    None => {
+                                        let limit =
+                                            retry.credential_round_limit(&selected.credential);
+                                        home_retry_limit
+                                            .map_or(limit, |prior: u32| prior.max(limit))
+                                    }
+                                },
+                            );
                             if !allows(&context.scope, &selected.credential)
                                 || rejected.contains(&selected.credential.id)
                                 || retry.excluded().any(|id| id == &selected.credential.id)
@@ -801,10 +1112,26 @@ impl Coordinator {
                                 &selected.credential.provider,
                                 &selected.executor_plugin,
                             )?;
+                            if let Some(binding) = &lcp_binding {
+                                home.validate_lcp_selection(binding, &selected.credential)?;
+                            }
+                            let mut grant = selected.grant;
+                            selected_session.cross_account |= attempted_auths
+                                .iter()
+                                .any(|id| id != &selected.credential.id);
+                            grant.selected_session = selected_session;
+                            if let Some(binding) = lcp_binding {
+                                grant
+                                    .bind_lcp_session(binding, Arc::clone(&selected.credential.id));
+                            }
+                            if let Some(binding) = session_binding {
+                                grant.selected_session.cross_account |= binding.cross_account;
+                                grant.bind_session(binding, request.model.clone());
+                            }
                             let model = selected.model;
                             let owner = ExecutionOwner::Home {
                                 credential: selected.credential,
-                                grant: Arc::new(selected.grant),
+                                grant: Arc::new(grant),
                             };
                             Ok((owner, executor, model))
                         }
@@ -825,6 +1152,82 @@ impl Coordinator {
                 let (mut owner, executor, model) = match selected {
                     Ok(selected) => selected,
                     Err(error) => {
+                        if home.is_some()
+                            && request
+                                .metadata
+                                .get("auth_id")
+                                .and_then(Value::as_str)
+                                .is_none_or(str::is_empty)
+                            && let Some(limit) = error.home_request_retry
+                        {
+                            home_retry_limit = Some(limit);
+                        }
+                        if home.is_some() {
+                            check_cancel(&cancel)?;
+                            let envelope =
+                                serde_json::from_slice::<Value>(&error.body).unwrap_or(Value::Null);
+                            let code = envelope
+                                .pointer("/error/code")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .trim();
+                            let cooldown = code.eq_ignore_ascii_case("model_cooldown");
+                            let wait = error
+                                .retry_after
+                                .and_then(|delay| retry.cooldown_wait(delay));
+                            if home_round_pending
+                                && cooldown
+                                && let Some(delay) = wait
+                                && retry.home_retry_allowed(
+                                    retry.round().saturating_sub(1),
+                                    home_retry_limit,
+                                )
+                            {
+                                if home_round_waited {
+                                    return Err(error);
+                                }
+                                continuity.wait(delay, &cancel).await?;
+                                home_round_waited = true;
+                                continue;
+                            }
+                            let preserve_attempt = error.home_scheduler_rejected
+                                || [
+                                    "auth_not_found",
+                                    "auth_unavailable",
+                                    "request_retry_exceeded",
+                                ]
+                                .iter()
+                                .any(|allowed| code.eq_ignore_ascii_case(allowed));
+                            let round_attempted = last_error.is_some() && !home_round_pending;
+                            let retryable = if round_attempted && (cooldown || preserve_attempt) {
+                                matches!(
+                                    last_error
+                                        .as_ref()
+                                        .map(|error: &ExecutionError| error.status.as_u16()),
+                                    Some(403 | 408 | 429 | 500 | 502 | 503 | 504)
+                                ) && (!cooldown || wait.is_some())
+                            } else if cooldown && wait.is_some() {
+                                true
+                            } else {
+                                return Err(if error.home_scheduler_rejected {
+                                    last_error.unwrap_or(error)
+                                } else {
+                                    error
+                                });
+                            };
+                            if retryable && retry.next_home_round(home_retry_limit) {
+                                if let Some(delay) = wait {
+                                    continuity.wait(delay, &cancel).await?;
+                                }
+                                home_round_pending = true;
+                                home_round_waited = false;
+                                continue;
+                            }
+                            if !round_attempted {
+                                return Err(error);
+                            }
+                            break;
+                        }
                         if websocket_failover_used {
                             return Err(last_error.unwrap_or(error));
                         }
@@ -865,15 +1268,20 @@ impl Coordinator {
                             }
                             continuity.prior_attempt = true;
                         }
-                        let wait = error
-                            .retry_after
-                            .and_then(|delay| retry.cooldown_wait(delay));
                         if (last_rejection.is_none() || last_error.is_some())
-                            && retry.next_round(&observed_credentials)
+                            && self
+                                .advance_local_round(
+                                    &request,
+                                    &context,
+                                    &session,
+                                    &rejected,
+                                    &mut retry,
+                                    last_error.as_ref().or(Some(&error)),
+                                    &continuity,
+                                    &cancel,
+                                )
+                                .await?
                         {
-                            if let Some(delay) = wait {
-                                continuity.wait(delay, &cancel).await?;
-                            }
                             continue;
                         }
                         if last_rejection.is_none() {
@@ -882,12 +1290,29 @@ impl Coordinator {
                         break;
                     }
                 };
+                pending_release = match &owner {
+                    ExecutionOwner::Home { grant, .. } => Some(grant.clone()),
+                    _ => None,
+                };
+                home_round_pending = false;
+                home_round_waited = false;
                 let credential = owner.credential();
+                attempted_auths.insert(credential.id.clone());
+                if request.metadata.get("downstream_websocket") != Some(&Value::Bool(true)) {
+                    if let Some(log) = &context.http_log {
+                        log.select_credential(chrono::Local::now(), &credential.auth_index);
+                    }
+                }
                 let config = self
                     .config
                     .read()
                     .unwrap_or_else(|error| error.into_inner())
                     .clone();
+                let response_model = if direct_plugin {
+                    None
+                } else {
+                    resolve_model_alias(&config.value, &credential, &request.model).response_model
+                };
                 let policy = super::request_scoped::Policy {
                     rules: super::request_scoped::resolve_rules(&credential, &config.value),
                     refresh_unauthorized: super::request_scoped::refreshable(&credential),
@@ -929,16 +1354,64 @@ impl Coordinator {
                     .metadata
                     .insert("selected_auth_id".into(), json!(credential.id));
                 let mut attempt_context = context.clone();
+                attempt_context.plugin_nested_execution =
+                    matches!(&executor, Executor::Plugin { authless: true, .. })
+                        .then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
+                if let ExecutionOwner::Home { grant, .. } = &owner {
+                    grant
+                        .selected_session
+                        .apply(&mut candidate, &mut attempt_context);
+                } else if session.client_type.as_ref() == "lcp" {
+                    attempt_context.session_id = session.session_id.clone();
+                    attempt_context.parent_session_id = session.parent_session_id.clone();
+                    attempt_context.client_metadata.is_fork = session.is_fork;
+                    attempt_context.client_metadata.is_compaction = session.is_compaction;
+                    let node_kind = if session.is_fork {
+                        "fork"
+                    } else if session.is_compaction {
+                        "compaction"
+                    } else {
+                        ""
+                    };
+                    attempt_context.client_metadata.node_kind = node_kind.into();
+                    for (key, value) in [
+                        ("canonical_session_id", &session.session_id),
+                        ("parent_session_id", &session.parent_session_id),
+                    ] {
+                        candidate.metadata.remove(key);
+                        if let Some(value) = value {
+                            candidate.metadata.insert(key.into(), json!(value));
+                        }
+                    }
+                    for (key, value) in [
+                        ("is_fork", session.is_fork),
+                        ("is_compaction", session.is_compaction),
+                    ] {
+                        candidate.metadata.remove(key);
+                        if value {
+                            candidate.metadata.insert(key.into(), json!(true));
+                        }
+                    }
+                    candidate.metadata.remove("node_kind");
+                    if !node_kind.is_empty() {
+                        candidate
+                            .metadata
+                            .insert("node_kind".into(), json!(node_kind));
+                    }
+                }
                 let prepared = async {
-                    let refreshed = self
-                        .prepare_auth(
+                    let refreshed = if direct_plugin {
+                        credential.clone()
+                    } else {
+                        self.prepare_auth(
                             &executor,
                             credential.clone(),
                             Arc::new(attempt_context.clone()),
                             home.as_ref(),
                             cancel.clone(),
                         )
-                        .await?;
+                        .await?
+                    };
                     if let ExecutionOwner::Local { lease, .. } = &mut owner {
                         lease.epoch = refreshed.registration_epoch;
                         lease.version = refreshed.credential_version;
@@ -959,10 +1432,114 @@ impl Coordinator {
                 }
                 .await;
                 if let Err(error) = prepared {
+                    if direct_plugin {
+                        return Err(error);
+                    }
                     continuity.prior_attempt = true;
                     let (outcome, action) = policy.error(&error, &credential.provider);
+                    if candidate.metadata.get("copilot.route_selection_failed")
+                        == Some(&Value::Bool(true))
+                        && let ExecutionOwner::Home { grant, .. } = &owner
+                    {
+                        let now = chrono::Utc::now();
+                        let result_model = candidate
+                            .metadata
+                            .get("home_result_model")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&candidate.model);
+                        use crate::translate::common::thinking_fields;
+
+                        let body: Value =
+                            serde_json::from_slice(&request.original_payload).unwrap_or_default();
+                        let format = request.source_format.as_ref();
+                        let mut effort = if matches!(format, "codex" | "openai-response" | "xai") {
+                            thinking_fields::configuration_update(&body)
+                        } else {
+                            thinking::ThinkingConfig::default()
+                        };
+                        if !thinking_fields::has_config(&effort) {
+                            effort = thinking::parse_suffix(&context.requested_model)
+                                .value
+                                .map(thinking::suffix_config)
+                                .unwrap_or_default();
+                        }
+                        if !thinking_fields::has_config(&effort) {
+                            effort = thinking_fields::extract_for_usage(&body, format);
+                        }
+                        if !thinking_fields::has_config(&effort)
+                            && matches!(format, "openai" | "openai-response")
+                        {
+                            effort = thinking_fields::extract_for_usage(&body, "codex");
+                        }
+                        let reasoning_effort = if thinking_fields::has_config(&effort) {
+                            match effort.mode {
+                                thinking::Mode::None => "none".into(),
+                                thinking::Mode::Auto => "auto".into(),
+                                thinking::Mode::Level => effort.level.trim().to_ascii_lowercase(),
+                                thinking::Mode::Budget => thinking::budget_to_level(effort.budget)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            }
+                        } else {
+                            String::new()
+                        };
+                        let metadata = super::usage_publication::UsageMetadata {
+                            execution_id: Uuid::new_v4(),
+                            model: Arc::from(result_model),
+                            home_result_model: Arc::from(result_model),
+                            service_tier: "".into(),
+                            request: super::execution::RequestUsage::parse(
+                                &request.original_payload,
+                            ),
+                            operation: candidate.operation.clone(),
+                            stream: candidate.stream,
+                            executor_type: "CopilotExecutor".into(),
+                            direct_plugin_id: None,
+                            internal_source: false,
+                            base_url: owner
+                                .credential()
+                                .attributes
+                                .get("base_url")
+                                .map(|value| Arc::from(value.as_str()))
+                                .unwrap_or_else(|| Arc::from("")),
+                            reasoning_effort: reasoning_effort.into(),
+                            requested_at: now,
+                            started: std::time::Instant::now(),
+                        };
+                        let mut feedback_outcome = outcome.clone();
+                        if !error.body.is_empty() {
+                            feedback_outcome.error_message =
+                                Some(Arc::from(String::from_utf8_lossy(&error.body).as_ref()));
+                        }
+                        let records = super::usage_publication::records(
+                            &metadata,
+                            &attempt_context,
+                            &owner.credential(),
+                            &super::ObservedUsage::default(),
+                            &[],
+                            &feedback_outcome,
+                            metadata.execution_id,
+                            &grant.selection_id,
+                            Some(&grant.selection),
+                            Some(&grant.client_identity),
+                            Some(&policy),
+                        );
+                        let publisher = self.usage_publisher();
+                        grant.publish(
+                            &records,
+                            publisher
+                                .as_ref()
+                                .is_none_or(|publisher| publisher.statistics_enabled()),
+                        );
+                        if let Some(publisher) = publisher {
+                            for record in records {
+                                publisher.publish(record, CancellationToken::new()).await;
+                            }
+                        }
+                    }
                     if (action.is_some() || !error.request_scoped) && !cancel.is_cancelled() {
                         retry.record_attempt(&credential);
+                        owner.record_home_session_result(&outcome);
                         owner.complete(outcome.clone());
                     }
                     if websocket_failover_used
@@ -979,10 +1556,17 @@ impl Coordinator {
                     last_error = Some(error);
                     continue;
                 }
+                if let ExecutionOwner::Home { grant, .. } = &owner {
+                    grant
+                        .selected_session
+                        .apply(&mut candidate, &mut attempt_context);
+                }
                 let before_headers = candidate.headers.clone();
                 let before_payload = candidate.payload.clone();
                 let after_auth =
-                    if matches!(&response_transform, Some(ResponseTransform::Streaming(_))) {
+                    if matches!(&response_transform, Some(ResponseTransform::Streaming(_)))
+                        || (!candidate.stream && interceptors.has_response_interceptor())
+                    {
                         interceptors
                             .after_auth_with_capture(
                                 &mut candidate,
@@ -1005,7 +1589,7 @@ impl Coordinator {
                         }
                     };
                 if let Some(termination) = after_auth.termination {
-                    if termination.credential_scoped {
+                    if termination.credential_scoped && !direct_plugin {
                         rejected.insert(credential.id.clone());
                         retry.record_attempt(&credential);
                         last_rejection = Some(termination.response);
@@ -1022,21 +1606,67 @@ impl Coordinator {
                         .await;
                     return Ok(termination.response);
                 }
-                let session_changed =
+                let mut session_changed =
                     candidate.headers != before_headers || candidate.payload != before_payload;
-                if session_changed {
+                if session_changed && matches!(&owner, ExecutionOwner::Home { .. }) {
+                    // Compare raw inputs, not the canonical metadata selected by Home.
+                    let metadata = BTreeMap::new();
+                    let before = self.scheduler.resolve_session(SessionInput {
+                        headers: &before_headers,
+                        body: &before_payload,
+                        metadata: &metadata,
+                        format: &candidate.source_format,
+                        count_tokens: session.count_tokens,
+                    });
+                    let after = self.scheduler.resolve_session(SessionInput {
+                        headers: &candidate.headers,
+                        body: &candidate.payload,
+                        metadata: &metadata,
+                        format: &candidate.source_format,
+                        count_tokens: session.count_tokens,
+                    });
+                    session_changed = before.session_id != after.session_id
+                        || before.parent_session_id != after.parent_session_id;
+                    if session_changed {
+                        if !after.explicit {
+                            candidate.metadata.remove("lcp_affinity_session_id");
+                        }
+                        // Execution can change identity; the immutable grant still owns dispatch binding.
+                        attempt_context.session_id = after.session_id;
+                        attempt_context.parent_session_id = after.parent_session_id;
+                        for (key, value) in [
+                            ("canonical_session_id", &attempt_context.session_id),
+                            ("parent_session_id", &attempt_context.parent_session_id),
+                        ] {
+                            candidate.metadata.remove(key);
+                            if let Some(value) = value {
+                                candidate.metadata.insert(key.into(), json!(value));
+                            }
+                        }
+                    }
+                }
+                if !matches!(&owner, ExecutionOwner::Home { .. }) && session_changed {
                     candidate.metadata.remove("canonical_session_id");
                     candidate.metadata.remove("parent_session_id");
                     attempt_context.session_id = None;
                     attempt_context.parent_session_id = None;
                 }
-                // OpenAI planning leaves session inputs unchanged from the enriched baseline.
-                if session_changed
-                    || !matches!(&executor, Executor::Native(provider) if matches!(provider.as_ref(), ProviderExecutor::OpenAi(_)))
+                // Home already selected identity; OpenAI planning also leaves its baseline intact.
+                if !matches!(&owner, ExecutionOwner::Home { .. })
+                    && (session_changed
+                        || !matches!(&executor, Executor::Native(provider) if matches!(provider.as_ref(), ProviderExecutor::OpenAi(_))))
                 {
                     self.enrich(&mut candidate, &mut attempt_context);
                 }
                 let attempt_context = Arc::new(attempt_context);
+                let recovery = (policy.refresh_unauthorized
+                    && matches!(&executor, Executor::Native(provider) if matches!(provider.as_ref(), ProviderExecutor::Meta(_) | ProviderExecutor::Xai(_))))
+                .then(|| super::execution::UnauthorizedRecovery {
+                    coordinator: self.clone(),
+                    executor: executor.clone(),
+                    request: candidate.clone(),
+                    home: home.clone(),
+                });
                 let mut call = match executor
                     .prepare(
                         candidate,
@@ -1048,10 +1678,14 @@ impl Coordinator {
                 {
                     Ok(call) => call,
                     Err(error) => {
+                        if direct_plugin {
+                            return Err(error);
+                        }
                         continuity.prior_attempt = true;
                         let (outcome, action) = policy.error(&error, &credential.provider);
                         if (action.is_some() || !error.request_scoped) && !cancel.is_cancelled() {
                             retry.record_attempt(&credential);
+                            owner.record_home_session_result(&outcome);
                             owner.complete(outcome.clone());
                         }
                         if websocket_failover_used
@@ -1095,10 +1729,14 @@ impl Coordinator {
                 let task = ExecutionTask::start_owned(owner, attempt_context, &mut call.prepared)
                     .await?
                     .with_lifecycle(lifecycle.clone())
-                    .with_stream_capture(after_auth.capture)
+                    .with_stream_capture(after_auth.capture.map(|mut capture| {
+                        capture.request.model = request.model.clone();
+                        capture
+                    }))
                     .with_stream_interceptors(interceptors.clone(), passthrough_headers)
                     .with_in_flight(in_flight.clone())
                     .with_response_transform(response_transform.clone(), keepalive_seconds)
+                    .with_response_model(response_model)
                     .with_prepared_usage(&call.prepared)
                     .with_usage_publisher(self.usage_publisher())
                     .with_session_runtime(session_runtime)
@@ -1109,11 +1747,14 @@ impl Coordinator {
                             replay: continuity.prior_attempt,
                         }
                     }))
-                    .with_error_policy(policy.clone());
+                    .with_error_policy(policy.clone())
+                    .with_unauthorized_recovery(recovery);
                 let native_attempt = native_websocket_turn
                     && matches!(&executor, Executor::Native(provider) if matches!(provider.as_ref(), ProviderExecutor::Codex(_)))
                     && matches!(&call.prepared.state, Some(crate::providers::PreparedState::Codex(state)) if state.websocket_request.is_some());
-                retry.record_attempt(&credential);
+                if !direct_plugin {
+                    retry.record_attempt(&credential);
+                }
                 continuity.prior_attempt = true;
                 match task
                     .execute_registered(executor, call, &self.tasks, cancel.clone())
@@ -1123,6 +1764,9 @@ impl Coordinator {
                     Err(failure) => {
                         let origin = failure.origin;
                         let error = failure.error;
+                        if direct_plugin {
+                            return Err(error);
+                        }
                         let (outcome, action) = policy.error(&error, &credential.provider);
                         if native_attempt
                             && error.replay == super::ReplayDisposition::StructuredRejection
@@ -1137,6 +1781,9 @@ impl Coordinator {
                             }
                             request.metadata.remove("auth_id");
                             rejected.insert(credential.id.clone());
+                            if let Some(grant) = pending_release.take() {
+                                self.release_home_before_redispatch(&grant, &cancel).await?;
+                            }
                             if !self
                                 .codex_websocket_failover_gate(
                                     &request,
@@ -1178,6 +1825,7 @@ impl Coordinator {
                         if local_http
                             && credential.provider.as_ref() == "codex"
                             && (!error.accepted
+                                || !request.stream
                                 || error.replay == super::ReplayDisposition::StructuredRejection)
                             && !committed.load(Ordering::SeqCst)
                             && !cancel.is_cancelled()
@@ -1279,6 +1927,33 @@ impl Coordinator {
             last_rejection = None;
             observed_credentials = self.scheduler.credentials();
         }
+        if home.is_none()
+            && last_rejection.is_none()
+            && !continuity.terminated
+            && !cancel.is_cancelled()
+        {
+            if let Some(error) = &last_error {
+                if let Some(response) = self
+                    .try_antigravity_credits(
+                        &request,
+                        &context,
+                        error,
+                        &attempted_auths,
+                        &rejected,
+                        &interceptors,
+                        &lifecycle,
+                        response_transform.as_ref(),
+                        passthrough_headers,
+                        keepalive_seconds,
+                        in_flight.as_ref(),
+                        &cancel,
+                    )
+                    .await?
+                {
+                    return Ok(response);
+                }
+            }
+        }
         if let Some(error) = last_error {
             return Err(error);
         }
@@ -1309,12 +1984,9 @@ impl Coordinator {
         if session.parent_session_id.is_none() {
             session.parent_session_id = context.parent_session_id.clone();
         }
+        // Client affinity sessions are not server-issued execution authority.
         context.session_id = session.session_id.clone();
         context.parent_session_id = session.parent_session_id.clone();
-        context.execution_session_id = context
-            .execution_session_id
-            .clone()
-            .or_else(|| session.session_id.clone());
         for (key, value) in [
             ("canonical_session_id", &context.session_id),
             ("parent_session_id", &context.parent_session_id),
@@ -1349,6 +2021,98 @@ impl Coordinator {
         })
     }
 
+    fn local_selections<'a>(
+        &self,
+        request: &'a ExecutionRequest,
+        context: &RequestContext,
+        session: &SessionInfo,
+        rejected: &HashSet<CredentialId>,
+    ) -> Result<(&'a str, Vec<SelectionRequest>), ExecutionError> {
+        let (model, scope, providers) = self.local_route(request, context)?;
+        let plugin = request
+            .metadata
+            .get("executor_plugin_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let mut selections = Vec::with_capacity(providers.len());
+        for provider in providers {
+            let Ok(executor) = self.executor(&provider, plugin) else {
+                continue;
+            };
+            selections.push(SelectionRequest {
+                provider,
+                model: Arc::from(model),
+                scope: scope.clone(),
+                pinned: request
+                    .metadata
+                    .get("auth_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .map(Arc::from)
+                    .or_else(|| executor.continuation(request, context)),
+                excluded: rejected.clone(),
+                session_id: session.session_id.clone(),
+                transport: if request.metadata.get("downstream_websocket")
+                    == Some(&Value::Bool(true))
+                {
+                    Some(Arc::from("ws"))
+                } else {
+                    request
+                        .metadata
+                        .get("transport")
+                        .and_then(Value::as_str)
+                        .map(Arc::from)
+                },
+            });
+        }
+        Ok((model, selections))
+    }
+
+    async fn advance_local_round(
+        &self,
+        request: &ExecutionRequest,
+        context: &RequestContext,
+        session: &SessionInfo,
+        rejected: &HashSet<CredentialId>,
+        retry: &mut RetryState,
+        error: Option<&ExecutionError>,
+        continuity: &ContinuitySession,
+        cancel: &CancellationToken,
+    ) -> Result<bool, ExecutionError> {
+        let Some(error) = error.filter(|error| retry.round_error_eligible(error)) else {
+            return Ok(false);
+        };
+        let (_, selections) = self.local_selections(request, context, session, rejected)?;
+        let mut outcome = error_outcome(error);
+        if !error.body.is_empty() {
+            outcome.error_message = Some(Arc::from(String::from_utf8_lossy(&error.body).as_ref()));
+        }
+        outcome.error_code = serde_json::from_slice::<Value>(&error.body)
+            .ok()
+            .and_then(|body| {
+                body.pointer("/error/code")
+                    .or_else(|| body.get("code"))
+                    .and_then(Value::as_str)
+                    .map(Arc::from)
+            });
+        let Some(delay) = self.scheduler.recovery_for_next_round(
+            &selections,
+            session,
+            &outcome,
+            retry,
+            tokio::time::Instant::now().into_std(),
+        ) else {
+            return Ok(false);
+        };
+        if !delay.is_zero() {
+            let Some(delay) = retry.cooldown_wait(delay) else {
+                return Ok(false);
+            };
+            continuity.wait(delay, cancel).await?;
+        }
+        Ok(retry.next_round(&self.scheduler.credentials()))
+    }
+
     async fn acquire(
         &self,
         request: &ExecutionRequest,
@@ -1371,58 +2135,28 @@ impl Coordinator {
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
-            let (model, scope, providers) = self.local_route(request, &context, &config)?;
+            let (model, mut selections) =
+                self.local_selections(request, &context, session, rejected)?;
             let plugin = request
                 .metadata
                 .get("executor_plugin_id")
                 .and_then(Value::as_str)
                 .unwrap_or("");
             let mut selection_error = SelectionError::NotFound;
-            for provider in providers {
-                let executor = match self.executor(&provider, plugin) {
-                    Ok(executor) => executor,
-                    Err(_) => continue,
-                };
-                let pinned = request
-                    .metadata
-                    .get("auth_id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(Arc::from)
-                    .or_else(|| executor.continuation(request, &context));
-                let mut selection = SelectionRequest {
-                    provider,
-                    model: Arc::from(model),
-                    scope: scope.clone(),
-                    pinned,
-                    session_id: session.session_id.clone(),
-                    transport: request
-                        .metadata
-                        .get("transport")
-                        .and_then(Value::as_str)
-                        .map(Arc::from),
-                    ..Default::default()
-                };
-                retry.apply(&mut selection);
+            for selection in &mut selections {
+                retry.apply(selection);
                 selection.excluded.extend(rejected.iter().cloned());
-                let selected = if self.plugin_schedulers.has_scheduler() {
-                    self.acquire_plugin_selection(
-                        request,
-                        &mut context,
-                        ceiling.as_ref(),
-                        &selection,
-                        session,
-                        cancel.clone(),
-                        observe_unavailable.as_deref_mut(),
-                    )
-                    .await?
-                } else {
-                    self.scheduler
-                        .acquire_with_session(&selection, session, Instant::now())
-                };
-                match selected {
+            }
+            if !self.plugin_schedulers.has_scheduler() {
+                match self.scheduler.acquire_across_providers(
+                    &selections,
+                    session,
+                    tokio::time::Instant::now().into_std(),
+                ) {
                     Ok(lease) => {
-                        let model = alias_model(&config.value, &lease.credential, model);
+                        let executor = self.executor(&lease.credential.provider, plugin)?;
+                        let model = resolve_model_alias(&config.value, &lease.credential, model)
+                            .upstream_model;
                         return Ok((
                             ExecutionOwner::Local {
                                 scheduler: self.scheduler.clone(),
@@ -1432,13 +2166,44 @@ impl Coordinator {
                             model,
                         ));
                     }
-                    Err(SelectionError::StaleUpdate) => {
-                        selection_error = SelectionError::StaleUpdate;
-                        break;
-                    }
-                    Err(error) => {
-                        if !matches!(selection_error, SelectionError::Cooldown { .. }) {
-                            selection_error = error;
+                    Err(error) => selection_error = error,
+                }
+            } else {
+                for selection in selections {
+                    let selected = self
+                        .acquire_plugin_selection(
+                            request,
+                            &mut context,
+                            ceiling.as_ref(),
+                            &selection,
+                            session,
+                            cancel.clone(),
+                            observe_unavailable.as_deref_mut(),
+                        )
+                        .await?;
+                    match selected {
+                        Ok(lease) => {
+                            let executor = self.executor(&lease.credential.provider, plugin)?;
+                            let model =
+                                resolve_model_alias(&config.value, &lease.credential, model)
+                                    .upstream_model;
+                            return Ok((
+                                ExecutionOwner::Local {
+                                    scheduler: self.scheduler.clone(),
+                                    lease,
+                                },
+                                executor,
+                                model,
+                            ));
+                        }
+                        Err(SelectionError::StaleUpdate) => {
+                            selection_error = SelectionError::StaleUpdate;
+                            break;
+                        }
+                        Err(error) => {
+                            if !matches!(selection_error, SelectionError::Cooldown { .. }) {
+                                selection_error = error;
+                            }
                         }
                     }
                 }
@@ -1470,7 +2235,7 @@ impl Coordinator {
         &self,
         request: &ExecutionRequest,
         context: &mut RequestContext,
-        ceiling: Option<&ScopeSnapshot>,
+        _ceiling: Option<&ScopeSnapshot>,
         selection: &SelectionRequest,
         session: &mut SessionInfo,
         cancel: CancellationToken,
@@ -1680,10 +2445,25 @@ impl Coordinator {
         home: Option<&Arc<HomeExecution>>,
         cancel: CancellationToken,
         force: bool,
-        control: bool,
+        strict: bool,
     ) -> Result<Arc<CredentialSnapshot>, ExecutionError> {
         let meta_prepare = matches!(executor, Executor::Native(provider) if matches!(provider.as_ref(), ProviderExecutor::Meta(provider) if provider.should_prepare_request_auth(&credential)));
         if !force && !meta_prepare && !refresh_due(&credential) {
+            if strict
+                && self
+                    .scheduler
+                    .credential(&credential.id)
+                    .is_none_or(|current| {
+                        current.registration_epoch != credential.registration_epoch
+                            || current.credential_version != credential.credential_version
+                    })
+            {
+                return Err(failure(
+                    StatusCode::CONFLICT,
+                    "credential_superseded",
+                    "credential was replaced during verification",
+                ));
+            }
             return Ok(credential);
         }
         if let Some(home) = home {
@@ -1712,6 +2492,13 @@ impl Coordinator {
             ));
         }
         if latest.credential_version != credential.credential_version {
+            if strict {
+                return Err(failure(
+                    StatusCode::CONFLICT,
+                    "credential_superseded",
+                    "credential was replaced during verification",
+                ));
+            }
             return Ok(latest);
         }
         let plugin_auth = if matches!(executor, Executor::Native(provider) if matches!(provider.as_ref(), ProviderExecutor::OpenAi(_)))
@@ -1739,9 +2526,10 @@ impl Coordinator {
         } else {
             None
         };
-        let mut refreshed = if let Some(adapter) = plugin_auth {
+        let via_plugin = plugin_auth.is_some();
+        let result = if let Some(adapter) = plugin_auth {
             // Retain ownership after unload: an expired plugin credential cannot fall back to native refresh.
-            if !adapter.is_active()
+            if !adapter.is_available()
                 || !self
                     .plugins
                     .read()
@@ -1755,71 +2543,81 @@ impl Coordinator {
                     "Plugin auth provider is unavailable",
                 ));
             }
-            super::plugin_execution::refresh_plugin(&adapter, credential.clone(), context, cancel)
-                .await?
+            super::plugin_execution::refresh_plugin(
+                &adapter,
+                credential.clone(),
+                || self.plugin_refresh_host(),
+                context,
+                cancel,
+            )
+            .await
         } else {
             executor
-                .refresh(credential.clone(), context, cancel)
-                .await?
-        };
-        if refreshed.id != credential.id || refreshed.provider != credential.provider {
-            return Err(failure(
-                StatusCode::BAD_GATEWAY,
-                "invalid_auth",
-                "Refresh changed credential identity",
-            ));
-        }
-        if !credential.file_name.is_empty() {
-            let credentials = self
-                .credentials
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-                .ok_or_else(|| {
-                    failure(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "storage_unavailable",
-                        "Credential persistence unavailable",
-                    )
-                })?;
-            let persisted = credentials
-                .snapshot()
-                .iter()
-                .find(|c| c.id == refreshed.id && c.metadata == refreshed.metadata)
-                .cloned();
-            refreshed = if let Some(persisted) = persisted {
-                persisted
-            } else {
-                let candidate = (*refreshed).clone();
-                credentials
-                    .refresh_candidate(credential.clone(), |_| async move { Ok(candidate) })
-                    .await
-                    .map_err(|error| {
-                        failure(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            "credential_persistence_failed",
-                            &error.to_string(),
-                        )
-                    })?
-            };
-        }
-        if control {
-            // Disk synthesis carries secrets, not the selected runtime catalog/capacity.
-            let candidate = Arc::make_mut(&mut refreshed);
-            candidate.models = credential.models.clone();
-            candidate.capacity = credential.capacity;
-        }
-        self.scheduler
-            .adopt_refresh(&credential, refreshed)
-            .map_err(|error| {
-                failure(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "auth_unavailable",
-                    &error.to_string(),
+                .refresh(
+                    credential.clone(),
+                    || self.plugin_refresh_host(),
+                    context,
+                    cancel,
                 )
-            })
+                .await
+        };
+        let refreshed = match result {
+            Ok(mut refreshed) => {
+                if via_plugin || matches!(executor, Executor::Plugin { .. }) {
+                    Arc::make_mut(&mut refreshed).refresh_outcome =
+                        Some(crate::core::CredentialRefreshOutcome {
+                            upstream: true,
+                            outer_renewed: true,
+                            siwc_renewed: true,
+                            ..Default::default()
+                        });
+                }
+                refreshed
+            }
+            Err(error) => {
+                self.record_renewal_failure(&credential, &error);
+                return Err(crate::runtime::credentials::sanitize_renewal_error(
+                    &credential,
+                    error,
+                ));
+            }
+        };
+        self.commit_refresh(&credential, refreshed).await
     }
 
+    async fn release_home_before_redispatch(
+        &self,
+        grant: &super::home_execution::HomeGrant,
+        cancel: &CancellationToken,
+    ) -> Result<(), ExecutionError> {
+        let bound = self
+            .config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get("credential-concurrency.cpa-cancel-bound")
+            .and_then(|value| {
+                value
+                    .as_i64()
+                    .or_else(|| value.as_str().and_then(crate::runtime::cli::parse_duration))
+            })
+            .and_then(|value| u64::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .map(Duration::from_nanos)
+            .unwrap_or(Duration::from_secs(5));
+        grant.wait_release(bound, cancel).await
+    }
+    fn home_session_ttl(&self) -> Duration {
+        self.config
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get("routing.session-affinity-ttl")
+            .and_then(Value::as_str)
+            .and_then(|value| crate::runtime::cli::parse_duration(value.trim()))
+            .and_then(|value| u64::try_from(value).ok())
+            .filter(|value| *value > 0)
+            .map(Duration::from_nanos)
+            .unwrap_or(Duration::from_secs(3600))
+    }
     fn home_plugin_providers(&self) -> BTreeMap<String, Vec<String>> {
         let mut result = BTreeMap::<String, Vec<String>>::new();
         for ((plugin, provider), _) in self
@@ -1829,11 +2627,56 @@ impl Coordinator {
             .iter()
         {
             result
-                .entry(provider.to_string())
+                .entry(plugin.clone())
                 .or_default()
-                .push(plugin.clone());
+                .push(provider.to_string());
         }
         result
+    }
+
+    fn direct_plugin_executor(
+        &self,
+        plugin: &str,
+        request: &ExecutionRequest,
+        context: &RequestContext,
+    ) -> Option<Executor> {
+        let bindings = self
+            .plugin_executors
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        let executor = bindings.iter().find_map(|((id, _), executor)| {
+            (id == plugin.trim()
+                && matches!(
+                    executor,
+                    Executor::Plugin {
+                        primary_binding: true,
+                        ..
+                    }
+                ))
+            .then_some(executor)
+        })?;
+        let Executor::Plugin {
+            adapter, provider, ..
+        } = executor
+        else {
+            return None;
+        };
+        let caps = &adapter.registration.capabilities;
+        let scope = caps.get("executor_model_scope").and_then(Value::as_str);
+        let static_allowed =
+            scope == Some("static") || caps["auth_provider"] != true && scope != Some("oauth");
+        if !adapter.is_available()
+            || provider.trim().is_empty()
+            || !static_allowed
+            || !executor.supports_formats(request, context)
+        {
+            return None;
+        }
+        let mut executor = executor.clone();
+        if let Executor::Plugin { authless, .. } = &mut executor {
+            *authless = true;
+        }
+        Some(executor)
     }
 
     async fn route_plugins(
@@ -1841,7 +2684,24 @@ impl Coordinator {
         request: &mut ExecutionRequest,
         context: &RequestContext,
         cancel: CancellationToken,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<Option<Executor>, ExecutionError> {
+        if let Some(plugin) = request
+            .metadata
+            .get("executor_plugin_id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        {
+            return self
+                .direct_plugin_executor(plugin, request, context)
+                .map(Some)
+                .ok_or_else(|| {
+                    failure(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "executor_unavailable",
+                        "Plugin executor is unavailable",
+                    )
+                });
+        }
         let plugins = self
             .plugins
             .read()
@@ -1854,7 +2714,7 @@ impl Coordinator {
             .unwrap_or("")
             .to_owned();
         for plugin in plugins.iter().filter(|p| {
-            p.is_active()
+            p.is_available()
                 && p.native.id() != skip
                 && p.registration
                     .capabilities
@@ -1905,15 +2765,20 @@ impl Coordinator {
                         request.model = Arc::from(model);
                     }
                 }
-                Some("self") => {
-                    request
-                        .metadata
-                        .insert("executor_plugin_id".into(), json!(plugin.native.id()));
-                }
-                Some("executor") => {
+                Some("self" | "executor") => {
+                    let target = if value["TargetKind"] == "self" {
+                        plugin.native.id()
+                    } else {
+                        target
+                    };
+                    let Some(executor) = self.direct_plugin_executor(target, request, context)
+                    else {
+                        continue;
+                    };
                     request
                         .metadata
                         .insert("executor_plugin_id".into(), json!(target));
+                    return Ok(Some(executor));
                 }
                 _ => {
                     return Err(failure(
@@ -1923,9 +2788,9 @@ impl Coordinator {
                     ));
                 }
             }
-            return Ok(());
+            return Ok(None);
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Credential-scoped HTTP is managed like execution, but is not a client-quota operation.
@@ -2050,7 +2915,7 @@ impl Coordinator {
                 home,
                 cancel.clone(),
                 force,
-                true,
+                false,
             )
             .await?;
         check_cancel(&cancel)?;
@@ -2132,6 +2997,43 @@ impl Coordinator {
                 metadata: BTreeMap::new(),
                 proxy_override: request.proxy_override.clone(),
             });
+        let trusted_headers = execution
+            .metadata
+            .get("home_dispatch_headers")
+            .cloned()
+            .map(serde_json::from_value::<BTreeMap<String, String>>)
+            .transpose()
+            .map_err(|_| {
+                failure(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Invalid trusted Home headers",
+                )
+            })?;
+        let trusted_query = execution
+            .metadata
+            .get("home_dispatch_query")
+            .cloned()
+            .map(serde_json::from_value::<BTreeMap<String, String>>)
+            .transpose()
+            .map_err(|_| {
+                failure(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "Invalid trusted Home query",
+                )
+            })?;
+        let query_injected = home_query_injection(
+            &execution.headers,
+            home_query_credential(trusted_query.as_ref(), &execution.query),
+        );
+        let home_headers = trusted_headers
+            .unwrap_or_else(|| home_dispatch_headers(&execution.headers, query_injected));
+        if home.is_some() && context.caller_scope.is_empty() {
+            context.caller_scope =
+                home_request_caller_scope(&execution.headers, &home_headers, query_injected)
+                    .unwrap_or_default();
+        }
         let router_headers = alpha.then(|| execution.headers.clone());
         if let Some(id) = execution
             .metadata
@@ -2153,7 +3055,8 @@ impl Coordinator {
         if home.is_none() {
             let selection_headers =
                 router_headers.map(|headers| std::mem::replace(&mut execution.headers, headers));
-            self.route_plugins(&mut execution, &context, cancel.clone())
+            let _ = self
+                .route_plugins(&mut execution, &context, cancel.clone())
                 .await?;
             if let Some(headers) = selection_headers {
                 execution.headers = headers;
@@ -2180,6 +3083,7 @@ impl Coordinator {
         }
         let request = Arc::new(request);
         let mut tried = HashSet::new();
+        let mut attempted_auths = HashSet::new();
         let mut last = None;
         let max = self
             .config
@@ -2188,8 +3092,12 @@ impl Coordinator {
             .value["max-retry-credentials"]
             .as_u64()
             .unwrap_or(0) as usize;
+        let mut pending_release: Option<Arc<super::home_execution::HomeGrant>> = None;
         loop {
             check_cancel(&cancel)?;
+            if let Some(grant) = pending_release.take() {
+                self.release_home_before_redispatch(&grant, &cancel).await?;
+            }
             if self.tasks.cancel.is_cancelled() {
                 return Err(canceled());
             }
@@ -2200,32 +3108,70 @@ impl Coordinator {
                 self.http_scope(&mut context, &ceiling).await?;
             }
             let selected = if let Some(home) = &home {
+                let selection_model = execution
+                    .metadata
+                    .get("auth_selection_model")
+                    .and_then(Value::as_str)
+                    .filter(|model| !model.is_empty())
+                    .unwrap_or(&execution.model);
+                let lcp_binding = home.prepare_lcp(
+                    &context.caller_scope,
+                    &mut session,
+                    self.home_session_ttl(),
+                    &HomeExecution::lcp_provider(&execution.source_format, &execution.metadata),
+                    selection_model,
+                )?;
                 let mut dispatch = DispatchRequest::new(execution.model.to_string());
+                let mut session_binding = None;
+                if lcp_binding.is_none() && !session.count_tokens {
+                    if let Some(binding) = home.canonicalize_session(
+                        &context.caller_scope,
+                        &session,
+                        self.home_session_ttl(),
+                    ) {
+                        dispatch.session_id = binding.canonical.to_string();
+                        dispatch.session_aliases =
+                            binding.aliases.iter().map(ToString::to_string).collect();
+                        dispatch.parent_session_id = session
+                            .parent_session_id
+                            .as_deref()
+                            .filter(|_| !session.keepalive)
+                            .and_then(|parent| {
+                                home.canonicalize_parent(&context.caller_scope, parent, binding.ttl)
+                            })
+                            .filter(|parent| parent.as_ref() != binding.canonical.as_ref())
+                            .map_or_else(String::new, |parent| parent.to_string());
+                        session_binding = Some(binding);
+                    } else {
+                        dispatch.session_id = session.session_id.as_deref().unwrap_or("").into();
+                        dispatch.parent_session_id =
+                            session.parent_session_id.as_deref().unwrap_or("").into();
+                        dispatch.session_aliases =
+                            session.aliases.iter().map(ToString::to_string).collect();
+                    }
+                }
                 dispatch.pinned_auth_id = request
                     .pinned_credential
                     .as_deref()
                     .unwrap_or_default()
                     .to_owned();
-                dispatch.session_id = context.session_id.as_deref().unwrap_or_default().to_owned();
-                dispatch.parent_session_id = context
-                    .parent_session_id
-                    .as_deref()
-                    .unwrap_or_default()
-                    .to_owned();
                 dispatch.excluded_auth_ids = Some(tried.iter().map(ToString::to_string).collect());
-                dispatch.headers = execution
-                    .headers
-                    .iter()
-                    .filter_map(|(name, value)| {
-                        value
-                            .to_str()
-                            .ok()
-                            .map(|value| (name.to_string(), value.to_owned()))
-                    })
-                    .collect();
+                if let Some(binding) = &lcp_binding {
+                    HomeExecution::apply_lcp_binding(&mut dispatch, binding, session.keepalive)?;
+                } else if session.keepalive && !session.count_tokens {
+                    HomeExecution::pin_keepalive(&mut dispatch, session_binding.as_ref())?;
+                }
+                dispatch.headers = home_headers.clone();
                 if alpha {
                     dispatch.credential_policy = "codex_alpha_search_v1".into();
                 }
+                let mut selected_session = super::home_execution::HomeSelectedSession::prepare(
+                    &mut dispatch,
+                    &session,
+                    &execution,
+                    &context,
+                    lcp_binding.as_ref(),
+                );
                 match home.dispatch(&dispatch, &cancel).await {
                     Ok(selected) => {
                         if alpha
@@ -2238,6 +3184,8 @@ impl Coordinator {
                                     "Home repeatedly selected an ineligible credential",
                                 ));
                             }
+                            self.release_home_before_redispatch(&selected.grant, &cancel)
+                                .await?;
                             drop(selected);
                             continue;
                         }
@@ -2252,10 +3200,28 @@ impl Coordinator {
                         }
                         let executor = self
                             .executor(&selected.credential.provider, &selected.executor_plugin)?;
+                        if let Some(binding) = &lcp_binding {
+                            home.validate_lcp_selection(binding, &selected.credential)?;
+                        }
+                        let mut grant = selected.grant;
+                        selected_session.cross_account |= attempted_auths
+                            .iter()
+                            .any(|id| id != &selected.credential.id);
+                        grant.selected_session = selected_session;
+                        if let Some(binding) = &lcp_binding {
+                            grant.bind_lcp_session(
+                                binding.clone(),
+                                Arc::clone(&selected.credential.id),
+                            );
+                        }
+                        if let Some(binding) = session_binding {
+                            grant.selected_session.cross_account |= binding.cross_account;
+                            grant.bind_session(binding, execution.model.clone());
+                        }
                         Ok((
                             ExecutionOwner::Home {
                                 credential: selected.credential,
-                                grant: Arc::new(selected.grant),
+                                grant: Arc::new(grant),
                             },
                             executor,
                             selected.model,
@@ -2336,8 +3302,16 @@ impl Coordinator {
                     break;
                 }
             };
+            pending_release = match &owner {
+                ExecutionOwner::Home { grant, .. } => Some(grant.clone()),
+                _ => None,
+            };
+            if let Some(log) = &context.http_log {
+                log.select_credential(chrono::Local::now(), &owner.credential().auth_index);
+            }
             let credential_id = owner.credential().id.clone();
             tried.insert(credential_id.clone());
+            attempted_auths.insert(credential_id.clone());
             let config = self
                 .config
                 .read()
@@ -2453,54 +3427,51 @@ fn restricted_scope(mut scope: ScopeSnapshot, ceiling: Option<&ScopeSnapshot>) -
     scope
 }
 
-fn alias_model(config: &Value, credential: &CredentialSnapshot, model: &str) -> Arc<str> {
-    let parsed = thinking::parse_suffix(model);
-    let aliases = credential
-        .metadata
-        .get("models")
-        .and_then(Value::as_array)
-        .or_else(|| {
-            config
-                .get("oauth-model-alias")
-                .and_then(|aliases| aliases.get(credential.provider.as_ref()))
-                .and_then(Value::as_array)
-        });
-    if let Some(name) = aliases
-        .and_then(|aliases| {
-            aliases.iter().find(|alias| {
-                alias
-                    .get("alias")
-                    .and_then(Value::as_str)
-                    .is_some_and(|name| name.eq_ignore_ascii_case(parsed.model))
-            })
-        })
-        .and_then(|alias| alias.get("name"))
-        .and_then(Value::as_str)
-    {
-        return Arc::from(match parsed.value {
-            Some(suffix) => format!("{name}({suffix})"),
-            None => name.to_owned(),
-        });
-    }
-    Arc::from(model)
-}
-
 fn refresh_due(credential: &CredentialSnapshot) -> bool {
-    let refresh = ["refresh_token", "refreshToken"].into_iter().any(|key| {
-        credential
-            .metadata
-            .get(key)
-            .and_then(Value::as_str)
-            .or_else(|| credential.attributes.get(key).map(String::as_str))
-            .is_some_and(|token| !token.is_empty())
-    });
-    if !refresh {
+    if !crate::runtime::credentials::refresh_eligible(credential) {
         return false;
     }
-    let now = chrono::Utc::now().timestamp() + 300;
+    let now = chrono::Utc::now();
+    if credential
+        .attributes
+        .get("next_refresh_after")
+        .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
+        .is_some_and(|time| time > now)
+    {
+        return false;
+    }
+    let now = now.timestamp() + 300;
+    if credential.provider.as_ref() == "codex" {
+        if let Some(siwc) = credential.metadata.get("siwc").filter(|siwc| {
+            ["refresh_token", "client_id"].iter().all(|key| {
+                siwc.get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty())
+            })
+        }) {
+            if siwc
+                .get("access_token")
+                .and_then(Value::as_str)
+                .is_none_or(|token| token.trim().is_empty())
+            {
+                return true;
+            }
+        }
+    }
     ["expired", "expires_at", "expiry"]
         .into_iter()
         .filter_map(|key| credential.metadata.get(key))
+        .chain(
+            credential
+                .metadata
+                .get("siwc")
+                .into_iter()
+                .flat_map(|siwc| {
+                    ["expired", "expires_at"]
+                        .into_iter()
+                        .filter_map(move |key| siwc.get(key))
+                }),
+        )
         .any(|value| {
             value
                 .as_i64()
@@ -2603,5 +3574,216 @@ fn canceled() -> ExecutionError {
 }
 
 pub(crate) fn failure(status: StatusCode, code: &str, message: &str) -> ExecutionError {
-    ExecutionError { status, message: message.into(), body: Bytes::from(json!({"error":{"type":if status.is_server_error(){"server_error"}else{"invalid_request_error"},"code":code,"message":message}}).to_string()), headers: HeaderMap::new(), retry_after: None, request_scoped: true, credential_scoped: false, stream_truncated: false, transient_rate_limit: false, accepted: false, replay: Default::default() }
+    ExecutionError { status, message: message.into(), body: Bytes::from(json!({"error":{"type":if status.is_server_error(){"server_error"}else{"invalid_request_error"},"code":code,"message":message}}).to_string()), headers: HeaderMap::new(), retry_after: None, request_scoped: true, credential_scoped: false, stream_truncated: false, transient_rate_limit: false, accepted: false, replay: Default::default(), home_request_retry: None, home_scheduler_rejected: false }
+}
+pub(crate) fn home_caller_scope(headers: &BTreeMap<String, String>) -> Option<Arc<str>> {
+    use std::fmt::Write as _;
+
+    let mut caller = String::new();
+    for name in ["authorization", "x-goog-api-key", "x-api-key"] {
+        let Some(value) = headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim())
+        else {
+            continue;
+        };
+        let value = if name == "authorization" {
+            value
+                .split_once(' ')
+                .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+                .map_or(value, |(_, token)| token.trim())
+        } else {
+            value
+        };
+        if !value.is_empty() {
+            let _ = write!(caller, "{}:{}", value.len(), value);
+        }
+    }
+    (!caller.is_empty()).then(|| Arc::from(crate::scheduler::caller_scope(&caller)))
+}
+fn home_dispatch_headers(
+    inbound: &HeaderMap,
+    query_credential: Option<&str>,
+) -> BTreeMap<String, String> {
+    let mut headers: BTreeMap<_, _> = inbound
+        .keys()
+        .map(|name| {
+            let value = inbound
+                .get_all(name)
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join(", ");
+            (name.to_string(), value)
+        })
+        .collect();
+    if let Some(query_credential) = query_credential {
+        headers.insert("x-goog-api-key".into(), query_credential.into());
+    }
+    headers
+}
+
+fn home_request_caller_scope(
+    inbound: &HeaderMap,
+    dispatch_headers: &BTreeMap<String, String>,
+    query_credential: Option<&str>,
+) -> Option<Arc<str>> {
+    let mut headers = dispatch_headers.clone();
+    for name in ["authorization", "x-goog-api-key", "x-api-key"] {
+        if let Some(value) = inbound.get(name).and_then(|value| value.to_str().ok()) {
+            headers.retain(|key, _| !key.eq_ignore_ascii_case(name));
+            headers.insert(name.into(), value.trim().into());
+        }
+    }
+    if let Some(query_credential) = query_credential {
+        headers.retain(|key, _| !key.eq_ignore_ascii_case("x-goog-api-key"));
+        headers.insert("x-goog-api-key".into(), query_credential.into());
+    }
+    home_caller_scope(&headers)
+}
+
+fn home_query_injection<'a>(inbound: &HeaderMap, credential: Option<&'a str>) -> Option<&'a str> {
+    ["authorization", "x-goog-api-key", "x-api-key"]
+        .into_iter()
+        .all(|name| inbound.get(name).is_none_or(|value| value.is_empty()))
+        .then_some(credential)
+        .flatten()
+}
+
+fn home_query_credential<'a>(
+    home_query: Option<&'a BTreeMap<String, String>>,
+    query: &'a [(String, String)],
+) -> Option<&'a str> {
+    ["key", "auth_token"].into_iter().find_map(|name| {
+        let value = if let Some(home_query) = home_query {
+            home_query.get(name).map(String::as_str)
+        } else {
+            query
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        }?;
+        let value = value.trim();
+        (!value.is_empty()).then_some(value)
+    })
+}
+
+#[cfg(test)]
+mod home_header_tests {
+    use super::{
+        home_dispatch_headers, home_query_credential, home_query_injection,
+        home_request_caller_scope,
+    };
+    use http::{HeaderMap, HeaderValue};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn home_dispatch_joins_wire_headers_but_scopes_first_values_and_query_fallback() {
+        let mut inbound = HeaderMap::new();
+        inbound.append("authorization", HeaderValue::from_static("Bearer first"));
+        inbound.append("authorization", HeaderValue::from_static("Bearer second"));
+        inbound.append("x-goog-api-key", HeaderValue::from_static("google"));
+        inbound.append("x-goog-api-key", HeaderValue::from_static("second-google"));
+        inbound.append("x-api-key", HeaderValue::from_static("api"));
+        inbound.append("x-api-key", HeaderValue::from_static("second-api"));
+        let wire = home_dispatch_headers(&inbound, None);
+        let mut mixed_case_wire = wire.clone();
+        mixed_case_wire.insert("Authorization".into(), "Bearer stale".into());
+        assert_eq!(
+            home_request_caller_scope(&inbound, &mixed_case_wire, None).as_deref(),
+            Some(crate::scheduler::caller_scope("5:first6:google3:api").as_str())
+        );
+        assert_eq!(wire["authorization"], "Bearer first, Bearer second");
+        assert_eq!(wire["x-goog-api-key"], "google, second-google");
+        assert_eq!(wire["x-api-key"], "api, second-api");
+        assert_eq!(
+            home_request_caller_scope(&inbound, &wire, None).as_deref(),
+            Some(crate::scheduler::caller_scope("5:first6:google3:api").as_str())
+        );
+
+        let mut empty_first = HeaderMap::new();
+        empty_first.append("x-api-key", HeaderValue::from_static(""));
+        empty_first.append("x-api-key", HeaderValue::from_static("later"));
+        let query = BTreeMap::from([
+            ("key".into(), " query-key ".into()),
+            ("auth_token".into(), "fallback-token".into()),
+        ]);
+        let credential = home_query_credential(Some(&query), &[]).unwrap();
+        assert_eq!(credential, "query-key");
+        assert_eq!(
+            home_query_injection(&empty_first, Some(credential)),
+            Some(credential)
+        );
+        let mut whitespace_auth = HeaderMap::new();
+        whitespace_auth.insert("authorization", HeaderValue::from_static(" "));
+        assert_eq!(
+            home_query_injection(&whitespace_auth, Some(credential)),
+            None
+        );
+        let wire = home_dispatch_headers(&empty_first, Some(credential));
+        assert_eq!(wire["x-api-key"], ", later");
+        assert_eq!(wire["x-goog-api-key"], "query-key");
+        assert_eq!(
+            home_request_caller_scope(&empty_first, &wire, Some(credential)).as_deref(),
+            Some(crate::scheduler::caller_scope("9:query-key").as_str())
+        );
+        let query = [
+            ("key".into(), " ".into()),
+            ("auth_token".into(), " token ".into()),
+        ];
+        assert_eq!(home_query_credential(None, &query), Some("token"));
+    }
+
+    #[test]
+    fn home_ttl_reload_and_authority_clear_reset_alias_continuity() {
+        use super::*;
+        let coordinator = Coordinator::new(
+            Arc::new(Config::parse_yaml(b"port: 0\n").unwrap()),
+            Arc::new(Scheduler::new(Default::default())),
+            Arc::new(ModelRegistry::default()),
+            Arc::new(RuntimeTasks::default()),
+        );
+        let combined = SessionInfo {
+            session_id: Some(Arc::from("pck:old")),
+            fallback_session_id: Some(Arc::from("conv:live")),
+            ..Default::default()
+        };
+        let conversation = SessionInfo {
+            session_id: Some(Arc::from("conv:live")),
+            ..Default::default()
+        };
+        let ttl = coordinator.home_session_ttl();
+        coordinator
+            .home_aliases
+            .for_session("caller", &combined, ttl)
+            .unwrap();
+        coordinator.set_config(Arc::new(
+            Config::parse_yaml(b"routing:\n  session-affinity-ttl: 1m\n").unwrap(),
+        ));
+        assert_eq!(
+            coordinator
+                .home_aliases
+                .for_session("caller", &conversation, coordinator.home_session_ttl())
+                .unwrap()
+                .canonical
+                .as_ref(),
+            "conv:live"
+        );
+        coordinator
+            .home_aliases
+            .for_session("other", &combined, coordinator.home_session_ttl())
+            .unwrap();
+        coordinator.clear_home();
+        assert_eq!(
+            coordinator
+                .home_aliases
+                .for_session("other", &conversation, coordinator.home_session_ttl())
+                .unwrap()
+                .canonical
+                .as_ref(),
+            "conv:live"
+        );
+    }
 }

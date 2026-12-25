@@ -833,6 +833,7 @@ impl Builder {
             pool_config: pool::Config {
                 idle_timeout: Some(Duration::from_secs(90)),
                 max_idle_per_host: usize::MAX,
+                max_idle_total: usize::MAX,
                 max_pool_size: None,
             },
             pool_timer: Timer::default(),
@@ -862,6 +863,11 @@ impl Builder {
     #[inline]
     pub fn pool_max_idle_per_host(mut self, max_idle: usize) -> Self {
         self.pool_config.max_idle_per_host = max_idle;
+        self
+    }
+    #[inline]
+    pub fn pool_max_idle_total(mut self, max: usize) -> Self {
+        self.pool_config.max_idle_total = max;
         self
     }
 

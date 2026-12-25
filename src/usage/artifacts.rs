@@ -234,12 +234,24 @@ pub(super) fn gemini_artifacts(out: &mut Map<String, Value>, root: &Value) {
     let mut grounded = false;
     let mut mime = None;
     let mut seen_calls = HashSet::new();
+    let mut active_calls = std::collections::HashMap::<
+        i64,
+        (
+            String,
+            String,
+            crate::translate::common::vertex_partial_args::VertexPartialArgs,
+        ),
+    >::new();
     if let Some(candidates) = root
         .get("candidates")
         .or_else(|| root.pointer("/response/candidates"))
         .and_then(Value::as_array)
     {
         for (index, candidate) in candidates.iter().enumerate() {
+            let index = candidate
+                .get("index")
+                .and_then(Value::as_i64)
+                .unwrap_or(index as i64);
             if let Some(grounding) = first(candidate, &["groundingMetadata", "grounding_metadata"])
             {
                 if let Some(list) = first(grounding, &["webSearchQueries", "web_search_queries"])
@@ -282,14 +294,60 @@ pub(super) fn gemini_artifacts(out: &mut Map<String, Value>, root: &Value) {
                     if first(part, &["executableCode", "executable_code"]).is_some() {
                         code += 1;
                     }
-                    if let Some(call) = first(part, &["functionCall", "function_call"]) {
-                        let identity = call
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("{index}:{}", call));
-                        if seen_calls.insert(identity) {
-                            calls += 1;
+                    if let Some(call) = first(part, &["functionCall", "function_call"])
+                        .filter(|call| call.is_object())
+                    {
+                        use crate::translate::common::vertex_partial_args::{
+                            VertexPartialArgs, is_streaming,
+                        };
+                        let name = call["name"].as_str().unwrap_or("").trim();
+                        let id = call["id"].as_str().unwrap_or("").trim();
+                        let continued = active_calls.get_mut(&index).and_then(
+                            |(active_name, active_id, assembler)| {
+                                if call.get("args").is_some() && !is_streaming(call)
+                                    || !id.is_empty()
+                                        && !active_id.is_empty()
+                                        && id != active_id.as_str()
+                                    || !name.is_empty()
+                                        && (name != active_name.as_str()
+                                            || (id.is_empty() || id != active_id.as_str())
+                                                && !assembler.can_continue(call))
+                                {
+                                    return None;
+                                }
+                                Some(!matches!(assembler.push(call), Ok((_, false))))
+                            },
+                        );
+                        if let Some(done) = continued {
+                            if done {
+                                active_calls.remove(&index);
+                            }
+                        } else {
+                            active_calls.remove(&index);
+                            let valid = if is_streaming(call) {
+                                let mut assembler = VertexPartialArgs::default();
+                                if name.is_empty() {
+                                    false
+                                } else {
+                                    match assembler.push(call) {
+                                        Ok((_, false)) => {
+                                            active_calls.insert(
+                                                index,
+                                                (name.to_owned(), id.to_owned(), assembler),
+                                            );
+                                            true
+                                        }
+                                        Ok((_, true)) => true,
+                                        Err(_) => false,
+                                    }
+                                }
+                            } else {
+                                !name.is_empty() || !id.is_empty() || call.get("args").is_some()
+                            };
+                            if valid && (id.is_empty() || seen_calls.insert((index, id.to_owned())))
+                            {
+                                calls += 1;
+                            }
                         }
                     }
                     if let Some(data) = first(part, &["inlineData", "inline_data"]) {
@@ -401,11 +459,11 @@ pub fn parse_openai_image(response: &Value, request: &Value) -> Option<Value> {
     let mut out = parse_openai(response)
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
+    let mut details = image_details(response).as_object()?.clone();
     if let Some(array) = response.get("data").and_then(Value::as_array) {
         if !array.is_empty() {
             out.insert("image_count".into(), Value::from(array.len() as i64));
         }
-        let mut details = image_details(response).as_object()?.clone();
         if let Some(first) = array.first() {
             if let Value::Object(fields) = image_details(first) {
                 for (k, v) in fields {
@@ -413,9 +471,9 @@ pub fn parse_openai_image(response: &Value, request: &Value) -> Option<Value> {
                 }
             }
         }
-        if !details.is_empty() {
-            out.insert("image_details".into(), Value::Object(details));
-        }
+    }
+    if !details.is_empty() {
+        out.insert("image_details".into(), Value::Object(details));
     }
     if let Some(details) = parse_request_image_details(request) {
         out.insert("requested_image_details".into(), details);
@@ -432,13 +490,22 @@ pub fn parse_xai_video(response: &Value, request: &Value) -> Option<Value> {
         || response
             .get("status")
             .and_then(Value::as_str)
-            .is_some_and(|s| s.eq_ignore_ascii_case("completed"));
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("completed"));
     if completed {
-        let source = response.get("video").unwrap_or(response);
-        let mut details = image_details(response).as_object()?.clone();
-        if let Value::Object(fields) = image_details(source) {
-            for (k, v) in fields {
-                details.entry(k).or_insert(v);
+        let mut details = Map::new();
+        for key in ["resolution", "aspect_ratio"] {
+            if let Some(value) = [
+                Some(response),
+                response.get("video"),
+                response.pointer("/data/0"),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|source| source.get(key).and_then(Value::as_str))
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+            {
+                details.insert(key.into(), Value::String(value.into()));
             }
         }
         if !details.is_empty() {
@@ -450,8 +517,12 @@ pub fn parse_xai_video(response: &Value, request: &Value) -> Option<Value> {
         if let Some(seconds) = response
             .get("duration")
             .or_else(|| response.pointer("/video/duration"))
-            .or_else(|| request.get("duration"))
-            .filter(|v| parse_decimal(v).is_ok_and(|r| r.n > 0))
+            .filter(|v| v.is_number() && parse_decimal(v).is_ok_and(|r| r.n > 0))
+            .or_else(|| {
+                request
+                    .get("duration")
+                    .filter(|v| v.is_number() && parse_decimal(v).is_ok_and(|r| r.n > 0))
+            })
         {
             out.insert(
                 "media_counts".into(),
@@ -464,91 +535,159 @@ pub fn parse_xai_video(response: &Value, request: &Value) -> Option<Value> {
 
 pub fn normalize_detail(detail: &Value, provider: &str, executor: &str) -> Value {
     let mut out = sanitize_detail(detail);
-    if detail
+    let existing = detail
         .get("token_breakdown")
         .or_else(|| detail.get("accounting_v2"))
         .and_then(|value| serde_json::from_value::<TokenBreakdown>(value.clone()).ok())
-        .is_some_and(|breakdown| breakdown.valid())
-    {
-        return out;
-    }
-    let fields = [
-        "input_tokens",
-        "output_tokens",
-        "reasoning_tokens",
-        "cached_tokens",
-        "cache_read_tokens",
-        "cache_creation_tokens",
-        "total_tokens",
-    ];
-    if !fields.iter().any(|key| detail.get(*key).is_some()) {
-        return out;
-    }
-    let nums = fields.map(|key| detail.get(key).and_then(Value::as_i64).unwrap_or(0));
-    let [input, output, reasoning, cached, read, write, total] = nums;
-    let combined = format!(
-        "{} {}",
-        provider.trim().to_lowercase(),
-        executor.trim().to_lowercase()
-    );
-    let b = if combined.contains("claude") || combined.contains("anthropic") {
-        let input = input
-            .checked_add(read)
-            .and_then(|n| n.checked_add(write))
-            .unwrap_or(-1);
-        let output = output.checked_add(reasoning).unwrap_or(-1);
-        detail::subset_breakdown(input, read, write, output, reasoning, total, false)
-    } else if ["gemini", "aistudio", "antigravity", "vertex", "interaction"]
-        .iter()
-        .any(|s| combined.contains(s))
-    {
-        detail::subset_breakdown(
-            input,
-            read,
-            write,
-            output.checked_add(reasoning).unwrap_or(-1),
-            reasoning,
-            total,
-            false,
-        )
-    } else if [
-        "openai",
-        "codex",
-        "xai",
-        "grok",
-        "kimi",
-        "qwen",
-        "deepseek",
-        "openrouter",
-    ]
-    .iter()
-    .any(|s| combined.contains(s))
-    {
-        detail::subset_breakdown(input, read, write, output, reasoning, total, false)
+        .filter(TokenBreakdown::valid);
+    let b = if let Some(breakdown) = existing {
+        breakdown
     } else {
-        let lower = input
-            .max(read.checked_add(write).unwrap_or(i64::MAX))
-            .max(cached)
-            .checked_add(output.max(reasoning))
-            .unwrap_or(0);
-        let total = if total == 0 { lower } else { total };
-        TokenBreakdown {
-            schema_version: 2,
-            quality: if nums.iter().any(|n| *n < 0) {
-                AccountingQuality::Inconsistent
-            } else if total > 0 {
-                AccountingQuality::Unclassified
+        let [input, output, reasoning, cached, mut read, write, total] = [
+            "input_tokens",
+            "output_tokens",
+            "reasoning_tokens",
+            "cached_tokens",
+            "cache_read_tokens",
+            "cache_creation_tokens",
+            "total_tokens",
+        ]
+        .map(|key| out.get(key).and_then(Value::as_i64).unwrap_or(0));
+        let provider = provider.trim().to_ascii_lowercase();
+        let executor = executor.trim().to_ascii_lowercase();
+        let combined = format!("{provider} {executor}");
+        let compatibility = executor == "openaicompatexecutor"
+            || provider == "openai-compatibility"
+            || provider.starts_with("openai-compatible-");
+        let independent =
+            !compatibility && (combined.contains("claude") || combined.contains("anthropic"));
+        let separate = !compatibility
+            && !independent
+            && ["gemini", "aistudio", "antigravity", "vertex", "interaction"]
+                .iter()
+                .any(|s| combined.contains(s));
+        let subset = compatibility
+            || !independent
+                && !separate
+                && [
+                    "openai",
+                    "codex",
+                    "xai",
+                    "grok",
+                    "kimi",
+                    "qwen",
+                    "deepseek",
+                    "openrouter",
+                ]
+                .iter()
+                .any(|s| combined.contains(s));
+        if read == 0
+            && cached > 0
+            && input == 0
+            && output == 0
+            && reasoning == 0
+            && write == 0
+            && total == 0
+            && (subset || separate)
+        {
+            read = cached;
+            out["cache_read_tokens"] = read.into();
+        }
+        let lower = if [input, output, reasoning, cached, read, write]
+            .iter()
+            .any(|n| *n < 0)
+        {
+            None
+        } else {
+            read.checked_add(write).and_then(|cache| {
+                input
+                    .max(cache)
+                    .max(cached)
+                    .checked_add(output.max(reasoning))
+            })
+        };
+        let auxiliary_only = total == 0 && input == 0 && output == 0;
+        if (!independent && !separate && !subset)
+            || auxiliary_only
+                && (lower.is_none()
+                    || lower.is_some_and(|n| n > 0)
+                        && (subset || separate && (read > 0 || write > 0 || cached > 0)))
+        {
+            let resolved = if total == 0 {
+                lower.unwrap_or(0)
             } else {
-                AccountingQuality::Complete
-            },
-            total_tokens: total.max(0),
-            unclassified_tokens: total.max(0),
-            ..Default::default()
+                total
+            };
+            TokenBreakdown {
+                schema_version: 2,
+                quality: if total < 0 || total == 0 && lower.is_none() {
+                    AccountingQuality::Inconsistent
+                } else if resolved > 0 {
+                    AccountingQuality::Unclassified
+                } else {
+                    AccountingQuality::Complete
+                },
+                total_tokens: resolved.max(0),
+                unclassified_tokens: resolved.max(0),
+                ..Default::default()
+            }
+        } else if independent {
+            let input_total = [input, read, write]
+                .into_iter()
+                .try_fold(0i64, |sum, value| {
+                    (value >= 0).then(|| sum.checked_add(value)).flatten()
+                });
+            let output_total = [output, reasoning]
+                .into_iter()
+                .try_fold(0i64, |sum, value| {
+                    (value >= 0).then(|| sum.checked_add(value)).flatten()
+                });
+            if let (Some(input_total), Some(output_total)) = (input_total, output_total) {
+                subset_breakdown(
+                    input_total,
+                    read,
+                    write,
+                    output_total,
+                    reasoning,
+                    total,
+                    false,
+                )
+            } else {
+                detail::inconsistent(
+                    total,
+                    input_total
+                        .unwrap_or(0)
+                        .checked_add(output_total.unwrap_or(0))
+                        .unwrap_or(0),
+                )
+            }
+        } else if separate {
+            if input < 0
+                || read < 0
+                || write < 0
+                || read.checked_add(write).is_none_or(|cache| cache > input)
+            {
+                detail::inconsistent(total, 0)
+            } else {
+                let output_total = if output < 0 || reasoning < 0 {
+                    0
+                } else {
+                    output.checked_add(reasoning).unwrap_or(0)
+                };
+                if output < 0 || reasoning < 0 || output.checked_add(reasoning).is_none() {
+                    detail::inconsistent(total, input.checked_add(output_total).unwrap_or(0))
+                } else {
+                    subset_breakdown(input, read, write, output_total, reasoning, total, false)
+                }
+            }
+        } else {
+            subset_breakdown(input, read, write, output, reasoning, total, false)
         }
     };
-    out.as_object_mut()
-        .unwrap()
-        .insert("token_breakdown".into(), serde_json::to_value(b).unwrap());
+    if out.get("total_tokens").and_then(Value::as_i64).unwrap_or(0) == 0 {
+        out["total_tokens"] = b.total_tokens.into();
+    }
+    out["token_breakdown"] = serde_json::to_value(b).unwrap();
     out
 }
 

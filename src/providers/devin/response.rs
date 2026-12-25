@@ -111,6 +111,11 @@ impl Accumulator {
         } else {
             self.after_tool.extend_from_slice(&delta.content_bytes);
         }
+        if let Some(observation) = observation
+            && (self.generated() || self.usage.as_ref().is_some_and(|u| u.completion > 0))
+        {
+            observation.mark_accepted();
+        }
     }
     pub fn patch_failure(
         &self,
@@ -179,6 +184,11 @@ impl Accumulator {
         error.request_scoped = false;
         error.accepted = self.generated() || self.usage.as_ref().is_some_and(|u| u.completion > 0);
         error.stream_truncated = error.accepted;
+        if !error.accepted {
+            error.body = bytes::Bytes::from(
+                json!({"error":{"code":"transient_transport","message":error.message}}).to_string(),
+            );
+        }
         error
     }
     pub fn validate(&self) -> Result<(), ExecutionError> {
@@ -190,12 +200,9 @@ impl Accumulator {
             && self.stop != 11
             && self.usage.as_ref().is_none_or(|u| u.completion == 0)
         {
-            let mut error = super::failure(
-                StatusCode::BAD_GATEWAY,
-                "devin upstream returned an empty completion (0 output tokens)",
+            return Err(
+                self.read_failure("devin upstream returned an empty completion (0 output tokens)")
             );
-            error.request_scoped = false;
-            return Err(error);
         }
         Ok(())
     }

@@ -305,6 +305,62 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn resource_retries_unsupported_v8_operation_on_v0_only() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+            let recorded = recorded.clone();
+            async move {
+                let path = request.uri().path().to_owned();
+                recorded.lock().unwrap().push(path.clone());
+                if path == "/v8/management/config" {
+                    (StatusCode::OK, "{}")
+                } else if path == "/v8/management/credentials" {
+                    (StatusCode::NOT_IMPLEMENTED, "unsupported")
+                } else {
+                    (StatusCode::OK, r#"{"files":[]}"#)
+                }
+            }
+        });
+        let stop = CancellationToken::new();
+        let stopped = stop.clone();
+        let peer = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(stopped.cancelled_owned())
+                .await
+                .unwrap();
+        });
+        let client = ManagementClient::new(
+            format!("http://{address}"),
+            String::new(),
+            Arc::new(Transport::new(Default::default()).unwrap()),
+        );
+        assert_eq!(
+            client
+                .json_resource(
+                    Method::GET,
+                    "/v8/management/credentials",
+                    "/v0/management/auth-files",
+                    None
+                )
+                .await
+                .unwrap(),
+            json!({"files":[]})
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                "/v8/management/config",
+                "/v8/management/credentials",
+                "/v0/management/auth-files"
+            ]
+        );
+        stop.cancel();
+        peer.await.unwrap();
+    }
+    #[tokio::test]
     async fn key_mutation_uses_root_snapshot_etag_and_refuses_shifted_selection() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

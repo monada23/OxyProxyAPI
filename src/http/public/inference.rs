@@ -1,5 +1,8 @@
 use crate::core::execution::{ResponseTransform, ResponseTransformFuture};
-use crate::core::stream_preparation::{AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure, StreamPreparationFuture};
+use crate::core::stream_preparation::{
+    AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure,
+    StreamPreparationFuture,
+};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -553,15 +556,126 @@ fn interactions_error_frame(error: &ExecutionError) -> Bytes {
 fn transform_chat_stream(preparation: AttemptStreamPreparation) -> StreamPreparationFuture {
     Box::pin(async move {
         let response = preparation.bootstrap().await?;
-        transform_stream_errors(response, false).map_err(|error| StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation))
+        transform_stream_errors(response, false).map_err(|error| {
+            StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation)
+        })
     })
 }
 fn transform_claude_stream(preparation: AttemptStreamPreparation) -> StreamPreparationFuture {
     Box::pin(async move {
         let response = preparation.bootstrap().await?;
-        transform_stream_errors(response, true).map_err(|error| StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation))
+        transform_stream_errors(response, true).map_err(|error| {
+            StreamPreparationFailure::new(error, StreamFailureOrigin::Presentation)
+        })
     })
 }
+#[derive(Default)]
+pub(super) struct ChatStreamFraming {
+    bare: Option<bool>,
+    pending: bytes::BytesMut,
+    decoder: super::sse::SseDecoder,
+    pub(super) done: bool,
+    pub(super) terminal_error: bool,
+    finish_reason: bool,
+}
+
+impl ChatStreamFraming {
+    pub(super) fn push(&mut self, bytes: &[u8]) -> bool {
+        let trimmed = bytes.trim_ascii_start();
+        if self.bare.is_none() && trimmed.is_empty() {
+            return true;
+        }
+        let bare = *self
+            .bare
+            .get_or_insert_with(|| matches!(trimmed.first(), Some(b'{' | b'[')));
+        if !bare {
+            return self.decoder.push_bounded(bytes);
+        }
+        if self.pending.len().saturating_add(bytes.len()) > 8 << 20 {
+            return false;
+        }
+        self.pending.extend_from_slice(bytes);
+        true
+    }
+
+    pub(super) fn next_frame(&mut self, ended: bool) -> Option<Bytes> {
+        if self.bare != Some(true) {
+            return self.decoder.next_frame().or_else(|| {
+                if !ended {
+                    return None;
+                }
+                self.decoder.finish().map(|frame| {
+                    let mut terminated = Vec::with_capacity(frame.len() + 2);
+                    terminated.extend_from_slice(&frame);
+                    terminated.extend_from_slice(b"\n\n");
+                    Bytes::from(terminated)
+                })
+            });
+        }
+        if self.pending.trim_ascii().is_empty() {
+            self.pending.clear();
+            return None;
+        }
+        let length = if self.pending.trim_ascii() == b"[DONE]" {
+            self.pending.len()
+        } else {
+            let mut values = serde_json::Deserializer::from_slice(&self.pending)
+                .into_iter::<serde::de::IgnoredAny>();
+            match values.next() {
+                Some(Ok(_)) => values.byte_offset(),
+                _ if ended => self.pending.len(),
+                _ => return None,
+            }
+        };
+        let payload = self.pending.split_to(length);
+        let mut framed = Vec::with_capacity(payload.len() + 8);
+        for line in payload.trim_ascii().split(|byte| *byte == b'\n') {
+            framed.extend_from_slice(b"data: ");
+            framed.extend_from_slice(line);
+            framed.push(b'\n');
+        }
+        framed.push(b'\n');
+        Some(framed.into())
+    }
+
+    pub(super) fn observe(&mut self, frame: &[u8]) -> Option<Value> {
+        let data = super::sse::event_data(frame);
+        if data.trim_ascii() == b"[DONE]" {
+            self.done = true;
+            return None;
+        }
+        let value = serde_json::from_slice::<Value>(&data).ok()?;
+        self.finish_reason |=
+            value
+                .get("choices")
+                .and_then(Value::as_array)
+                .is_some_and(|choices| {
+                    choices.iter().any(|choice| {
+                        choice
+                            .get("finish_reason")
+                            .and_then(Value::as_str)
+                            .is_some_and(|reason| !reason.is_empty())
+                    })
+                });
+        self.terminal_error =
+            value.get("choices").is_none() && value.get("error").is_some_and(Value::is_object);
+        Some(value)
+    }
+
+    pub(super) fn close_frame(&self) -> Bytes {
+        if self.finish_reason {
+            Bytes::from_static(b"data: [DONE]\n\n")
+        } else {
+            let value = crate::http::common::error_body(
+                StatusCode::BAD_GATEWAY,
+                "upstream stream closed before any chunk carried finish_reason",
+                false,
+            );
+            Bytes::from(format!("data: {value}\n\n"))
+        }
+    }
+}
+
 fn transform_stream_errors(
     mut response: ExecutionResponse,
     claude: bool,
@@ -575,39 +689,237 @@ fn transform_stream_errors(
         .headers
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     response.body = Body::from_stream(stream::unfold(
-        (response.body.into_data_stream(), false),
-        move |(mut input, ended)| async move {
-            if ended {
-                return None;
-            }
-            match input.next().await {
-                Some(Ok(bytes)) => Some((Ok::<_, std::io::Error>(bytes), (input, false))),
-                Some(Err(error)) => {
-                    let value = if claude {
-                        super::errors::claude_error(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            &error.to_string(),
-                            None,
-                            false,
-                        )
-                    } else {
-                        crate::http::common::error_body(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            &error.to_string(),
-                            false,
-                        )
-                    };
-                    let bytes = if claude {
-                        format!("event: error\ndata: {value}\n\n")
-                    } else {
-                        format!("\ndata: {value}\n\n")
-                    };
-                    Some((Ok(Bytes::from(bytes)), (input, true)))
+        (
+            response.body.into_data_stream(),
+            false,
+            ChatStreamFraming::default(),
+        ),
+        move |(mut input, mut ended, mut framing)| async move {
+            loop {
+                if framing.done || framing.terminal_error {
+                    return None;
                 }
-                None => None,
+                if !claude {
+                    if let Some(frame) = framing.next_frame(ended) {
+                        framing.observe(&frame);
+                        return Some((Ok::<_, std::io::Error>(frame), (input, ended, framing)));
+                    }
+                    if ended {
+                        let frame = framing.close_frame();
+                        framing.done = true;
+                        return Some((Ok(frame), (input, true, framing)));
+                    }
+                } else if ended {
+                    return None;
+                }
+                let error = match input.next().await {
+                    Some(Ok(bytes)) if claude => {
+                        return Some((Ok(bytes), (input, false, framing)));
+                    }
+                    Some(Ok(bytes)) => {
+                        if framing.push(&bytes) {
+                            continue;
+                        }
+                        "upstream SSE frame exceeds 8 MiB".to_owned()
+                    }
+                    Some(Err(error)) => error.to_string(),
+                    None => {
+                        ended = true;
+                        continue;
+                    }
+                };
+                let value = if claude {
+                    super::errors::claude_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &error,
+                        None,
+                        false,
+                    )
+                } else {
+                    crate::http::common::error_body(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &error,
+                        false,
+                    )
+                };
+                let bytes = if claude {
+                    format!("event: error\ndata: {value}\n\n")
+                } else {
+                    format!("data: {value}\n\n")
+                };
+                framing.terminal_error = true;
+                return Some((Ok(Bytes::from(bytes)), (input, true, framing)));
             }
         },
     ));
     Ok(finalize_response(response, true))
 }
 
+#[cfg(test)]
+mod stream_eof_tests {
+    use super::*;
+
+    async fn output(chunks: Vec<Bytes>, completions: bool) -> String {
+        let response = ExecutionResponse {
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            body: Body::from_stream(stream::iter(
+                chunks.into_iter().map(Ok::<_, std::io::Error>),
+            )),
+            incomplete: false,
+            metadata: Default::default(),
+        };
+        let preparation = AttemptStreamPreparation::untracked(response);
+        let response = if completions {
+            transform_completions_stream_response(preparation)
+                .await
+                .unwrap()
+        } else {
+            transform_chat_stream(preparation).await.unwrap()
+        };
+        String::from_utf8(to_bytes(response.body, 1 << 20).await.unwrap().to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn clean_eof_requires_a_choice_finish_reason_or_upstream_done() {
+        for completions in [false, true] {
+            for (payload, succeeds) in [
+                (r#"{"choices":[{"delta":{"content":"partial"}}]}"#, false),
+                (
+                    r#"{"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}"#,
+                    false,
+                ),
+                (
+                    r#"{"choices":[{"delta":{"content":"partial"},"finish_reason":""}]}"#,
+                    false,
+                ),
+                (
+                    r#"{"choices":[],"finish_reason":"stop","usage":{"total_tokens":1}}"#,
+                    false,
+                ),
+                (
+                    r#"{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"#,
+                    true,
+                ),
+                (
+                    r#"{"choices":[{"index":0,"delta":{}},{"index":1,"finish_reason":"tool_calls"}]}"#,
+                    true,
+                ),
+                ("[DONE]", true),
+            ] {
+                for sse in [false, true] {
+                    let wire = if sse {
+                        format!("data: {payload}\r\n\r\n")
+                    } else {
+                        payload.to_owned()
+                    };
+                    for chunk_size in [1, 7, wire.len()] {
+                        let chunks = wire
+                            .as_bytes()
+                            .chunks(chunk_size)
+                            .map(Bytes::copy_from_slice)
+                            .collect();
+                        let out = output(chunks, completions).await;
+                        assert_eq!(
+                            out.matches("data: [DONE]").count(),
+                            usize::from(succeeds),
+                            "completions={completions}, sse={sse}, chunk_size={chunk_size}: {out}"
+                        );
+                        assert_eq!(
+                            out.contains(
+                                "upstream stream closed before any chunk carried finish_reason"
+                            ),
+                            !succeeds,
+                            "{out}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn sse_terminal_detection_uses_whole_events_not_lines_or_transport_chunks() {
+        for completions in [false, true] {
+            for (wire, succeeds) in [
+                (
+                    "data: {\"choices\":[\r\ndata: {\"finish_reason\":\"stop\"}]}\r\n\r\ndata: {\"choices\":[],\"usage\":{}}\r\n\r\n",
+                    true,
+                ),
+                (
+                    "data: {\"choices\":[\rdata: {\"finish_reason\":\"stop\"}]}\r\rdata: {\"choices\":[],\"usage\":{}}\r\r",
+                    true,
+                ),
+                ("data: [DONE]\r\r", true),
+                ("data: {\"choices\":[{\"finish_reason\":\"stop", false),
+                ("data: [DONE]\ndata: not-a-done-event\n\n", false),
+                (
+                    ": data: [DONE]\n\ndata: {\"choices\":[],\"usage\":{}}\n\n",
+                    false,
+                ),
+                (
+                    "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    true,
+                ),
+                ("data: [DONE]", true),
+                ("", false),
+            ] {
+                let out = output(
+                    wire.as_bytes()
+                        .chunks(1)
+                        .map(Bytes::copy_from_slice)
+                        .collect(),
+                    completions,
+                )
+                .await;
+                // Invalid upstream data can mention DONE; only the separate terminal event counts.
+                assert_eq!(
+                    out.replace("\r\n", "\n")
+                        .replace('\r', "\n")
+                        .ends_with("data: [DONE]\n\n"),
+                    succeeds,
+                    "completions={completions}: {out}"
+                );
+                assert_eq!(
+                    out.contains("upstream stream closed before any chunk carried finish_reason"),
+                    !succeeds,
+                    "{out}"
+                );
+                if !succeeds {
+                    let error = out
+                        .split("\n\n")
+                        .filter_map(|frame| {
+                            serde_json::from_slice::<Value>(&super::super::sse::event_data(
+                                frame.as_bytes(),
+                            ))
+                            .ok()
+                        })
+                        .find(|value| value.get("error").is_some())
+                        .expect("premature EOF must emit a separate structured error event");
+                    assert_eq!(
+                        error["error"]["message"],
+                        "upstream stream closed before any chunk carried finish_reason"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn upstream_terminal_error_is_not_followed_by_success_or_a_second_error() {
+        for completions in [false, true] {
+            let wire = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+                "data: {\"error\":{\"message\":\"context window filled\",\"code\":\"context_length_exceeded\"}}\n\n",
+                "data: [DONE]\n\n",
+            );
+            let out = output(vec![Bytes::from_static(wire.as_bytes())], completions).await;
+            assert_eq!(out.matches("\"error\":").count(), 1, "{out}");
+            assert!(out.contains("context_length_exceeded"), "{out}");
+            assert!(
+                !out.contains("upstream stream closed before") && !out.contains("data: [DONE]"),
+                "{out}"
+            );
+        }
+    }
+}

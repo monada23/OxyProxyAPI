@@ -89,7 +89,6 @@ impl Coordinator {
                 "Realtime request rejected by interceptor",
             ));
         }
-        let ceiling = context.scope.clone();
         let home = authority.home;
         request
             .metadata
@@ -234,6 +233,8 @@ impl Coordinator {
         let task_owner = ExecutionOwner::Retained {
             credential: credential.clone(),
             home: home_grant.clone(),
+            reused: false,
+            completion: None,
         };
         let task = ExecutionTask::start_owned(task_owner, context.clone(), &mut prepared).await?;
         let turn = self.realtime_turn(task, &request, &context, &prepared, home.is_some(), false);
@@ -297,7 +298,7 @@ impl Coordinator {
             let current = self.home.read().unwrap_or_else(|e| e.into_inner());
             if current
                 .as_ref()
-                .is_none_or(|current| !Arc::ptr_eq(current, home))
+                .is_none_or(|current| !Arc::ptr_eq(&current.client, &home.client))
                 || !home.client.heartbeat_ok()
             {
                 return Err(failure(
@@ -388,7 +389,7 @@ impl RealtimeSession {
         self.context.clone()
     }
     pub async fn authorize(&self, supplied: &RequestContext) -> Result<(), ExecutionError> {
-        if self.cancel.is_cancelled() {
+        if self.cancel.is_cancelled() || self.coordinator.tasks.cancel.is_cancelled() {
             return Err(canceled());
         }
         if supplied.caller_scope != self.context.caller_scope
@@ -562,6 +563,8 @@ impl RealtimeSession {
         let owner = ExecutionOwner::Retained {
             credential: self.credential.clone(),
             home: self.home.clone(),
+            reused: false,
+            completion: None,
         };
         let task = ExecutionTask::start_owned(owner, context.clone(), &mut prepared).await?;
         let turn = self.coordinator.realtime_turn(
@@ -686,7 +689,11 @@ impl RealtimeSession {
                 Some("failed" | "cancelled" | "incomplete")
             );
         if failed {
-            turn.observation.mark_failed();
+            if let Some(error) = crate::providers::codex::terminal_error(&self.prepared, &value) {
+                turn.observation.record_failure(Arc::new(error));
+            } else {
+                turn.observation.mark_failed();
+            }
         }
         let delivery = TerminalDelivery {
             _in_flight: turn.in_flight,

@@ -6,6 +6,7 @@ use std::collections::{HashSet, VecDeque};
 struct Guard {
     observation: Option<ExecutionObservation>,
     terminal: bool,
+    emitted: bool,
 }
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -27,6 +28,7 @@ struct Tracker {
     part_fallback: HashSet<(i64, i64)>,
     unkeyed: bool,
     sequence: i64,
+    response_model_final: bool,
 }
 #[derive(Default)]
 struct Keys {
@@ -244,8 +246,21 @@ impl Tracker {
         }
         out
     }
-    fn usage(&self, value: &Value, observation: Option<&ExecutionObservation>) {
+    fn usage(&mut self, value: &Value, observation: Option<&ExecutionObservation>) {
         if let Some(observation) = observation {
+            if !self.response_model_final {
+                if let Some(model) = [value.pointer("/response/model"), value.get("model")]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .find(|model| model.len() <= 128)
+                {
+                    observation.observe_response_model(model);
+                    self.response_model_final = terminal(value)
+                        || matches!(value["status"].as_str(), Some("completed" | "incomplete"));
+                }
+            }
             let mut items = self.items.values().cloned().collect::<Vec<_>>();
             items.extend(self.fallback.iter().cloned());
             if let Some(detail) = crate::usage::parse_codex_with_output_items(
@@ -263,7 +278,7 @@ fn terminal(value: &Value) -> bool {
         Some("response.completed" | "response.incomplete" | "response.done")
     )
 }
-fn event_error(value: &Value) -> Option<ExecutionError> {
+fn event_error(value: &Value, guard: &mut Guard) -> Option<ExecutionError> {
     if !matches!(value["type"].as_str(), Some("error" | "response.failed")) {
         return None;
     }
@@ -275,6 +290,17 @@ fn event_error(value: &Value) -> Option<ExecutionError> {
         .unwrap_or(StatusCode::BAD_GATEWAY);
     let mut error = upstream_error(status, HeaderMap::new(), Bytes::from(value.to_string()));
     error.accepted = true;
+    error.stream_truncated = guard.emitted;
+    if !guard.emitted {
+        error.replay = crate::core::ReplayDisposition::StructuredRejection;
+        guard.terminal = true;
+        if let Some(observer) = &guard.observation {
+            observer.mark_terminal();
+        }
+    }
+    if let Some(observer) = &guard.observation {
+        observer.mark_failed();
+    }
     Some(error)
 }
 fn token_event(value: &Value) -> bool {
@@ -500,6 +526,7 @@ pub(super) async fn response(
     let guard = Guard {
         observation: prepared.observation.clone(),
         terminal: false,
+        emitted: false,
     };
     if !prepared.stream || state.compaction {
         return nonstream(prepared, response, cancel, state, guard).await;
@@ -543,12 +570,16 @@ pub(super) async fn response(
         )| async move {
             loop {
                 if let Some((bytes, terminal)) = queue.pop_front() {
+                    guard.emitted |= bytes.is_ok();
                     if terminal {
                         guard.terminal = true;
                         if let Some(observer) = &guard.observation {
                             observer.mark_terminal();
                         }
-                        ended = true;
+                    } else if bytes.is_err() {
+                        if let Some(observer) = &guard.observation {
+                            observer.mark_failed();
+                        }
                     }
                     return Some((
                         bytes,
@@ -603,7 +634,7 @@ pub(super) async fn response(
                         }
                     }
                     tracker.usage(&value, guard.observation.as_ref());
-                    if let Some(err) = event_error(&value) {
+                    if let Some(err) = event_error(&value, &mut guard) {
                         return Some((
                             Err(std::io::Error::other(err)),
                             (
@@ -676,13 +707,15 @@ pub(super) async fn response(
                             if let Some(observer) = &guard.observation {
                                 observer.mark_terminal();
                             }
-                            ended = true;
                         }
                     }
                     continue;
                 }
                 if eof {
                     let patch_error = patch.finish_stream().err();
+                    if guard.terminal && patch_error.is_none() {
+                        return None;
+                    }
                     if patch_error.is_some() {
                         if let Some(value) = patch.failure_event() {
                             queue.extend(
@@ -799,7 +832,7 @@ async fn nonstream(
             continue;
         }
         tracker.usage(&value, guard.observation.as_ref());
-        if let Some(err) = event_error(&value) {
+        if let Some(err) = event_error(&value, &mut guard) {
             return Err(err);
         }
         if terminal(&value) {
@@ -951,6 +984,7 @@ mod tests {
         let mut guard = Guard {
             observation: Some(observation.clone()),
             terminal: false,
+            emitted: false,
         };
         guard.terminal = true;
         observation.mark_terminal();
@@ -964,6 +998,7 @@ mod tests {
         drop(Guard {
             observation: Some(observation.clone()),
             terminal: false,
+            emitted: false,
         });
         assert!(observation.take().failed);
     }

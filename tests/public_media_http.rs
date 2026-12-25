@@ -6,6 +6,7 @@ use axum::{
 };
 use bytes::Bytes;
 use http::{HeaderMap, Request, StatusCode};
+use http_body_util::BodyExt;
 use oxyproxy_api::{
     config::Config,
     core::{CredentialSnapshot, coordinator::Coordinator},
@@ -76,7 +77,10 @@ impl Fixture {
             let path=request.uri().path().to_owned();let headers=request.headers().clone();let body=to_bytes(request.into_body(),1<<20).await.unwrap();
             let value=serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
             sender.send(WireRequest{path:path.clone(),headers,body}).unwrap();
-            if value["prompt"]=="fail-image" { return Response::builder().status(StatusCode::TOO_MANY_REQUESTS).header("content-type","application/json").header("retry-after","7").body(Body::from("{\"error\":{\"message\":\"media quota\",\"type\":\"rate_limit_error\"}}")).unwrap(); }
+            if value["prompt"]=="hold-image" { std::future::pending::<()>().await; }
+            if value["prompt"]=="fail-image" {
+                return Response::builder().status(StatusCode::TOO_MANY_REQUESTS).header("content-type","application/json").header("retry-after","7").body(Body::from(r#"{"error":{"message":"media quota","type":"rate_limit_error"}}"#)).unwrap();
+            }
             if value["prompt"]=="cancel-image" {
                 let body=futures_util::stream::unfold((false,BodyDrop(cancel_send)),|(sent,guard)|async move {
                     if sent { std::future::pending().await } else { Some((Ok::<_,std::io::Error>(Bytes::from_static(b"event: image_generation.partial_image\ndata: {\"type\":\"image_generation.partial_image\",\"b64_json\":\"AA==\",\"partial_image_index\":0}\n\n")),(true,guard))) }
@@ -189,12 +193,12 @@ impl Fixture {
         );
         coordinator.register_executor(
             "xai".into(),
-            Arc::new(ProviderExecutor::Xai(XaiProvider::new(
+            Arc::new(ProviderExecutor::Xai(Arc::new(XaiProvider::new(
                 transport,
                 Arc::new(json!({})),
                 catalogs.clone(),
                 None,
-            ))),
+            )))),
         );
         let logger = Arc::new(Logger::new(LoggingConfig {
             request_log: true,
@@ -324,6 +328,19 @@ async fn json_and_multipart_edits_preserve_binary_files_and_original_capture() {
         serde_json::from_slice::<Value>(&wire.body).unwrap()["extra"],
         true
     );
+    output(
+        f.call(
+            "/v1/images/edits",
+            "application/json",
+            json!({"model":"wire-image","prompt":"edit","image":{"file_id":"file_123"}})
+                .to_string(),
+        )
+        .await,
+    )
+    .await;
+    let wire = f.wire().await;
+    let payload: Value = serde_json::from_slice(&wire.body).unwrap();
+    assert_eq!(payload["image"]["file_id"], "file_123");
     let raw = multipart("wire-image");
     output(
         f.call(
@@ -410,6 +427,49 @@ async fn xai_image_synthesized_stream_matches_source_completion_events() {
     assert!(payload.get("stream").is_none());
     f.state.coordinator.tasks.join().await.unwrap();
 }
+#[tokio::test(start_paused = true)]
+async fn image_keepalives_are_sent_before_first_byte_when_configured() {
+    for (stream, expected) in [
+        (false, b"\n".as_slice()),
+        (true, b": keep-alive\n\n".as_slice()),
+    ] {
+        let mut f = Fixture::new().await;
+        let config = "api-keys: [client-secret]\nrequests:\n  streaming:\n    keepalive-seconds: 1\n    send-keepalive-before-ft: true\n  nonstream-keepalive-interval: 1\n";
+        *f.state.config.write().unwrap() = Arc::new(Config::parse_yaml(config.as_bytes()).unwrap());
+        let app = f.app.clone();
+        let response = tokio::spawn(async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/images/generations")
+                    .header("authorization", "Bearer client-secret")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"model":"wire-image","prompt":"hold-image","stream":stream})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+        let _ = f.wire().await;
+        tokio::time::advance(std::time::Duration::from_millis(1001)).await;
+        let response = response.await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body();
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(1), body.frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap();
+        assert_eq!(chunk.as_ref(), expected);
+        drop(body);
+        f.state.coordinator.tasks.join().await.unwrap();
+    }
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn video_create_edit_extend_poll_content_use_bound_credentials() {
     let mut f = Fixture::new().await;
@@ -489,7 +549,7 @@ async fn video_create_edit_extend_poll_content_use_bound_credentials() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn control_poll_uses_bound_source_and_rechecks_disabled_credential() {
+async fn video_poll_uses_bound_source_and_rechecks_disabled_credential() {
     let mut f = Fixture::new().await;
     output(
         f.call(
@@ -525,6 +585,179 @@ async fn control_poll_uses_bound_source_and_rechecks_disabled_credential() {
         f.received.try_recv().is_err(),
         "cached source pin must not bypass disabled credential policy"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn video_result_routes_publish_metered_usage_but_cdn_download_does_not() {
+    use oxyproxy_api::{
+        core::usage_publication::{PublishFuture, UsagePublisher},
+        plugin::services::UsageRecord,
+    };
+    use tokio_util::sync::CancellationToken;
+    struct Publisher(mpsc::UnboundedSender<UsageRecord>);
+    impl UsagePublisher for Publisher {
+        fn publish<'a>(&'a self, record: UsageRecord, _: CancellationToken) -> PublishFuture<'a> {
+            Box::pin(async move {
+                self.0.send(record).unwrap();
+            })
+        }
+    }
+    let mut f = Fixture::new().await;
+    let (send, mut usage) = mpsc::unbounded_channel();
+    f.state
+        .coordinator
+        .set_usage_publisher(Some(Arc::new(Publisher(send))));
+    for path in [
+        "/v1/videos/job-1",
+        "/openai/v1/videos/job-1",
+        "/openai/v1/videos/job-1/content",
+    ] {
+        let response = f
+            .app
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("authorization", "Bearer client-secret")
+                    .body(Body::from("ignored GET body"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(response.status().is_success());
+        bytes(response).await;
+        let wire = f.wire().await;
+        assert_eq!(wire.path, "/videos/job-1");
+        assert_eq!(wire.headers["authorization"], "Bearer upstream-secret");
+        f.state.coordinator.tasks.join().await.unwrap();
+        let record = usage
+            .try_recv()
+            .expect("video metadata lookup must publish usage");
+        assert_eq!(record.provider, "xai");
+        assert_eq!(record.auth_id, "xai");
+        assert_eq!(record.api_key, "client-secret");
+        assert!(!record.failed);
+        assert_eq!(record.detail["media_counts"]["completion_media"], 1);
+        assert_eq!(record.detail["media_counts"]["audio_seconds"], 9);
+        assert!(
+            usage.try_recv().is_err(),
+            "CDN control must not publish another record"
+        );
+    }
+    let cdn = f.cdn.recv().await.unwrap();
+    assert!(!cdn.contains_key("authorization"));
+    assert!(!cdn.contains_key("x-credential-only"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn home_video_results_forward_caller_auth_and_publish_completed_media_usage() {
+    use oxyproxy_api::home::{
+        HomeClient, HomeConfig,
+        lifecycle::HomeRuntime,
+        resp::{Connection, Frame},
+    };
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+    use tokio_util::sync::CancellationToken;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut f = Fixture::new().await;
+        let base = f.state.coordinator.scheduler.credential("xai").unwrap().attributes["base_url"].clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut home_config = HomeConfig::new(listener.local_addr().unwrap().to_string());
+        home_config.cluster_discovery = false;
+        let client = HomeClient::new(home_config, Arc::new(Transport::new(Default::default()).unwrap()));
+        let runtime = Arc::new(HomeRuntime::new(client.clone()));
+        let (dispatch, mut dispatches) = mpsc::unbounded_channel();
+        let (publish, mut published) = mpsc::unbounded_channel();
+        f.servers.push(tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                let (socket, _) = listener.accept().await.unwrap();
+                let base = base.clone();
+                let dispatch = dispatch.clone();
+                let publish = publish.clone();
+                connections.spawn(async move {
+                    let mut connection = Connection::new(socket);
+                    while let Ok(frame) = connection.receive().await {
+                        let Frame::Array(Some(args)) = frame else { panic!("expected RESP command") };
+                        let args: Vec<_> = args.into_iter().map(|arg| arg.bytes().unwrap().unwrap()).collect();
+                        let body = match args[0].as_ref() {
+                            b"PING" => { connection.stream.write_all(b"+PONG\r\n").await.unwrap(); continue; }
+                            b"SUBSCRIBE" => { connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap(); continue; }
+                            b"GET" if args[1] == "config" => Bytes::from_static(b"port: 0\nhome:\n  enabled: true\n"),
+                            b"RPOP" => {
+                                let request: Value = serde_json::from_slice(&args[1]).unwrap();
+                                let selection = format!("video-{}", request["scheduler_context"]["request_id"].as_str().unwrap_or("cdn"));
+                                dispatch.send(request).unwrap();
+                                Bytes::from(json!({"selection_id":selection,"user_api_key":"home-authoritative-user","model":"grok-imagine-video","provider":"xai","auth_index":"home-xai","concurrency":{"accounted":true,"credential_id":"home-xai","model":"grok-imagine-video"},"auth":{"id":"home-xai","provider":"xai","status":"active","attributes":{"base_url":base,"api_key":"upstream-secret"}}}).to_string())
+                            }
+                            b"LPUSH" => {
+                                if args[1] == "usage" { publish.send(serde_json::from_slice::<Value>(&args[2]).unwrap()).unwrap(); }
+                                connection.stream.write_all(b":1\r\n").await.unwrap(); continue;
+                            }
+                            _ => panic!("unexpected Home command: {args:?}"),
+                        };
+                        let mut wire = format!("${}\r\n", body.len()).into_bytes();
+                        wire.extend_from_slice(&body);
+                        wire.extend_from_slice(b"\r\n");
+                        if connection.stream.write_all(&wire).await.is_err() { break; }
+                    }
+                });
+            }
+        }));
+        let config = Arc::new(Config::parse_yaml(b"port: 0\nhome:\n  enabled: true\n").unwrap());
+        f.state.coordinator.set_config(config.clone());
+        *f.state.config.write().unwrap() = config;
+        f.state = Arc::new(PublicState {
+            coordinator: f.state.coordinator.clone(), logger: f.state.logger.clone(),
+            config: f.state.config.clone(), catalogs: f.state.catalogs.clone(),
+            home: Some(runtime.clone()), plugins: f.state.plugins.clone(),
+        });
+        f.app = routes(f.state.clone());
+        let coordinator = f.state.coordinator.clone();
+        let releases = runtime.releases.clone();
+        let mut ready = runtime.subscribe();
+        let cancel = CancellationToken::new();
+        let lifetime = tokio::spawn({
+            let runtime = runtime.clone();
+            let cancel = cancel.clone();
+            async move { runtime.run(cancel, move |client, _| {
+                coordinator.set_home(client, releases.clone());
+                async { Ok(()) }
+            }, |_, _| async { Ok(()) }).await }
+        });
+        while ready.borrow_and_update().is_none() { ready.changed().await.unwrap(); }
+        for (index, path) in ["/v1/videos/job-1", "/openai/v1/videos/job-1", "/openai/v1/videos/job-1/content"].into_iter().enumerate() {
+            let response = f.app.clone().oneshot(Request::get(path)
+                .header("authorization", "Bearer home-client-secret")
+                .header("x-original", "preserved")
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert!(response.status().is_success());
+            bytes(response).await;
+            assert_eq!(f.wire().await.path, "/videos/job-1");
+            let request = dispatches.recv().await.unwrap();
+            assert_eq!(request["headers"]["authorization"], "Bearer home-client-secret");
+            assert_eq!(request["headers"]["x-original"], "preserved");
+            assert_eq!(request["scheduler_context"]["entry_protocol"], "openai-video");
+            assert_eq!(request["pinned_auth_id"].as_str().unwrap_or(""), if index == 0 { "" } else { "home-xai" });
+            let record = published.recv().await.unwrap();
+            assert_eq!(record["api_key"], "home-authoritative-user");
+            assert_eq!(record["auth_id"], "home-xai");
+            assert_eq!(record["media_counts"]["completion_media"], 1);
+            assert_eq!(record["media_counts"]["audio_seconds"], 9);
+            assert_eq!(record["failed"], false);
+        }
+        let cdn_dispatch = dispatches.recv().await.unwrap();
+        assert_eq!(cdn_dispatch["headers"]["authorization"], "Bearer home-client-secret");
+        let cdn = f.cdn.recv().await.unwrap();
+        assert!(!cdn.contains_key("authorization"));
+        assert!(!cdn.contains_key("x-credential-only"));
+        f.state.coordinator.tasks.shutdown().await.unwrap();
+        assert!(published.try_recv().is_err(), "CDN download must remain unmetered");
+        f.state.coordinator.clear_home();
+        cancel.cancel();
+        lifetime.await.unwrap().unwrap();
+        client.close();
+    }).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -619,7 +852,7 @@ async fn media_validation_uses_route_specific_error_shapes_without_dispatch() {
         ),
         (
             "/v1/images/edits",
-            json!({"model":"wire-image","prompt":"edit"}),
+            json!({"model":"grok-imagine-image","prompt":"edit"}),
             "Invalid request: image is required",
         ),
         (
@@ -693,6 +926,9 @@ async fn trusted_cdn_control_strips_explicit_credentials_and_does_not_bill() {
         translation_hooks: None,
         caller_scope: "".into(),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     });
     let response = f

@@ -6,7 +6,10 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub const MAX_DEFERRED_REQUEST_BYTES: usize = 32 << 20;
@@ -278,6 +281,7 @@ impl Drop for Snapshot {
 
 pub struct RequestCapture {
     state: Mutex<Option<Snapshot>>,
+    finish_deferred: AtomicBool,
 }
 impl fmt::Debug for RequestCapture {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -306,6 +310,7 @@ impl RequestCapture {
             .directory
             .join(format!("request-log-parts-{}", uuid::Uuid::new_v4()));
         Self {
+            finish_deferred: AtomicBool::new(false),
             state: Mutex::new(Some(Snapshot {
                 config,
                 info,
@@ -347,7 +352,17 @@ impl RequestCapture {
     pub fn close(&self) {
         self.take();
     }
+    /// The downstream websocket owns finalization across all of its execution turns.
+    pub fn defer_finish(&self) {
+        self.finish_deferred.store(true, Ordering::Release);
+    }
+    pub fn release_deferred_finish(&self) {
+        self.finish_deferred.store(false, Ordering::Release);
+    }
     pub(crate) fn take(&self) -> Option<Snapshot> {
+        if self.finish_deferred.load(Ordering::Acquire) {
+            return None;
+        }
         self.state.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
     pub fn add_redaction(&self, secret: &str) {
@@ -424,6 +439,9 @@ impl RequestCapture {
         }
     }
     pub fn append_response_chunk(&self, bytes: &[u8]) -> io::Result<()> {
+        if self.finish_deferred.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(state) = guard.as_mut() else {
             return Ok(());

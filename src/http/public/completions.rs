@@ -1,7 +1,9 @@
-use super::sse::{SseDecoder, event_data};
 use crate::core::ExecutionResponse;
 use crate::core::execution::ResponseTransformFuture;
-use crate::core::stream_preparation::{AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure, StreamPreparationFuture};
+use crate::core::stream_preparation::{
+    AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure,
+    StreamPreparationFuture,
+};
 use axum::body::{Body, to_bytes};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
@@ -124,82 +126,96 @@ pub fn transform_completions_stream_response(
 ) -> StreamPreparationFuture {
     Box::pin(async move {
         let preparation = preparation.map_response(|mut response| {
-        response.headers.remove(http::header::CONTENT_LENGTH);
-        response.headers.insert(
-            http::header::CONTENT_TYPE,
-            http::HeaderValue::from_static("text/event-stream"),
-        );
-        let input = response.body.into_data_stream();
-        response.body = Body::from_stream(stream::unfold(
-            (input, SseDecoder::default(), false, false, response.headers.clone()),
-            |(mut input, mut decoder, mut ended, ready, headers)| async move {
-                loop {
-                    let frame = decoder
-                        .next_frame()
-                        .or_else(|| if ended { decoder.finish() } else { None });
-                    if let Some(frame) = frame {
-                        let data = event_data(&frame);
-                        if data == b"[DONE]" {
-                            return Some((
-                                Ok::<_, std::io::Error>(Bytes::from_static(b"data: [DONE]\n\n")),
-                                (input, decoder, ended, true, headers),
-                            ));
+            response.headers.remove(http::header::CONTENT_LENGTH);
+            response.headers.insert(
+                http::header::CONTENT_TYPE,
+                http::HeaderValue::from_static("text/event-stream"),
+            );
+            let input = response.body.into_data_stream();
+            response.body = Body::from_stream(stream::unfold(
+                (
+                    input,
+                    false,
+                    false,
+                    response.headers.clone(),
+                    super::inference::ChatStreamFraming::default(),
+                ),
+                |(mut input, mut ended, ready, headers, mut framing)| async move {
+                    loop {
+                        if framing.done || framing.terminal_error {
+                            return None;
                         }
-                        if let Ok(value) = serde_json::from_slice::<Value>(&data) {
-                            let mapped = if value.get("error").is_some() {
-                                Some(value)
-                            } else {
-                                completions_stream_chunk(&value)
-                            };
-                            if let Some(mapped) = mapped {
+                        if let Some(frame) = framing.next_frame(ended) {
+                            let value = framing.observe(&frame);
+                            if framing.done {
                                 return Some((
-                                    Ok(Bytes::from(format!("data: {mapped}\n\n"))),
-                                    (input, decoder, ended, true, headers),
+                                    Ok::<_, std::io::Error>(Bytes::from_static(
+                                        b"data: [DONE]\n\n",
+                                    )),
+                                    (input, ended, true, headers, framing),
                                 ));
                             }
+                            if let Some(value) = value {
+                                let mapped = if value.get("error").is_some() {
+                                    Some(value)
+                                } else {
+                                    completions_stream_chunk(&value)
+                                };
+                                if let Some(mapped) = mapped {
+                                    return Some((
+                                        Ok(Bytes::from(format!("data: {mapped}\n\n"))),
+                                        (input, ended, true, headers, framing),
+                                    ));
+                                }
+                            }
+                            continue;
                         }
-                        continue;
-                    }
-                    if ended {
-                        return None;
-                    }
-                    match input.next().await {
-                        Some(Ok(bytes)) => {
-                            if !decoder.push_bounded(&bytes) {
+                        if ended {
+                            let frame = framing.close_frame();
+                            framing.done = true;
+                            return Some((Ok(frame), (input, true, ready, headers, framing)));
+                        }
+                        match input.next().await {
+                            Some(Ok(bytes)) => {
+                                if !framing.push(&bytes) {
+                                    framing.done = true;
+                                    return Some((
+                                        Err(std::io::Error::other(
+                                            StreamPreparationFailure::message(
+                                                http::StatusCode::INTERNAL_SERVER_ERROR,
+                                                "upstream SSE frame exceeds 8 MiB",
+                                                headers.clone(),
+                                                StreamFailureOrigin::ProtocolValidation,
+                                            ),
+                                        )),
+                                        (input, true, ready, headers, framing),
+                                    ));
+                                }
+                            }
+                            Some(Err(error)) => {
+                                framing.done = true;
+                                if !ready {
+                                    return Some((
+                                        Err(std::io::Error::other(error)),
+                                        (input, true, ready, headers, framing),
+                                    ));
+                                }
+                                let value = crate::http::common::error_body(
+                                    http::StatusCode::INTERNAL_SERVER_ERROR,
+                                    &error.to_string(),
+                                    false,
+                                );
                                 return Some((
-                                    Err(std::io::Error::other(StreamPreparationFailure::message(
-                                        http::StatusCode::INTERNAL_SERVER_ERROR,
-                                        "upstream SSE frame exceeds 8 MiB",
-                                        headers.clone(),
-                                        StreamFailureOrigin::ProtocolValidation,
-                                    ))),
-                                    (input, decoder, true, ready, headers),
+                                    Ok(Bytes::from(format!("data: {value}\n\n"))),
+                                    (input, true, ready, headers, framing),
                                 ));
                             }
+                            None => ended = true,
                         }
-                        Some(Err(error)) => {
-                            if !ready {
-                                return Some((
-                                    Err(std::io::Error::other(error)),
-                                    (input, decoder, true, ready, headers),
-                                ));
-                            }
-                            let value = crate::http::common::error_body(
-                                http::StatusCode::INTERNAL_SERVER_ERROR,
-                                &error.to_string(),
-                                false,
-                            );
-                            return Some((
-                                Ok(Bytes::from(format!("data: {value}\n\n"))),
-                                (input, decoder, true, ready, headers),
-                            ));
-                        }
-                        None => ended = true,
                     }
-                }
-            },
-        ));
-        Ok(response)
+                },
+            ));
+            Ok(response)
         })?;
         let response = preparation.bootstrap().await?;
         Ok(super::inference::finalize_response(response, true))

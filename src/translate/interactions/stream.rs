@@ -1,5 +1,5 @@
 // MIT: Interactions streaming event phases from the pinned CLIProxyAPI translators.
-use super::{INTERACTIONS, arr, encode, framed, gemini, response::*, text};
+use super::{INTERACTIONS, encode, framed, gemini, response::*, text};
 use crate::{
     core::{ExecutionError, RequestContext},
     registry::ModelInfo,
@@ -83,6 +83,7 @@ pub struct ResponseState {
     environment: Value,
     block: Option<String>,
     block_index: usize,
+    identities: Option<BTreeMap<String, ToolIdentity>>,
 }
 impl ResponseState {
     pub fn new(source: &str, model: &str) -> Self {
@@ -106,6 +107,7 @@ impl ResponseState {
             environment: Value::Null,
             block: None,
             block_index: 0,
+            identities: None,
         }
     }
     fn event(&mut self, name: &str, mut value: Value) -> Bytes {
@@ -176,6 +178,9 @@ impl ResponseState {
         let mut item = response_item(step)?;
         item["id"] = json!(id);
         item["status"] = json!("completed");
+        if let Some(identities) = &self.identities {
+            restore_item(&mut item, &self.model, identities);
+        }
         if step["type"] == "thought" {
             if item.get("encrypted_content").is_none() {
                 item["encrypted_content"] = json!("");
@@ -190,7 +195,12 @@ impl ResponseState {
             .get(&index)
             .filter(|a| !a.raw.is_empty())
             .map(|a| a.raw.clone())
-            .unwrap_or_else(|| "{}".into())
+            .unwrap_or_else(|| {
+                self.steps
+                    .get(&index)
+                    .map(args)
+                    .unwrap_or_else(|| "{}".into())
+            })
     }
 }
 pub fn translate_response(
@@ -208,7 +218,7 @@ pub fn translate_response(
         return Ok(vec![]);
     }
     let sentinel = data == b"[DONE]";
-    let value = if sentinel {
+    let mut value = if sentinel {
         json!({"event_type":"done"})
     } else {
         match serde_json::from_slice::<Value>(data) {
@@ -216,6 +226,22 @@ pub fn translate_response(
             Err(_) => return Ok(vec![]),
         }
     };
+    if source == "openai" && value["step"]["type"] == "function_call" {
+        let name = super::antigravity_tool_name(model, text(&value["step"]["name"]), false);
+        value["step"]["name"] = json!(name);
+    }
+    if matches!(source, "openai-response" | "openai-responses" | "codex")
+        && state.identities.is_none()
+    {
+        state.identities = Some(tool_identities(
+            if original.is_empty() {
+                &translated
+            } else {
+                &original
+            },
+            model,
+        ));
+    }
     let event = text(&value["event_type"]);
     if source == INTERACTIONS {
         return Ok(if sentinel {
@@ -369,7 +395,11 @@ pub fn translate_response(
         } else {
             None
         };
-        state.start(source, &mut out, Some(response_model.as_deref().unwrap_or(model)));
+        state.start(
+            source,
+            &mut out,
+            Some(response_model.as_deref().unwrap_or(model)),
+        );
     }
     if matches!(event, "response.failed" | "interaction.failed") {
         state.terminal = true;
@@ -601,10 +631,6 @@ pub fn translate_response(
             }
         }
     }
-    // The original request is immutable; restore only client-visible tool identity.
-    if matches!(source, "openai-response" | "openai-responses" | "codex") && !original.is_empty() {
-        restore_identities(&mut out, &original);
-    }
     Ok(out)
 }
 fn responses_event(
@@ -617,110 +643,59 @@ fn responses_event(
     let step = state.steps.get(&index).cloned().unwrap_or(Value::Null);
     let kind = text(&step["type"]);
     let item_id = state.item_ids.get(&index).cloned().unwrap_or_default();
-    match event{
-        "step.start"=>match kind{
-            "model_output"=>{out.push(state.event("response.output_item.added",json!({"output_index":index,"item":{"id":item_id,"type":"message","role":"assistant","status":"in_progress","content":[]}})));out.push(state.event("response.content_part.added",json!({"item_id":item_id,"output_index":index,"content_index":0,"part":{"type":"output_text","text":""}})));},
-            "thought"=>{out.push(state.event("response.output_item.added",json!({"output_index":index,"item":{"id":item_id,"type":"reasoning","status":"in_progress","encrypted_content":"","summary":[]}})));out.push(state.event("response.reasoning_summary_part.added",json!({"item_id":item_id,"output_index":index,"summary_index":0,"part":{"type":"summary_text","text":""}})));},
-            "function_call"=>out.push(state.event("response.output_item.added",json!({"output_index":index,"item":{"id":item_id,"type":"function_call","call_id":if tool_id(&step).is_empty(){&item_id}else{tool_id(&step)},"name":step["name"],"arguments":"","status":"in_progress"}}))),_=>{}
+    let custom = state
+        .identities
+        .as_ref()
+        .and_then(|tools| tools.get(text(&step["name"])))
+        .is_some_and(|identity| identity.custom);
+    match event {
+        "step.start" => match kind {
+            "model_output" => {
+                out.push(state.event("response.output_item.added",json!({"output_index":index,"item":{"id":item_id,"type":"message","role":"assistant","status":"in_progress","content":[]}})));
+                out.push(state.event("response.content_part.added",json!({"item_id":item_id,"output_index":index,"content_index":0,"part":{"type":"output_text","text":""}})));
+            }
+            "thought" => {
+                out.push(state.event("response.output_item.added",json!({"output_index":index,"item":{"id":item_id,"type":"reasoning","status":"in_progress","encrypted_content":"","summary":[]}})));
+                out.push(state.event("response.reasoning_summary_part.added",json!({"item_id":item_id,"output_index":index,"summary_index":0,"part":{"type":"summary_text","text":""}})));
+            }
+            "function_call" => {
+                let mut item = json!({"id":item_id,"type":"function_call","call_id":if tool_id(&step).is_empty(){&item_id}else{tool_id(&step)},"name":step["name"],"arguments":"","status":"in_progress"});
+                if let Some(identities) = &state.identities {
+                    restore_item(&mut item, &state.model, identities);
+                }
+                out.push(state.event(
+                    "response.output_item.added",
+                    json!({"output_index":index,"item":item}),
+                ));
+            }
+            _ => {}
         },
-        "step.delta"=>{let delta=&value["delta"];match text(&delta["type"]){
+        "step.delta" => {
+            let delta = &value["delta"];
+            match text(&delta["type"]){
             "thought_signature"=>{},
             "thought_summary"=>out.push(state.event("response.reasoning_summary_text.delta",json!({"item_id":item_id,"output_index":index,"summary_index":0,"delta":delta.get("text").or_else(||delta.pointer("/content/text")).cloned().unwrap_or(json!(""))}))),
-            "arguments_delta"=>out.push(state.event("response.function_call_arguments.delta",json!({"item_id":item_id,"output_index":index,"delta":delta["arguments"]}))),
+            "arguments_delta" if !custom => out.push(state.event("response.function_call_arguments.delta",json!({"item_id":item_id,"output_index":index,"delta":delta["arguments"]}))),
+            "arguments_delta" => {},
             _=>out.push(state.event("response.output_text.delta",json!({"item_id":item_id,"output_index":index,"content_index":0,"delta":delta.get("text").cloned().unwrap_or(json!(""))}))),
-        }},
-        "step.stop"=>{
-            let content=texts(&step["content"]).concat();
+        }
+        }
+        "step.stop" => {
+            let content = texts(&step["content"]).concat();
             match kind{
                 "model_output"=>{out.push(state.event("response.output_text.done",json!({"item_id":item_id,"output_index":index,"content_index":0,"text":content,"logprobs":[]})));out.push(state.event("response.content_part.done",json!({"item_id":item_id,"output_index":index,"content_index":0,"part":{"type":"output_text","text":content}})));},
                 "thought"=>{out.push(state.event("response.reasoning_summary_text.done",json!({"item_id":item_id,"output_index":index,"summary_index":0,"text":content})));out.push(state.event("response.reasoning_summary_part.done",json!({"item_id":item_id,"output_index":index,"summary_index":0,"part":{"type":"summary_text","text":content}})));},
+                "function_call" if custom => out.push(state.event("response.custom_tool_call_input.done",json!({"item_id":item_id,"output_index":index,"input":custom_input(&state.argument_string(index))}))),
                 "function_call"=>out.push(state.event("response.function_call_arguments.done",json!({"item_id":item_id,"output_index":index,"arguments":state.argument_string(index)}))),_=>{}
             }
-            if let Some(item)=state.completed_item(index){out.push(state.event("response.output_item.done",json!({"output_index":index,"item":item})));}
-        },_=>{}
+            if let Some(item) = state.completed_item(index) {
+                out.push(state.event(
+                    "response.output_item.done",
+                    json!({"output_index":index,"item":item}),
+                ));
+            }
+        }
+        _ => {}
     }
     Ok(())
-}
-fn restore_identities(frames: &mut [Bytes], original: &[u8]) {
-    let Ok(request) = serde_json::from_slice::<Value>(original) else {
-        return;
-    };
-    let mut tools = BTreeMap::new();
-    fn collect<'a>(
-        values: &'a Value,
-        namespace: &'a str,
-        out: &mut BTreeMap<String, (&'a str, &'a str, bool)>,
-    ) {
-        for tool in arr(values) {
-            if tool["type"] == "namespace" {
-                collect(
-                    tool.get("tools")
-                        .or_else(|| tool.get("children"))
-                        .unwrap_or(&Value::Null),
-                    text(&tool["name"]),
-                    out,
-                );
-            } else {
-                let name = text(&tool["name"]);
-                if !name.is_empty() {
-                    let key = if namespace.is_empty() || name.starts_with("mcp__") {
-                        name.into()
-                    } else {
-                        format!("{namespace}__{name}")
-                    };
-                    out.entry(key)
-                        .or_insert((name, namespace, tool["type"] == "custom"));
-                }
-            }
-        }
-    }
-    collect(&request["tools"], "", &mut tools);
-    fn restore(value: &mut Value, tools: &BTreeMap<String, (&str, &str, bool)>) {
-        match value {
-            Value::Array(a) => {
-                for v in a {
-                    restore(v, tools)
-                }
-            }
-            Value::Object(o) => {
-                for v in o.values_mut() {
-                    restore(v, tools);
-                }
-                if o.get("type").is_some_and(|v| v == "function_call") {
-                    if let Some((name, ns, custom)) = o
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .and_then(|name| tools.get(name))
-                        .copied()
-                    {
-                        o.insert("name".into(), json!(name));
-                        if !ns.is_empty() {
-                            o.insert("namespace".into(), json!(ns));
-                        }
-                        if custom {
-                            o.insert("type".into(), json!("custom_tool_call"));
-                            if let Some(args) = o.remove("arguments") {
-                                let raw = args.as_str().unwrap_or("{}");
-                                let input = serde_json::from_str::<Value>(raw)
-                                    .ok()
-                                    .and_then(|v| {
-                                        v.get("input").and_then(Value::as_str).map(str::to_owned)
-                                    })
-                                    .unwrap_or_else(|| raw.into());
-                                o.insert("input".into(), json!(input));
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    for frame in frames {
-        let data = gemini::event_data(frame);
-        if let Ok(mut value) = serde_json::from_slice::<Value>(data) {
-            restore(&mut value, &tools);
-            *frame = framed(text(&value["type"]), &value);
-        }
-    }
 }

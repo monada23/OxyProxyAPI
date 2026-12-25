@@ -3,7 +3,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -512,11 +515,34 @@ pub fn model_group(model: &str) -> &str {
         model
     }
 }
-#[derive(Default)]
 pub struct SignatureCache {
     entries: Mutex<HashMap<(Arc<str>, String, [u8; 8]), (Arc<str>, Instant)>>,
+    ttl_seconds: AtomicU64,
+}
+impl Default for SignatureCache {
+    fn default() -> Self {
+        Self {
+            entries: Mutex::default(),
+            ttl_seconds: AtomicU64::new(SIGNATURE_TTL.as_secs()),
+        }
+    }
 }
 impl SignatureCache {
+    pub fn set_ttl(&self, ttl: Duration) {
+        self.ttl_seconds.store(
+            if ttl.is_zero() {
+                SIGNATURE_TTL.as_secs()
+            } else {
+                ttl.as_secs().max(1)
+            },
+            Ordering::Relaxed,
+        );
+    }
+
+    pub fn ttl(&self) -> Duration {
+        Duration::from_secs(self.ttl_seconds.load(Ordering::Relaxed))
+    }
+
     pub fn put(
         &self,
         scope: Arc<str>,
@@ -530,7 +556,8 @@ impl SignatureCache {
         }
         let key = (scope, model_group(model).to_owned(), text_hash(text));
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        entries.retain(|_, (_, time)| now.saturating_duration_since(*time) <= SIGNATURE_TTL);
+        let ttl = self.ttl();
+        entries.retain(|_, (_, time)| now.saturating_duration_since(*time) <= ttl);
         entries.insert(key, (signature, now));
         true
     }
@@ -549,7 +576,7 @@ impl SignatureCache {
             text_hash(text),
         );
         if let Some((signature, time)) = entries.get_mut(&key) {
-            if now.saturating_duration_since(*time) <= SIGNATURE_TTL {
+            if now.saturating_duration_since(*time) <= self.ttl() {
                 *time = now;
                 return Some(signature.clone());
             }
@@ -586,6 +613,44 @@ fn text_hash(text: &str) -> [u8; 8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn configured_ttl_expires_existing_entries_and_renews_sliding_access() {
+        let cache = SignatureCache::default();
+        let now = Instant::now();
+        let signature: Arc<str> = Arc::from("E".repeat(60));
+        cache.put(
+            Arc::from("scope"),
+            "claude",
+            "shortened",
+            signature.clone(),
+            now,
+        );
+        cache.put(Arc::from("scope"), "claude", "sliding", signature, now);
+        cache.set_ttl(Duration::from_secs(2));
+        assert!(
+            cache
+                .get("scope", "claude", "shortened", now + Duration::from_secs(3))
+                .is_none()
+        );
+        assert!(
+            cache
+                .get("scope", "claude", "sliding", now + Duration::from_secs(1))
+                .is_some()
+        );
+        assert!(
+            cache
+                .get("scope", "claude", "sliding", now + Duration::from_secs(3))
+                .is_some()
+        );
+        assert!(
+            cache
+                .get("scope", "claude", "sliding", now + Duration::from_secs(6))
+                .is_none()
+        );
+        cache.set_ttl(Duration::ZERO);
+        assert_eq!(cache.ttl(), SIGNATURE_TTL);
+    }
+
     #[test]
     fn opaque_envelopes_keep_layers_and_scope() {
         let channel = [8, 12, 42, 1, 1];

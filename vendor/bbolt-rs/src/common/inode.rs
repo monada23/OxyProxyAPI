@@ -1,13 +1,12 @@
+use crate::common::PgId;
 use crate::common::memory::{CodSlice, PhantomUnsend};
+use crate::common::page::tree::TreePage;
 use crate::common::page::tree::branch::{BranchElementRef, MappedBranchPage};
 use crate::common::page::tree::leaf::{LeafElementRef, MappedLeafPage};
-use crate::common::page::tree::TreePage;
 use crate::common::page::{CoerciblePage, RefPage};
-use crate::common::PgId;
-use bumpalo::collections::Vec as BVec;
 use bumpalo::Bump;
+use bumpalo::collections::Vec as BVec;
 use std::marker::PhantomData;
-use std::ops::Deref;
 
 #[derive(Debug, Clone)]
 pub struct INode<'tx> {

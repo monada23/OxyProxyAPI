@@ -46,7 +46,9 @@ impl StreamPreparationFailure {
             ExecutionError {
                 status,
                 message: message.into(),
-                body: Bytes::from(crate::http::common::error_body(status, message, false).to_string()),
+                body: Bytes::from(
+                    crate::http::common::error_body(status, message, false).to_string(),
+                ),
                 headers,
                 retry_after: None,
                 request_scoped: true,
@@ -55,6 +57,8 @@ impl StreamPreparationFailure {
                 transient_rate_limit: false,
                 accepted: false,
                 replay: Default::default(),
+                home_request_retry: None,
+                home_scheduler_rejected: false,
             },
             origin,
         )
@@ -92,6 +96,7 @@ pub struct AttemptStreamPreparation {
     base_headers: HeaderMap,
     protocol_headers: HeaderMap,
     interception: Option<Arc<Mutex<StreamInterception>>>,
+    delivery_mapped: bool,
     eager_header_init: bool,
     passthrough_headers: bool,
 }
@@ -123,7 +128,8 @@ impl AttemptStreamPreparation {
         });
         if let Some(state) = &interception {
             let input = std::mem::replace(&mut response.body, Body::empty());
-            response.body = intercepted_body(input, state.clone(), cancel.clone(), base_headers.clone());
+            response.body =
+                intercepted_body(input, state.clone(), cancel.clone(), base_headers.clone());
         }
         Self {
             response,
@@ -132,6 +138,7 @@ impl AttemptStreamPreparation {
             base_headers,
             protocol_headers: HeaderMap::new(),
             interception,
+            delivery_mapped: false,
             eager_header_init,
             passthrough_headers,
         }
@@ -145,6 +152,7 @@ impl AttemptStreamPreparation {
             cancel: CancellationToken::new(),
             protocol_headers: HeaderMap::new(),
             interception: None,
+            delivery_mapped: false,
             eager_header_init: false,
             passthrough_headers: true,
         }
@@ -155,10 +163,27 @@ impl AttemptStreamPreparation {
     }
 
     pub fn map_response(
-        mut self,
+        self,
         present: impl FnOnce(ExecutionResponse) -> Result<ExecutionResponse, StreamPreparationFailure>,
     ) -> Result<Self, StreamPreparationFailure> {
-        self.response = present(self.response)?;
+        self.map_response_with_delivery(|mut response, state| {
+            if let Some(state) = state {
+                response.body = record_delivered(response.body, state);
+            }
+            present(response)
+        })
+    }
+
+    /// Responses validates payloads before acknowledging delivery to its framer.
+    pub(crate) fn map_response_with_delivery(
+        mut self,
+        present: impl FnOnce(
+            ExecutionResponse,
+            Option<Arc<Mutex<StreamInterception>>>,
+        ) -> Result<ExecutionResponse, StreamPreparationFailure>,
+    ) -> Result<Self, StreamPreparationFailure> {
+        self.response = present(self.response, self.interception.clone())?;
+        self.delivery_mapped = true;
         for name in [
             header::CONTENT_TYPE,
             header::CACHE_CONTROL,
@@ -192,13 +217,14 @@ impl AttemptStreamPreparation {
             });
         }
         let mut response = self.response;
-        let body = std::mem::replace(&mut response.body, Body::empty());
-        response.body = if let Some(state) = &self.interception {
-            Body::from_stream(record_delivered(body.into_data_stream(), state.clone()))
+        let mut input = if !self.delivery_mapped
+            && let Some(state) = &self.interception
+        {
+            record_delivered(response.body, state.clone())
         } else {
-            body
-        };
-        let mut input = response.body.into_data_stream();
+            response.body
+        }
+        .into_data_stream();
         let first = loop {
             let chunk = tokio::select! {
                 biased;
@@ -217,7 +243,7 @@ impl AttemptStreamPreparation {
                 Some(headers) => headers,
                 None => crate::http::common::downstream_headers_after_interceptors(
                     &self.base_headers,
-                    state.lock().await.headers(),
+                    state.lock().await.delivery_headers(),
                     self.passthrough_headers,
                 ),
             };
@@ -282,7 +308,10 @@ fn intercepted_body(
                     Some(Err(error)) => {
                         ended = true;
                         let failure = body_failure(&error, &headers);
-                        return Some((Err(io::Error::other(failure)), (input, state, cancel, headers, ended)));
+                        return Some((
+                            Err(io::Error::other(failure)),
+                            (input, state, cancel, headers, ended),
+                        ));
                     }
                     None => {
                         tokio::select! {
@@ -301,28 +330,16 @@ fn intercepted_body(
     ))
 }
 
-fn record_delivered<S>(
-    input: S,
-    state: Arc<Mutex<StreamInterception>>,
-) -> impl futures_util::Stream<Item = Result<Bytes, axum::Error>>
-where
-    S: futures_util::Stream<Item = Result<Bytes, axum::Error>> + Unpin,
-{
-    stream::unfold((input, state, None::<Bytes>), |(mut input, state, mut pending)| async move {
-        if let Some(chunk) = pending.take() {
-            state.lock().await.record_delivered(chunk);
-        }
-        match input.next().await {
-            Some(Ok(bytes)) => {
-                if !bytes.is_empty() {
-                    pending = Some(bytes.clone());
-                }
-                Some((Ok(bytes), (input, state, pending)))
+fn record_delivered(body: Body, state: Arc<Mutex<StreamInterception>>) -> Body {
+    Body::from_stream(body.into_data_stream().then(move |chunk| {
+        let state = state.clone();
+        async move {
+            if let Ok(bytes) = &chunk {
+                state.lock().await.record_delivered(bytes.clone());
             }
-            Some(Err(error)) => Some((Err(error), (input, state, pending))),
-            None => None,
+            chunk
         }
-    })
+    }))
 }
 
 fn cancellation_failure(headers: &HeaderMap) -> StreamPreparationFailure {
@@ -343,22 +360,71 @@ fn body_failure(error: &axum::Error, headers: &HeaderMap) -> StreamPreparationFa
         if let Some(detail) = source.downcast_ref::<crate::plugin::stream::StreamError>() {
             break Some(detail);
         }
-        let Some(next) = source.downcast_ref::<io::Error>()
+        let Some(next) = source
+            .downcast_ref::<io::Error>()
             .and_then(io::Error::get_ref)
             .map(|error| error as &(dyn Error + 'static))
-            .or_else(|| source.source()) else { break None; };
+            .or_else(|| source.source())
+        else {
+            break None;
+        };
         source = next;
     };
-    let status = detail
-        .and_then(|detail| StatusCode::from_u16(detail.http_status).ok())
-        .filter(|status| status.is_client_error() || status.is_server_error())
-        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let message = detail.map(|detail| detail.message.clone()).unwrap_or_else(|| error.to_string());
-    let mut failure = StreamPreparationFailure::message(
-        status, &message, headers.clone(), StreamFailureOrigin::ExecutorChunk,
-    );
-    failure.error.retry_after = detail.and_then(|detail| detail.retry_after_seconds)
-        .map(std::time::Duration::from_secs);
-    failure
+    if let Some(detail) = detail {
+        let mut error = crate::plugin::executor::execution_error(crate::plugin::PluginError::Rpc(
+            crate::plugin::RpcError {
+                code: detail.code.clone(),
+                message: detail.message.clone(),
+                retryable: detail.retryable,
+                http_status: detail.http_status,
+                retry_after_seconds: detail.retry_after_seconds,
+                credential_scoped: detail.credential_scoped,
+            },
+        ));
+        error.headers = headers.clone();
+        return StreamPreparationFailure::new(error, StreamFailureOrigin::ExecutorChunk);
+    }
+    StreamPreparationFailure::message(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &error.to_string(),
+        headers.clone(),
+        StreamFailureOrigin::ExecutorChunk,
+    )
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::stream::StreamError;
+
+    #[test]
+    fn plugin_stream_bootstrap_preserves_retry_classification() {
+        for (code, status, scoped, credential_scoped, transient, truncated) in [
+            ("credential_quota", 429, false, true, false, false),
+            ("transient_rate_limit", 429, false, false, true, false),
+            ("transient_rate_limit", 429, true, true, false, false),
+            ("stream_truncated", 502, false, false, false, true),
+        ] {
+            let failure = body_failure(
+                &axum::Error::new(io::Error::other(StreamError {
+                    code: code.into(),
+                    message: "plugin stream failed".into(),
+                    http_status: status,
+                    retryable: true,
+                    retry_after_seconds: Some(3),
+                    credential_scoped: scoped,
+                })),
+                &HeaderMap::new(),
+            );
+            assert_eq!(failure.origin, StreamFailureOrigin::ExecutorChunk);
+            assert_eq!(failure.error.status, status);
+            assert_eq!(failure.error.credential_scoped, credential_scoped);
+            assert_eq!(failure.error.transient_rate_limit, transient);
+            assert_eq!(failure.error.stream_truncated, truncated);
+            assert_eq!(failure.error.request_scoped, truncated);
+            assert_eq!(failure.error.retry_after, Some(std::time::Duration::from_secs(3)));
+            let wire: serde_json::Value = serde_json::from_slice(&failure.error.body).unwrap();
+            assert_eq!(wire["error"]["code"], code);
+        }
+    }
+}

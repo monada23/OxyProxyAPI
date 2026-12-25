@@ -4,11 +4,27 @@ pub(crate) use file::serve_file;
 use axum::{body::Body, extract::Request, middleware::Next, response::Response};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::{Value, json};
-use std::{collections::HashSet, net::IpAddr, sync::Arc};
+use std::{borrow::Cow, collections::HashSet, net::IpAddr, sync::Arc};
 
 pub const EXPOSED_HEADERS: &str = "X-CPA-TRACE-ID, X-CPA-VERSION, X-CPA-COMMIT, X-CPA-BUILD-DATE, X-CPA-SUPPORT-PLUGIN, X-CPA-SERVER-ID, X-CPA-HOME-VERSION, X-CPA-HOME-BUILD-DATE, X-SERVER-VERSION, X-SERVER-BUILD-DATE, Location, Retry-After, ETag, X-Request-Id, OpenAI-Request-Id";
 const ALLOWED_HEADERS: &str =
     "Authorization, Content-Type, X-Api-Key, X-Goog-Api-Key, Anthropic-Version, Anthropic-Beta";
+
+pub(crate) fn is_codex_client_user_agent(user_agent: &str) -> bool {
+    let user_agent = user_agent.trim().to_lowercase();
+    [
+        "codex-desktop",
+        "codex desktop",
+        "codex-rs",
+        "codex_cli_rs",
+        "codex-tui",
+        "codex_exec",
+        "codex-acp",
+        "codex_acp",
+    ]
+    .iter()
+    .any(|marker| user_agent.contains(marker))
+}
 
 pub async fn cors(request: Request, next: Next) -> Response {
     let mut allowed = ALLOWED_HEADERS.to_owned();
@@ -180,7 +196,6 @@ pub fn downstream_headers_after_interceptors(
     if passthrough {
         return current;
     }
-    let base = filtered_upstream_headers(base);
     let mut changed = HeaderMap::new();
     for name in current.keys() {
         if base.get_all(name).iter().eq(current.get_all(name).iter()) {
@@ -196,7 +211,7 @@ pub fn downstream_headers_after_interceptors(
 pub fn authentication_candidates(
     headers: &HeaderMap,
     query: Option<&str>,
-) -> Vec<(String, &'static str)> {
+) -> Vec<(Vec<u8>, &'static str)> {
     let authorization = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -224,24 +239,54 @@ pub fn authentication_candidates(
         ),
     ] {
         if !value.is_empty() {
-            candidates.push((value.to_owned(), name));
+            candidates.push((value.as_bytes().to_vec(), name));
         }
     }
     let mut query_key = None;
     let mut query_auth = None;
-    for (name, value) in url::form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
+    for pair in query.unwrap_or("").split('&') {
+        if pair.contains(';') {
+            continue;
+        }
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let Some(name) = decode_auth_query_component(name) else {
+            continue;
+        };
         match name.as_ref() {
-            "key" if query_key.is_none() => query_key = Some(value.into_owned()),
-            "auth_token" if query_auth.is_none() => query_auth = Some(value.into_owned()),
+            b"key" if query_key.is_none() => query_key = decode_auth_query_component(value),
+            b"auth_token" if query_auth.is_none() => {
+                query_auth = decode_auth_query_component(value)
+            }
             _ => {}
         }
     }
     for (value, source) in [(query_key, "query-key"), (query_auth, "query-auth-token")] {
         if let Some(value) = value.filter(|s| !s.is_empty()) {
-            candidates.push((value, source));
+            candidates.push((value.into_owned(), source));
         }
     }
     candidates
+}
+
+fn decode_auth_query_component(value: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+    let Some(start) = value.bytes().position(|byte| matches!(byte, b'+' | b'%')) else {
+        return Some(std::borrow::Cow::Borrowed(value.as_bytes()));
+    };
+    let mut decoded = Vec::with_capacity(value.len());
+    decoded.extend_from_slice(&value.as_bytes()[..start]);
+    let mut bytes = value.as_bytes()[start..].iter().copied();
+    while let Some(byte) = bytes.next() {
+        decoded.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let high = (bytes.next()? as char).to_digit(16)?;
+                let low = (bytes.next()? as char).to_digit(16)?;
+                ((high << 4) | low) as u8
+            }
+            _ => byte,
+        });
+    }
+    Some(std::borrow::Cow::Owned(decoded))
 }
 
 pub fn write_upstream_headers(destination: &mut HeaderMap, source: &HeaderMap) {
@@ -304,69 +349,123 @@ fn trusted_proxy(peer: IpAddr, entries: &[String]) -> bool {
         let Ok(prefix) = prefix.parse::<u8>() else {
             return false;
         };
-        let address = canonical_ip(address);
         match (address, peer) {
             (IpAddr::V4(network), IpAddr::V4(peer)) if prefix <= 32 => {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u32::MAX << (32 - prefix)
-                };
+                let mask = u32::MAX.checked_shl(u32::from(32 - prefix)).unwrap_or(0);
                 u32::from(network) & mask == u32::from(peer) & mask
             }
-            (IpAddr::V6(network), IpAddr::V6(peer)) if prefix <= 128 => {
-                let mask = if prefix == 0 {
-                    0
-                } else {
-                    u128::MAX << (128 - prefix)
-                };
-                u128::from(network) & mask == u128::from(peer) & mask
+            (IpAddr::V6(network), peer) if prefix <= 128 => {
+                let mask = u128::MAX.checked_shl(u32::from(128 - prefix)).unwrap_or(0);
+                let network = std::net::Ipv6Addr::from(u128::from(network) & mask);
+                match (canonical_ip(IpAddr::V6(network)), peer) {
+                    (IpAddr::V4(network), IpAddr::V4(peer)) => {
+                        u32::from(network) == u32::from(peer) & mask as u32
+                    }
+                    (IpAddr::V6(network), IpAddr::V6(peer)) => {
+                        u128::from(network) == u128::from(peer) & mask
+                    }
+                    _ => false,
+                }
             }
             _ => false,
         }
     })
 }
 
-pub(crate) fn resolve_client_ip(
+pub(crate) fn resolve_client_ip<'a>(
     direct: Option<IpAddr>,
-    headers: &HeaderMap,
+    headers: &'a HeaderMap,
     entries: &[String],
-) -> Option<IpAddr> {
+) -> Option<Cow<'a, str>> {
     let direct = canonical_ip(direct?);
-    if !trusted_proxy(direct, entries) {
-        return Some(direct);
-    }
-    if let Some(forwarded) = headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-    {
-        if let Ok(mut addresses) = forwarded
-            .split(',')
-            .map(|item| item.trim().parse::<IpAddr>().map(canonical_ip))
-            .collect::<Result<Vec<_>, _>>()
-        {
-            if !addresses.is_empty() {
-                addresses.push(direct);
-                while addresses.len() > 1
-                    && trusted_proxy(*addresses.last().expect("nonempty chain"), entries)
-                {
-                    addresses.pop();
+    if trusted_proxy(direct, entries) {
+        for name in ["x-forwarded-for", "x-real-ip"] {
+            let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) else {
+                continue;
+            };
+            let mut hops = value.rsplit(',').peekable();
+            while let Some(hop) = hops.next() {
+                let text = hop.trim();
+                let Ok(address) = text.parse::<IpAddr>() else {
+                    break;
+                };
+                if hops.peek().is_none() || !trusted_proxy(canonical_ip(address), entries) {
+                    return Some(Cow::Borrowed(text));
                 }
-                return addresses.last().copied();
             }
         }
     }
-    headers
-        .get("x-real-ip")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse().ok())
-        .map(canonical_ip)
-        .or(Some(direct))
+    Some(Cow::Owned(direct.to_string()))
 }
 
 #[cfg(test)]
-mod client_ip_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn auth_candidates_keep_valid_query_pairs_and_first_values() {
+        for query in [
+            "key=%&key=valid&auth_token=token",
+            "key=%2&key=valid&auth_token=token",
+            "key=%GG&key=valid&auth_token=token",
+            "k%ey=ignored&key=valid&auth_token=token",
+            "key=ignored;value&key=valid&auth_token=token",
+            "key;ignored=ignored&key=valid&auth_token=token",
+            "key=valid&auth_token=%GG&auth_token=token",
+            "key=valid&key=ignored&auth_token=token&auth_token=ignored",
+        ] {
+            assert_eq!(
+                authentication_candidates(&HeaderMap::new(), Some(query)),
+                vec![
+                    (b"valid".to_vec(), "query-key"),
+                    (b"token".to_vec(), "query-auth-token"),
+                ],
+                "{query}"
+            );
+        }
+        assert_eq!(
+            authentication_candidates(&HeaderMap::new(), Some("key&key=ignored&auth_token=token")),
+            vec![(b"token".to_vec(), "query-auth-token")]
+        );
+        assert_eq!(
+            authentication_candidates(
+                &HeaderMap::new(),
+                Some("key=%FF&key=valid&auth_token=%FE&auth_token=token"),
+            ),
+            vec![(vec![0xff], "query-key"), (vec![0xfe], "query-auth-token")]
+        );
+    }
+
+    #[test]
+    fn auth_candidates_decode_query_components_in_existing_source_order() {
+        let headers = HeaderMap::from_iter([
+            (
+                HeaderName::from_static("authorization"),
+                HeaderValue::from_static("Bearer bearer"),
+            ),
+            (
+                HeaderName::from_static("x-goog-api-key"),
+                HeaderValue::from_static("google"),
+            ),
+            (
+                HeaderName::from_static("x-api-key"),
+                HeaderValue::from_static("api"),
+            ),
+        ]);
+        assert_eq!(
+            authentication_candidates(
+                &headers,
+                Some("auth%5Ftoken=token%3Dvalue&k%65y=query+key%2B%3B%E2%9C%93")
+            ),
+            vec![
+                (b"bearer".to_vec(), "authorization"),
+                (b"google".to_vec(), "x-goog-api-key"),
+                (b"api".to_vec(), "x-api-key"),
+                ("query key+;✓".as_bytes().to_vec(), "query-key"),
+                (b"token=value".to_vec(), "query-auth-token"),
+            ]
+        );
+    }
 
     #[test]
     fn trusted_chain_ignores_invalid_entries_and_freezes_startup_config() {
@@ -384,16 +483,67 @@ mod client_ip_tests {
             ),
         ]);
         assert_eq!(
-            resolve_client_ip(Some("10.0.0.1".parse().unwrap()), &headers, &frozen.0),
-            Some("203.0.113.2".parse().unwrap())
+            resolve_client_ip(Some("10.0.0.1".parse().unwrap()), &headers, &frozen.0).as_deref(),
+            Some("203.0.113.2")
         );
         assert_eq!(
-            resolve_client_ip(Some("203.0.113.5".parse().unwrap()), &headers, &frozen.0),
-            Some("203.0.113.5".parse().unwrap())
+            resolve_client_ip(Some("203.0.113.5".parse().unwrap()), &headers, &frozen.0).as_deref(),
+            Some("203.0.113.5")
         );
         assert_eq!(
-            resolve_client_ip(Some("10.0.0.1".parse().unwrap()), &headers, &[]),
-            Some("10.0.0.1".parse().unwrap())
+            resolve_client_ip(Some("10.0.0.1".parse().unwrap()), &headers, &[]).as_deref(),
+            Some("10.0.0.1")
         );
+    }
+
+    #[test]
+    fn forwarded_headers_follow_gin_hop_order_and_preserve_selected_text() {
+        let proxies = vec!["10.0.0.0/8".into()];
+        for (forwarded, real, expected) in [
+            ("garbage, 203.0.113.7, 10.0.0.2", "127.0.0.1", "203.0.113.7"),
+            (
+                "203.0.113.7, garbage, 10.0.0.2",
+                "198.51.100.9, 10.0.0.2",
+                "198.51.100.9",
+            ),
+            ("", "198.51.100.9, 10.0.0.2", "198.51.100.9"),
+            (
+                " 2001:0DB8:0:0:0:0:0:1 , 10.0.0.2",
+                "",
+                "2001:0DB8:0:0:0:0:0:1",
+            ),
+            (" ::ffff:192.0.2.1 , 10.0.0.2", "", "::ffff:192.0.2.1"),
+        ] {
+            let headers = HeaderMap::from_iter([
+                (
+                    HeaderName::from_static("x-forwarded-for"),
+                    forwarded.parse().unwrap(),
+                ),
+                (HeaderName::from_static("x-real-ip"), real.parse().unwrap()),
+            ]);
+            assert_eq!(
+                resolve_client_ip(Some("10.0.0.1".parse().unwrap()), &headers, &proxies).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn mapped_proxy_networks_retain_the_original_mask_width() {
+        for (network, peer, trusted) in [
+            ("::ffff:10.0.0.0/120", "10.0.0.1", true),
+            ("::ffff:10.0.0.0/120", "10.0.1.1", false),
+            ("::ffff:10.0.0.1/128", "10.0.0.1", true),
+            ("::ffff:10.0.0.1/128", "10.0.0.2", false),
+            ("::ffff:10.0.0.0/95", "10.0.0.1", false),
+            ("::ffff:10.0.0.0/8", "10.0.0.1", false),
+            ("::ffff:10.0.0.0/95", "::fffe:1:1", true),
+        ] {
+            assert_eq!(
+                trusted_proxy(peer.parse().unwrap(), &[network.into()]),
+                trusted,
+                "{network} contains {peer}"
+            );
+        }
     }
 }

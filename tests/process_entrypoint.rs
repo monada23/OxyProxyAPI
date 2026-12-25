@@ -1,7 +1,10 @@
 use oxyproxy_api::{
     config::Config,
     runtime::{
-        backends::BackendConfig,
+        backends::{
+            BackendConfig,
+            git::{GitConfig, GitStore},
+        },
         cli::CliOptions,
         process::{argv_enables_bool, bootstrap_config_path, management_base_url},
     },
@@ -29,6 +32,8 @@ fn binary() -> Command {
         "MANAGEMENT_PASSWORD",
         "PROCESS_FIXTURE_NATIVE_ENV",
         "PROCESS_FIXTURE_DOTENV",
+        "PROCESS_FIXTURE_REQUEST",
+        "PROCESS_FIXTURE_EXIT_CODE",
     ] {
         command.env_remove(key);
     }
@@ -129,6 +134,38 @@ impl Running {
             std::thread::yield_now();
         }
     }
+    fn wait_output(mut self) -> std::process::Output {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child did not finish its CLI command"
+            );
+            std::thread::yield_now();
+        };
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        self.0
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_end(&mut stdout)
+            .unwrap();
+        self.0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_end(&mut stderr)
+            .unwrap();
+        std::process::Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
 }
 #[cfg(unix)]
 impl Drop for Running {
@@ -183,6 +220,7 @@ fn cloud_standby_is_signal_only_and_does_not_watch_new_config() {
 #[test]
 fn actual_server_health_management_and_sigterm_allow_restart() {
     let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir(directory.path().join("config.example.yaml")).unwrap();
     let plugins = compile_native(directory.path());
     let events = directory.path().join("events");
     let port = TcpListener::bind("127.0.0.1:0")
@@ -196,6 +234,7 @@ fn actual_server_health_management_and_sigterm_allow_restart() {
     for _ in 0..2 {
         let mut child = Running(
             binary()
+                .args(["-password", "process-password"])
                 .current_dir(directory.path())
                 .env("PROCESS_FIXTURE_LOG", &events)
                 .env("PROCESS_FIXTURE_NATIVE_ENV", "external")
@@ -248,6 +287,15 @@ fn actual_server_health_management_and_sigterm_allow_restart() {
         let mut response = String::new();
         socket.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let mut keep_alive = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        keep_alive
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        keep_alive.write_all(b"GET /keep-alive HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer process-password\r\nConnection: close\r\n\r\n").unwrap();
+        let mut response = String::new();
+        keep_alive.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(response.contains("{\"status\":\"ok\"}"), "{response}");
         let mut panel = TcpStream::connect(("127.0.0.1", port)).unwrap();
         panel
             .set_read_timeout(Some(Duration::from_secs(2)))
@@ -266,12 +314,11 @@ fn actual_server_health_management_and_sigterm_allow_restart() {
         drop(rebound);
     }
     let events = std::fs::read_to_string(events).unwrap();
-    assert_eq!(
-        events
-            .lines()
-            .filter(|line| *line == "listener-closed")
-            .count(),
-        2
+    assert_eq!(events.lines().filter(|line| *line == "shutdown").count(), 2);
+    assert!(!events.contains("listener-still-open"), "{events}");
+    assert!(
+        !events.contains("plugin.quiesce") && !events.contains("plugin.shutdown"),
+        "{events}"
     );
 }
 
@@ -317,7 +364,18 @@ fn native_bootstrap_flags_run_before_builtin_and_shutdown_once() {
         String::from_utf8_lossy(&output.stderr),
         std::fs::read_to_string(&log).unwrap_or_default()
     );
-    assert!(output.stdout.ends_with(b"native\0out"));
+    // Application logs share stdout and may arrive while plugin shutdown drains tasks.
+    let native_output = b"native\0out";
+    assert_eq!(
+        output
+            .stdout
+            .windows(native_output.len())
+            .filter(|bytes| *bytes == native_output)
+            .count(),
+        1,
+        "stdout: {:?}",
+        output.stdout
+    );
     callback.join().unwrap();
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("auth/native.json")).unwrap())
@@ -325,8 +383,273 @@ fn native_bootstrap_flags_run_before_builtin_and_shutdown_once() {
     assert_eq!(saved["access_token"], "fixture");
     assert_eq!(
         std::fs::read_to_string(log).unwrap(),
-        "init\nregister\ngetenv\ndotenv\nauth\nhttp\nflags\nexecute\nsave\nplugin.quiesce\nplugin.shutdown\nshutdown\n"
+        "init\nregister\ngetenv\ndotenv\nauth\nhttp\nflags\nexecute\nsave\nshutdown\n"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn authoritative_config_selects_builtin_or_accepted_plugin_command() {
+    for (case, enabled, selected) in [
+        ("host-disabled", false, true),
+        ("plugin-disabled", true, false),
+        ("changed-config", true, true),
+        ("replacement", true, true),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let plugins = compile_native(directory.path());
+        let replacement = directory.path().join("replacement");
+        std::fs::create_dir(&replacement).unwrap();
+        let replacement_plugins = if case == "replacement" {
+            compile_native(&replacement)
+        } else {
+            plugins.clone()
+        };
+        let command_accepted = enabled && selected && case != "replacement";
+        let bootstrap = directory.path().join("bootstrap.yaml");
+        std::fs::write(
+            &bootstrap,
+            format!(
+                "port: 8317\nauth-dir: {}\nplugins:\n  enabled: true\n  dir: {}\n  configs:\n    process-fixture:\n      enabled: true\n",
+                directory.path().join("bootstrap-auth").display(),
+                plugins.display(),
+            ),
+        )
+        .unwrap();
+        let remote = directory.path().join("remote.git");
+        git2::Repository::init_bare(&remote).unwrap();
+        let store = GitStore::open(GitConfig {
+            url: remote.to_string_lossy().into_owned(),
+            username: String::new(),
+            token: String::new(),
+            branch: "main".into(),
+            local_path: directory.path().join("seed"),
+        })
+        .unwrap();
+        store
+            .save_config(
+                format!(
+                    "port: 8317\noauth-model-alias:\n  claude:\n    - name: native-model\n      alias: public-model\nplugins:\n  enabled: {enabled}\n  dir: {}\n  configs:\n    process-fixture:\n      enabled: {selected}\n      accepted: true\n",
+                    replacement_plugins.display(),
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        drop(store);
+        let account_path = directory.path().join("vertex.json");
+        std::fs::write(
+            &account_path,
+            serde_json::to_vec(&serde_json::json!({
+                "type": "service_account",
+                "project_id": "cli-lifecycle",
+                "client_email": "cli@example.test",
+                "private_key": include_str!("fixtures/server-key.pem"),
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let log = directory.path().join("events");
+        let request_path = directory.path().join("request.json");
+        let output = binary()
+            .current_dir(directory.path())
+            .env("GITSTORE_GIT_URL", &remote)
+            .env("GITSTORE_GIT_BRANCH", "main")
+            .env("GITSTORE_LOCAL_PATH", directory.path().join("selected"))
+            .env("PROCESS_FIXTURE_LOG", &log)
+            .env("PROCESS_FIXTURE_REQUEST", &request_path)
+            .env("PROCESS_FIXTURE_NATIVE_ENV", "external")
+            .env("PROCESS_FIXTURE_DOTENV", "visible")
+            .arg("-config")
+            .arg(bootstrap)
+            .args(["-native-command=false", "-local-model", "-vertex-import"])
+            .arg(account_path)
+            .output()
+            .unwrap();
+        let events = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(if command_accepted { 7 } else { 0 }),
+            "{case}: {}; events: {events}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert_eq!(events.lines().filter(|line| *line == "flags").count(), 1);
+        assert_eq!(
+            events.lines().filter(|line| *line == "shutdown").count(),
+            usize::from(!command_accepted)
+        );
+        let auth_dir = directory.path().join("selected/gitstore/auths");
+        let saved_name = if command_accepted {
+            assert_eq!(events.lines().filter(|line| *line == "init").count(), 1);
+            assert!(
+                events.contains("flags\nreconfigure\nexecute-accepted\nsave\n"),
+                "{events}"
+            );
+            assert!(events.ends_with("save\nshutdown-accepted\n"), "{events}");
+            let request: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(request_path).unwrap()).unwrap();
+            assert_eq!(
+                request["Host"]["OAuthModelAlias"],
+                serde_json::json!({"claude": [{"Name": "native-model", "Alias": "public-model"}]}),
+            );
+            assert_eq!(
+                request["TriggeredFlags"]["native-command"]["Value"],
+                "false"
+            );
+            assert_eq!(
+                request["Host"]["AuthDir"],
+                auth_dir.to_string_lossy().as_ref()
+            );
+            assert!(
+                output
+                    .stdout
+                    .windows(b"native\0out".len())
+                    .any(|bytes| bytes == b"native\0out")
+            );
+            "native.json"
+        } else {
+            if case == "replacement" {
+                assert_eq!(events.lines().filter(|line| *line == "init").count(), 2);
+                assert!(!events.contains("execute"), "{events}");
+                assert!(events.ends_with("shutdown-accepted\n"), "{events}");
+            } else {
+                assert_eq!(
+                    events,
+                    "init\nregister\ngetenv\ndotenv\nauth\nflags\nshutdown\n"
+                );
+            }
+            assert!(
+                String::from_utf8_lossy(&output.stdout)
+                    .contains("Authentication saved to vertex-cli-lifecycle.json")
+            );
+            "vertex-cli-lifecycle.json"
+        };
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(auth_dir.join(saved_name)).unwrap()).unwrap();
+        if command_accepted {
+            assert_eq!(saved["access_token"], "fixture");
+        } else {
+            assert_eq!(saved["type"], "vertex");
+            assert_eq!(saved["project_id"], "cli-lifecycle");
+        }
+        let remote = git2::Repository::open_bare(&remote).unwrap();
+        let tree = remote
+            .find_reference("refs/heads/main")
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .tree()
+            .unwrap();
+        let blob = remote
+            .find_blob(
+                tree.get_path(Path::new(&format!("auths/{saved_name}")))
+                    .unwrap()
+                    .id(),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(blob.content()).unwrap(),
+            saved
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_port_zero_commands_keep_their_exit_code_through_cleanup() {
+    let directory = tempfile::tempdir().unwrap();
+    let plugins = compile_native(directory.path());
+    let config = directory.path().join("config.yaml");
+    std::fs::write(&config, format!("port: 0\nauth-dir: {}\nplugins:\n  enabled: true\n  dir: {}\n  configs:\n    process-fixture:\n      enabled: true\n", directory.path().join("auth").display(), plugins.display())).unwrap();
+    for exit_code in [0, 7] {
+        let log = directory.path().join(format!("events-{exit_code}"));
+        let output = Running(
+            binary()
+                .current_dir(directory.path())
+                .env("DEPLOY", "cloud")
+                .env("PROCESS_FIXTURE_LOG", &log)
+                .env("PROCESS_FIXTURE_NATIVE_ENV", "external")
+                .env("PROCESS_FIXTURE_DOTENV", "visible")
+                .env("PROCESS_FIXTURE_EXIT_CODE", exit_code.to_string())
+                .args([
+                    "-config",
+                    config.to_str().unwrap(),
+                    "-native-command=false",
+                    "-local-model",
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+        .wait_output();
+        assert_eq!(
+            output.status.code(),
+            Some(exit_code),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let events = std::fs::read_to_string(log).unwrap();
+        assert_eq!(
+            events,
+            "init\nregister\ngetenv\ndotenv\nauth\nflags\nexecute\nsave\nshutdown\n"
+        );
+        let saved: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(directory.path().join("auth/native.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["access_token"], "fixture");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_valid_port_zero_config_remains_signal_only_standby() {
+    let directory = tempfile::tempdir().unwrap();
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let config = directory.path().join("config.yaml");
+    std::fs::write(
+        &config,
+        format!(
+            "host: 192.0.2.1\nport: 0\nauth-dir: {}\n",
+            directory.path().join("auth").display()
+        ),
+    )
+    .unwrap();
+    let mut child = Running(
+        binary()
+            .current_dir(directory.path())
+            .env("DEPLOY", "cloud")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stderr = child.0.stderr.take().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stderr).lines() {
+            if line.unwrap().contains("Standing by") {
+                sender.send(()).unwrap();
+                break;
+            }
+        }
+    });
+    receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    std::fs::write(
+        config,
+        format!(
+            "host: 127.0.0.1\nport: {port}\nauth-dir: {}\n",
+            directory.path().join("auth").display()
+        ),
+    )
+    .unwrap();
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    child.terminate();
 }
 
 #[test]

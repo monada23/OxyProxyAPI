@@ -8,15 +8,17 @@ mod files;
 mod format;
 pub mod tracing;
 
+pub(crate) use access::RequestId;
 pub use access::{
-    AccessLog, CPA_TRACE_ID_HEADER, FormattedAccessLog, format_access_log, format_cpa_trace_id,
-    is_ai_api_path,
+    AccessLog, CPA_TRACE_ID_HEADER, FormattedAccessLog, RequestLogState, format_access_log,
+    format_cpa_trace_id, is_ai_api_path,
 };
 pub use app::{
     AppEntry, AppLogHook, AppLogHookGuard, AppLogger, HomeAppForwarder, format_app_entry,
     resolve_log_directory,
 };
 pub use capture::{AttemptCapture, RequestCapture, RequestInfo, UpstreamRequest};
+pub(crate) use diagnostics::sanitize_renewal_message;
 pub use diagnostics::{
     hide_api_key, mask_header, mask_query, redact_credential_secrets, safe_diagnostic,
     safe_error_diagnostic, summarize_error_body,
@@ -24,11 +26,12 @@ pub use diagnostics::{
 pub use files::{
     ErrorLogFile, LogRead, LogReadError, LogReader, enforce_size_limit, short_request_id,
 };
+pub(crate) use format::header_values;
 
 use crate::home::HomeClient;
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, RwLock},
 };
 
@@ -167,6 +170,7 @@ impl Logger {
     }
     pub fn start_cleaner(
         self: &Arc<Self>,
+        app_logger: Arc<AppLogger>,
         cancel: tokio_util::sync::CancellationToken,
     ) -> tokio::task::JoinHandle<()> {
         let logger = Arc::clone(self);
@@ -176,9 +180,10 @@ impl Logger {
                 tokio::select! {
                     _ = cancel.cancelled() => break,
                     _ = interval.tick() => {
-                        let config = logger.config.read().unwrap_or_else(|e| e.into_inner()).clone();
-                        if config.logs_max_total_size_mb > 0 {
-                            let result = tokio::task::spawn_blocking(move || enforce_size_limit(&config.directory, config.logs_max_total_size_mb.saturating_mul(1024 * 1024), Some(Path::new("main.log")))).await;
+                        let maximum = logger.config.read().unwrap_or_else(|e| e.into_inner()).logs_max_total_size_mb;
+                        if maximum > 0 {
+                            let app_logger = app_logger.clone();
+                            let result = tokio::task::spawn_blocking(move || app_logger.cleanup()).await;
                             match result {
                                 Ok(Ok(_)) => {},
                                 Ok(Err(error)) => ::tracing::warn!(%error, "request log cleanup failed"),

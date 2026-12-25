@@ -1,7 +1,12 @@
 use super::*;
 use serde_json::json;
 
-pub(super) fn upstream(status: StatusCode, headers: HeaderMap, mut body: Bytes) -> ExecutionError {
+pub(super) fn upstream(
+    status: StatusCode,
+    headers: HeaderMap,
+    mut body: Bytes,
+    model_level_cooling: bool,
+) -> ExecutionError {
     let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let code = string_at(&value, &["/error/code", "/code", "/body/error/code"]);
     let kind = string_at(&value, &["/error/type", "/type", "/body/error/type"]);
@@ -149,15 +154,17 @@ pub(super) fn upstream(status: StatusCode, headers: HeaderMap, mut body: Bytes) 
         headers,
         retry_after,
         request_scoped: false,
-        credential_scoped: usage_limit || billing_limit,
+        credential_scoped: billing_limit || (usage_limit && !model_level_cooling),
         stream_truncated: false,
         transient_rate_limit: capacity,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 
-pub(super) fn terminal(value: &Value) -> Option<ExecutionError> {
+pub(super) fn terminal(value: &Value, model_level_cooling: bool) -> Option<ExecutionError> {
     if !matches!(value["type"].as_str(), Some("error" | "response.failed")) {
         return None;
     }
@@ -268,6 +275,7 @@ pub(super) fn terminal(value: &Value) -> Option<ExecutionError> {
         status,
         headers,
         serde_json::to_vec(&body).unwrap_or_default().into(),
+        model_level_cooling,
     );
     if immediate {
         error.retry_after = Some(Duration::ZERO);
@@ -304,6 +312,7 @@ mod tests {
             Bytes::from_static(
                 br#"{"error":{"type":"usage_limit_reached","resets_in_seconds":7}}"#,
             ),
+            false,
         );
         assert_eq!(quota.status, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(quota.retry_after, Some(Duration::from_secs(7)));
@@ -315,6 +324,7 @@ mod tests {
             Bytes::from_static(
                 br#"{"error":{"code":"turn_rate_limit_exceeded","message":"at capacity"}}"#,
             ),
+            false,
         );
         assert_eq!(turn.status, StatusCode::TOO_MANY_REQUESTS);
         assert!(turn.transient_rate_limit);
@@ -324,6 +334,7 @@ mod tests {
             Bytes::from_static(
                 br#"{"error":{"code":"rate_limit_exceeded","message":"model at capacity"}}"#,
             ),
+            false,
         );
         assert!(!generic.transient_rate_limit);
         assert_eq!(generic.retry_after, Some(Duration::from_secs(99)));
@@ -331,7 +342,7 @@ mod tests {
     #[test]
     fn websocket_header_shadowing_and_explicit_zero_are_preserved() {
         let value = json!({"type":"error","status":429,"headers":{"Retry-After":""},"error":{"code":"websocket_connection_limit_reached","headers":{"Retry-After":"17"}}});
-        let error = terminal(&value).unwrap();
+        let error = terminal(&value, false).unwrap();
         assert_eq!(error.retry_after, Some(Duration::ZERO));
         assert!(!error.headers.contains_key(http::header::RETRY_AFTER));
     }

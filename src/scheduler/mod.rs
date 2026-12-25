@@ -6,12 +6,14 @@ mod identity;
 pub mod lcp;
 mod management;
 mod observations;
+mod registry_projection;
 mod retry;
 mod session;
 mod source_state;
 mod weighted;
 
 pub use affinity::{AffinityConfig, RebindPolicy};
+pub(crate) use continuity::auth_kind;
 pub use continuity::{
     CandidateAuthKind, CandidateCredentialPolicy, ContinuityCandidate, ContinuityObservationOptions,
 };
@@ -129,6 +131,7 @@ struct Bucket {
 struct BucketState {
     views: HashMap<ViewKey, View>,
     ready: Vec<usize>,
+    mixed_cursor: usize,
 }
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct ViewKey {
@@ -152,11 +155,13 @@ struct SelectionOptions<'a> {
     chosen: Option<&'a str>,
     strategy: Option<Strategy>,
     expected_generation: Option<u64>,
+    antigravity_credits: bool,
+    mixed: bool,
 }
 
 enum Selected {
     Lease(CredentialLease),
-    Candidates(u64, Vec<Arc<CredentialSnapshot>>),
+    Candidates(u64, Vec<Arc<CredentialSnapshot>>, Option<CredentialId>),
 }
 
 pub struct Scheduler {
@@ -164,6 +169,9 @@ pub struct Scheduler {
     config: RwLock<SchedulerConfig>,
     sequence: AtomicU64,
     epoch: AtomicU64,
+    registry: Option<Arc<crate::registry::ModelRegistry>>,
+    home_matcher: Arc<Mutex<lcp::PrefixMatcher>>,
+    mixed: Mutex<HashMap<String, BucketState>>,
 }
 #[derive(Clone, Debug)]
 pub struct SchedulerConfig {
@@ -171,6 +179,7 @@ pub struct SchedulerConfig {
     pub affinity: AffinityConfig,
     pub retry: RetryConfig,
     pub disable_cooling: bool,
+    pub devin_model_level_cooling: bool,
     /// None disables recoverable-error cooling; Some(0) uses the upstream 60s default.
     pub transient_error_cooldown: Option<Duration>,
 }
@@ -181,6 +190,7 @@ impl Default for SchedulerConfig {
             affinity: AffinityConfig::default(),
             retry: RetryConfig::default(),
             disable_cooling: false,
+            devin_model_level_cooling: false,
             transient_error_cooldown: Some(Duration::ZERO),
         }
     }
@@ -192,28 +202,70 @@ impl Default for Scheduler {
 }
 impl Scheduler {
     pub fn new(config: SchedulerConfig) -> Self {
+        let home_matcher = Arc::new(Mutex::new(lcp::PrefixMatcher::new(config.affinity.ttl)));
         Self {
             snapshot: RwLock::new(Arc::new(RuntimeSnapshot::default())),
             config: RwLock::new(config),
             sequence: AtomicU64::new(0),
             epoch: AtomicU64::new(0),
+            registry: None,
+            home_matcher,
+            mixed: Mutex::new(HashMap::new()),
+        }
+    }
+    pub fn with_registry(
+        config: SchedulerConfig,
+        registry: Arc<crate::registry::ModelRegistry>,
+    ) -> Self {
+        Self {
+            registry: Some(registry),
+            ..Self::new(config)
         }
     }
     pub fn configure(&self, config: SchedulerConfig) {
+        let devin_model_level_cooling = config.devin_model_level_cooling;
         let disable_cooling = config.disable_cooling;
-        *self.config.write().unwrap() = config;
+        let affinity_ttl = config.affinity.ttl;
+        let selector_changed = {
+            let mut current = self.config.write().unwrap();
+            let selector_changed = current.strategy != config.strategy
+                || current.affinity.enabled != config.affinity.enabled
+                || current.affinity.ttl != affinity_ttl
+                || (config.affinity.enabled
+                    && (current.affinity.subagent_affinity != config.affinity.subagent_affinity
+                        || current.affinity.rebind != config.affinity.rebind));
+            *current = config;
+            selector_changed
+        };
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
-        for slot in snapshot.credentials.values() {
-            if slot
-                .credential
-                .metadata
-                .get("disable_cooling")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(disable_cooling)
-            {
-                slot.state
-                    .update(None, cooldown::CredentialState::disable_ordinary);
+        if selector_changed {
+            let mut matcher = self.home_matcher.lock().unwrap();
+            matcher.clear();
+            matcher.set_ttl(affinity_ttl);
+            drop(matcher);
+            for provider in snapshot.providers.values() {
+                *provider.sessions.lock().unwrap() = affinity::SessionCache::default();
+                let mut matcher = provider.matcher.lock().unwrap();
+                matcher.clear();
+                matcher.set_ttl(affinity_ttl);
             }
+        }
+        for slot in snapshot.credentials.values() {
+            slot.state.update(None, |state| {
+                let now = Instant::now();
+                if slot
+                    .credential
+                    .metadata
+                    .get("disable_cooling")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(disable_cooling)
+                {
+                    state.disable_ordinary();
+                } else {
+                    state.rescope_devin_quota(&slot.credential, devin_model_level_cooling, now);
+                }
+                self.project_slot(slot, state, now);
+            });
         }
     }
     pub fn set_strategy(&self, strategy: Strategy) {
@@ -224,6 +276,9 @@ impl Scheduler {
     }
     pub fn retry_state(&self) -> RetryState {
         RetryState::new(self.config.read().unwrap().retry)
+    }
+    pub(crate) fn max_retry_credentials(&self) -> usize {
+        self.config.read().unwrap().retry.max_retry_credentials
     }
     pub fn generation(&self) -> u64 {
         self.snapshot.read().unwrap().generation
@@ -245,11 +300,216 @@ impl Scheduler {
             .get(id)
             .map(|slot| Arc::clone(&slot.credential))
     }
+    /// Claims are runtime-fenced so failures cannot turn the watcher into a status-request loop.
+    pub fn claim_devin_quota_revalidation(
+        &self,
+        now: Instant,
+        wall: chrono::DateTime<chrono::Utc>,
+    ) -> Vec<Arc<CredentialSnapshot>> {
+        self.snapshot
+            .read()
+            .unwrap()
+            .credentials
+            .values()
+            .filter(|slot| {
+                slot.credential.provider.as_ref() == "devin"
+                    && crate::runtime::credentials::refresh_eligible(&slot.credential)
+            })
+            .filter(|slot| {
+                slot.state.update(None, |state| {
+                    state.claim_devin_revalidation(&slot.credential, now, wall)
+                })
+            })
+            .map(|slot| Arc::clone(&slot.credential))
+            .collect()
+    }
+    pub(crate) fn home_lcp_prepare(
+        &self,
+        turns: &[lcp::CanonicalTurn],
+    ) -> (Vec<String>, usize, Vec<String>, String) {
+        if !self.config.read().unwrap().affinity.enabled {
+            return Default::default();
+        }
+        lcp::PrefixMatcher::prepare(turns)
+    }
+    pub(crate) fn home_lcp_namespace(
+        &self,
+        provider: &str,
+        model: &str,
+        caller_scope: &str,
+    ) -> Arc<str> {
+        let raw_provider = provider.trim().to_ascii_lowercase();
+        let provider = match raw_provider.as_str() {
+            "google" | "gemini" => "gemini",
+            "codex" | "openai" => "openai",
+            "claude" | "anthropic" => "claude",
+            provider => provider,
+        };
+        let config = self.config.read().unwrap();
+        let model = if provider == "antigravity" && config.affinity.never_models.is_empty() {
+            "*"
+        } else {
+            canonical_model(model)
+        };
+        Arc::from(format!("lcp:v1::{provider}::{model}::{caller_scope}"))
+    }
+    pub(crate) fn home_lcp_generation(&self) -> u64 {
+        self.home_matcher.lock().unwrap().generation
+    }
+    pub(crate) fn home_lcp_lookup(
+        &self,
+        namespace: &str,
+        fingerprints: &[String],
+        minimum: usize,
+        tails: &[String],
+        environment: &str,
+        now: Instant,
+    ) -> Option<lcp::PrefixMatch> {
+        self.home_matcher.lock().unwrap().lookup(
+            namespace,
+            fingerprints,
+            minimum,
+            tails,
+            environment,
+            now,
+        )
+    }
+    pub(crate) fn home_lcp_peek(
+        &self,
+        namespace: &str,
+        fingerprints: &[String],
+        minimum: usize,
+        tails: &[String],
+        environment: &str,
+        now: Instant,
+    ) -> Option<lcp::PrefixMatch> {
+        self.home_matcher.lock().unwrap().peek(
+            namespace,
+            fingerprints,
+            minimum,
+            tails,
+            environment,
+            now,
+        )
+    }
+    pub(crate) fn home_lcp_bind(
+        &self,
+        namespace: Arc<str>,
+        fingerprints: Vec<String>,
+        minimum: usize,
+        tails: Vec<String>,
+        environment: String,
+        credential: Arc<str>,
+        preferred: Option<Arc<str>>,
+        observed_generation: u64,
+        now: Instant,
+    ) -> Option<lcp::PrefixMatch> {
+        self.home_matcher.lock().unwrap().bind(
+            namespace,
+            fingerprints,
+            minimum,
+            tails,
+            environment,
+            credential,
+            preferred,
+            observed_generation,
+            now,
+        )
+    }
+    pub(crate) fn home_lcp_touch(
+        &self,
+        namespace: Arc<str>,
+        fingerprints: &[String],
+        minimum: usize,
+        tails: &[String],
+        environment: &str,
+        auth_id: Arc<str>,
+        preferred: Option<Arc<str>>,
+        observed_generation: u64,
+        now: Instant,
+    ) -> bool {
+        self.home_matcher.lock().unwrap().touch(
+            namespace,
+            fingerprints,
+            minimum,
+            tails,
+            environment,
+            auth_id,
+            preferred,
+            observed_generation,
+            now,
+        )
+    }
+    pub(crate) fn home_lcp_mark_cross_account(
+        &self,
+        namespace: &str,
+        fingerprints: &[String],
+        session_id: &str,
+    ) -> bool {
+        self.home_matcher
+            .lock()
+            .unwrap()
+            .mark_cross_account(namespace, fingerprints, session_id)
+    }
+    pub(crate) fn home_lcp_peek_latest(
+        &self,
+        namespace: &str,
+        session_id: &str,
+        now: Instant,
+    ) -> Option<lcp::LatestSessionBinding> {
+        self.home_matcher
+            .lock()
+            .unwrap()
+            .peek_latest_session_binding(namespace, session_id, now)
+    }
+    pub(crate) fn home_lcp_unbind_before(
+        &self,
+        namespace: &str,
+        session_id: &str,
+        auth_id: &str,
+        max_generation: u64,
+    ) -> bool {
+        self.home_matcher.lock().unwrap().unbind_session_before(
+            namespace,
+            session_id,
+            auth_id,
+            max_generation,
+        )
+    }
+    pub(crate) fn home_lcp_remove(
+        &self,
+        namespace: &str,
+        fingerprints: &[String],
+        credential: &str,
+        generation: u64,
+    ) -> bool {
+        self.home_matcher.lock().unwrap().remove_attempt(
+            namespace,
+            fingerprints,
+            credential,
+            generation,
+        )
+    }
+    pub(crate) fn home_lcp_invalidate(&self, identity: &str) -> usize {
+        self.home_matcher.lock().unwrap().invalidate(identity)
+    }
+
     pub fn register(
         &self,
         credential: Arc<CredentialSnapshot>,
     ) -> Result<Arc<CredentialSnapshot>, SelectionError> {
         self.register_expected(credential, None)
+    }
+    pub(crate) fn update_model_registration(
+        &self,
+        expected: &CredentialSnapshot,
+        mut updated: CredentialSnapshot,
+    ) -> Result<Arc<CredentialSnapshot>, SelectionError> {
+        updated.generation = expected
+            .generation
+            .checked_add(1)
+            .ok_or(SelectionError::InvalidIdentity)?;
+        self.register_expected(Arc::new(updated), Some(expected))
     }
     fn register_expected(
         &self,
@@ -309,8 +569,20 @@ impl Scheduler {
                 || Arc::new(Mutex::new(Default::default())),
                 |s| Arc::clone(&s.observations),
             ),
-            websocket: websocket_enabled(&value),
+            websocket: value.websocket_override().unwrap_or(false),
         });
+        if let Some(previous) = previous {
+            let now = Instant::now();
+            slot.state.update(None, |state| {
+                state.restore_devin_observation(
+                    &previous.credential,
+                    &value,
+                    now,
+                    chrono::Utc::now(),
+                );
+                self.project_slot(&slot, state, now);
+            });
+        }
         credentials.insert(Arc::clone(&value.id), slot);
         *guard = Arc::new(rebuild(credentials, &guard));
         Ok(value)
@@ -359,26 +631,36 @@ impl Scheduler {
                 value.credential_version = value.credential_version.max(1);
             }
             let value = Arc::new(value);
-            slots.insert(
-                Arc::clone(&value.id),
-                Arc::new(Slot {
-                    websocket: websocket_enabled(&value),
-                    credential: value,
-                    in_flight: old.map_or_else(
-                        || Arc::new(AtomicUsize::new(0)),
-                        |s| Arc::clone(&s.in_flight),
-                    ),
-                    state: old.map(|s| Arc::clone(&s.state)).unwrap_or_default(),
-                    refresh: old.map_or_else(
-                        || Arc::new(tokio::sync::Mutex::new(())),
-                        |s| Arc::clone(&s.refresh),
-                    ),
-                    observations: old.map_or_else(
-                        || Arc::new(Mutex::new(Default::default())),
-                        |s| Arc::clone(&s.observations),
-                    ),
-                }),
-            );
+            let slot = Arc::new(Slot {
+                websocket: value.websocket_override().unwrap_or(false),
+                credential: Arc::clone(&value),
+                in_flight: old.map_or_else(
+                    || Arc::new(AtomicUsize::new(0)),
+                    |s| Arc::clone(&s.in_flight),
+                ),
+                state: old.map(|s| Arc::clone(&s.state)).unwrap_or_default(),
+                refresh: old.map_or_else(
+                    || Arc::new(tokio::sync::Mutex::new(())),
+                    |s| Arc::clone(&s.refresh),
+                ),
+                observations: old.map_or_else(
+                    || Arc::new(Mutex::new(Default::default())),
+                    |s| Arc::clone(&s.observations),
+                ),
+            });
+            if let Some(old) = old {
+                let now = Instant::now();
+                slot.state.update(None, |state| {
+                    state.restore_devin_observation(
+                        &old.credential,
+                        &value,
+                        now,
+                        chrono::Utc::now(),
+                    );
+                    self.project_slot(&slot, state, now);
+                });
+            }
+            slots.insert(Arc::clone(&value.id), slot);
         }
         *guard = Arc::new(rebuild(slots, &guard));
         Ok(())
@@ -402,8 +684,67 @@ impl Scheduler {
         let mut refreshed = (*refreshed).clone();
         refreshed.registration_epoch = expected.registration_epoch;
         refreshed.credential_version = expected.credential_version + 1;
+        refreshed.created_at = expected.created_at;
+        refreshed.updated_at = Some(chrono::Utc::now());
         refreshed.generation = expected.generation + 1;
         self.register_expected(Arc::new(refreshed), Some(expected))
+    }
+    /// Atomically accept a completed verification and publish its lifecycle state.
+    pub(crate) fn update_verification(
+        &self,
+        expected: &CredentialSnapshot,
+        updated: Arc<CredentialSnapshot>,
+        model: &str,
+        now: Instant,
+    ) -> Result<Arc<CredentialSnapshot>, SelectionError> {
+        if updated.id != expected.id || updated.provider != expected.provider {
+            return Err(SelectionError::InvalidIdentity);
+        }
+        let mut guard = self.snapshot.write().unwrap();
+        let previous = guard
+            .credentials
+            .get(expected.id.as_ref())
+            .ok_or(SelectionError::StaleUpdate)?;
+        if (
+            previous.credential.registration_epoch,
+            previous.credential.credential_version,
+            previous.credential.generation,
+        ) != (
+            expected.registration_epoch,
+            expected.credential_version,
+            expected.generation,
+        ) {
+            return Err(SelectionError::StaleUpdate);
+        }
+        if previous.credential.disabled
+            || previous.credential.status.as_ref() == "disabled"
+            || self.with_state_model(&previous.credential, model, |key| {
+                previous.state.read().blocked_until(key, now).is_some()
+            })
+        {
+            return Err(SelectionError::Unavailable);
+        }
+        let mut value = (*updated).clone();
+        value.registration_epoch = expected.registration_epoch;
+        value.credential_version = expected.credential_version;
+        value.generation = expected.generation + 1;
+        value.updated_at = Some(chrono::Utc::now());
+        normalize(&mut value)?;
+        let value = Arc::new(value);
+        let mut credentials = guard.credentials.clone();
+        credentials.insert(
+            Arc::clone(&value.id),
+            Arc::new(Slot {
+                credential: Arc::clone(&value),
+                in_flight: Arc::clone(&previous.in_flight),
+                state: Arc::clone(&previous.state),
+                refresh: Arc::clone(&previous.refresh),
+                observations: Arc::clone(&previous.observations),
+                websocket: value.websocket_override().unwrap_or(false),
+            }),
+        );
+        *guard = Arc::new(rebuild(credentials, &guard));
+        Ok(value)
     }
     pub fn acquire(
         &self,
@@ -411,6 +752,28 @@ impl Scheduler {
         now: Instant,
     ) -> Result<CredentialLease, SelectionError> {
         match self.select_resolved(request, None, now, SelectionOptions::default())? {
+            Selected::Lease(lease) => Ok(lease),
+            Selected::Candidates(..) => unreachable!(),
+        }
+    }
+
+    pub(crate) fn acquire_antigravity_credits(
+        &self,
+        request: &SelectionRequest,
+        now: Instant,
+    ) -> Result<CredentialLease, SelectionError> {
+        if request.provider.as_ref() != "antigravity" {
+            return Err(SelectionError::NotFound);
+        }
+        match self.select_resolved(
+            request,
+            None,
+            now,
+            SelectionOptions {
+                antigravity_credits: true,
+                ..Default::default()
+            },
+        )? {
             Selected::Lease(lease) => Ok(lease),
             Selected::Candidates(..) => unreachable!(),
         }
@@ -446,7 +809,7 @@ impl Scheduler {
                 ..Default::default()
             },
         )? {
-            Selected::Candidates(generation, candidates) => Ok((generation, candidates)),
+            Selected::Candidates(generation, candidates, _) => Ok((generation, candidates)),
             Selected::Lease(_) => unreachable!(),
         }
     }
@@ -469,11 +832,358 @@ impl Scheduler {
                 strategy,
                 expected_generation: Some(generation),
                 observe: false,
+                antigravity_credits: false,
+                mixed: false,
             },
         )? {
             Selected::Lease(lease) => Ok(lease),
             Selected::Candidates(..) => unreachable!(),
         }
+    }
+
+    /// Mixed routes share a priority pool; transport preference is single-provider only.
+    pub fn acquire_across_providers(
+        &self,
+        requests: &[SelectionRequest],
+        session: &mut SessionInfo,
+        now: Instant,
+    ) -> Result<CredentialLease, SelectionError> {
+        if requests.len() == 1 {
+            return self.acquire_with_session(&requests[0], session, now);
+        }
+        let mut normalized: Vec<_> = requests.iter().collect();
+        normalized.sort_unstable_by(|a, b| a.provider.cmp(&b.provider));
+        normalized.dedup_by(|a, b| a.provider == b.provider);
+        let requests = normalized.as_slice();
+        if requests.len() == 1 {
+            return self.acquire_with_session(requests[0], session, now);
+        }
+        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        let config = self.config.read().unwrap();
+        let strategy = config.strategy;
+        let mut strict_binding = None;
+        if config.affinity.enabled && !session.count_tokens {
+            for request in requests {
+                if config.affinity.policy_for(canonical_model(&request.model))
+                    != RebindPolicy::Never
+                    || !scope_allows_provider(&request.scope, &request.provider)
+                {
+                    continue;
+                }
+                let Some(provider) = snapshot.providers.get(&request.provider) else {
+                    continue;
+                };
+                if let Some(binding) =
+                    self.peek_request_binding(request, session, provider, &config, now)
+                {
+                    if strict_binding.as_ref().is_some_and(|id| *id != binding) {
+                        return Err(SelectionError::SessionUnavailable);
+                    }
+                    strict_binding = Some(binding);
+                }
+            }
+        }
+        drop(config);
+        if strict_binding.as_ref().is_some_and(|binding| {
+            requests
+                .iter()
+                .any(|request| request.pinned.as_ref().is_some_and(|id| id != binding))
+        }) {
+            return Err(SelectionError::PinnedUnavailable);
+        }
+        let mut candidates = Vec::new();
+        let mut generation = snapshot.generation;
+        let mut bound = strict_binding.clone();
+        let mut error = SelectionError::NotFound;
+        for (request_index, request) in requests.iter().enumerate() {
+            match self.select_with_session(
+                request,
+                &mut session.clone(),
+                now,
+                SelectionOptions {
+                    observe: true,
+                    mixed: true,
+                    expected_generation: Some(generation),
+                    ..Default::default()
+                },
+            ) {
+                Ok(Selected::Candidates(observed, ready, binding)) => {
+                    generation = observed;
+                    if strict_binding.is_none() && binding.is_some() {
+                        bound = binding;
+                    }
+                    candidates.extend(
+                        ready
+                            .into_iter()
+                            .map(|credential| (request_index, credential)),
+                    );
+                }
+                Ok(Selected::Lease(_)) => unreachable!(),
+                Err(SelectionError::StaleUpdate) => return Err(SelectionError::StaleUpdate),
+                Err(SelectionError::SessionUnavailable) => {
+                    return Err(SelectionError::SessionUnavailable);
+                }
+                Err(SelectionError::SessionRetry) => return Err(SelectionError::SessionRetry),
+                Err(next) => {
+                    error = match (error, next) {
+                        (
+                            SelectionError::Cooldown { retry_after: a },
+                            SelectionError::Cooldown { retry_after: b },
+                        ) => SelectionError::Cooldown {
+                            retry_after: a.min(b),
+                        },
+                        (
+                            old @ SelectionError::Cooldown { .. },
+                            SelectionError::NotFound | SelectionError::PinnedUnavailable,
+                        ) => old,
+                        (_, next) => next,
+                    };
+                }
+            }
+        }
+        if strict_binding.as_ref().is_some_and(|binding| {
+            !candidates
+                .iter()
+                .any(|(_, credential)| credential.id == *binding)
+        }) {
+            return Err(SelectionError::SessionUnavailable);
+        }
+        let priority = bound
+            .as_ref()
+            .and_then(|bound| candidates.iter().find(|(_, c)| c.id == *bound))
+            .map(|(_, c)| c.priority)
+            .or_else(|| candidates.iter().map(|(_, c)| c.priority).max())
+            .ok_or(error)?;
+        if requests.iter().any(|request| request.pinned.is_some()) && bound.is_none() {
+            return Err(SelectionError::PinnedUnavailable);
+        }
+        candidates.retain(|(_, c)| c.priority == priority);
+        if strategy == Strategy::WeightedRoundRobin {
+            candidates.sort_unstable_by(|(_, a), (_, b)| a.id.cmp(&b.id));
+        }
+        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        if generation != snapshot.generation {
+            return Err(SelectionError::StaleUpdate);
+        }
+        let slots: Vec<_> = candidates
+            .iter()
+            .map(|(_, c)| Arc::clone(&snapshot.credentials[&c.id]))
+            .collect();
+        let ready: Vec<_> = (0..slots.len()).collect();
+        let bound_index = bound
+            .as_ref()
+            .and_then(|id| slots.iter().position(|slot| slot.credential.id == *id));
+        let mut route = String::from("mixed:");
+        if strategy == Strategy::WeightedRoundRobin {
+            route.push_str(canonical_model(&requests[0].model));
+        } else {
+            for request in requests {
+                route.push_str(&request.provider);
+                route.push(':');
+                route.push_str(canonical_model(&request.model));
+                route.push('\0');
+            }
+        }
+        let mut mixed = self.mixed.lock().unwrap();
+        if !mixed.contains_key(&route) && mixed.len() >= MAX_ROTATION_KEYS {
+            mixed.clear();
+        }
+        let state = mixed.entry(route).or_default();
+        let view = state
+            .views
+            .entry(ViewKey {
+                priority,
+                websocket: false,
+            })
+            .or_default();
+        let mut pool = None;
+        let chosen = if strategy == Strategy::WeightedRoundRobin {
+            let dynamic =
+                ready.len() > MAX_WEIGHTED_MEMBERS || view.weighted.iter().any(|p| p.dynamic);
+            let index = view
+                .weighted
+                .iter()
+                .position(|p| p.matches(&ready, &slots, dynamic))
+                .unwrap_or_else(|| {
+                    if view.weighted.len() >= MAX_ROTATION_KEYS {
+                        view.weighted.clear();
+                    }
+                    view.weighted
+                        .push(WeightedPool::new(&ready, &slots, dynamic));
+                    view.weighted.len() - 1
+                });
+            let weighted = &mut view.weighted[index];
+            let chosen = weighted.pick(&ready, &slots, bound_index);
+            pool = Some(weighted);
+            chosen
+        } else {
+            bound_index.unwrap_or_else(|| {
+                if strategy == Strategy::FillFirst {
+                    0
+                } else {
+                    state.mixed_cursor % ready.len()
+                }
+            })
+        };
+        let (request_index, credential) = &candidates[chosen];
+        let chosen_id = (strategy == Strategy::WeightedRoundRobin || bound_index.is_some())
+            .then_some(credential.id.as_ref());
+        let selected = self.select_with_session(
+            &requests[*request_index],
+            session,
+            now,
+            SelectionOptions {
+                chosen: chosen_id,
+                expected_generation: Some(generation),
+                strategy: Some(strategy),
+                mixed: true,
+                ..Default::default()
+            },
+        )?;
+        let Selected::Lease(lease) = selected else {
+            unreachable!()
+        };
+        if let Some(pool) = pool {
+            pool.commit(bound_index.is_some());
+        } else if bound_index.is_none() && strategy == Strategy::RoundRobin {
+            state.mixed_cursor = chosen + 1;
+        }
+        Ok(lease)
+    }
+
+    pub(crate) fn recovery_for_next_round(
+        &self,
+        requests: &[SelectionRequest],
+        session: &SessionInfo,
+        error: &AttemptOutcome,
+        retry: &RetryState,
+        now: Instant,
+    ) -> Option<Duration> {
+        let snapshot = self.snapshot.read().unwrap();
+        let config = self.config.read().unwrap();
+        let weighted = config.strategy == Strategy::WeightedRoundRobin;
+        let mut bound = None;
+        if config.affinity.enabled && !session.count_tokens {
+            for request in requests {
+                if config.affinity.policy_for(canonical_model(&request.model))
+                    != RebindPolicy::Never
+                    || !scope_allows_provider(&request.scope, &request.provider)
+                {
+                    continue;
+                }
+                if error.error_code.as_deref() == Some("session_auth_unavailable") {
+                    return None;
+                }
+                let Some(provider) = snapshot.providers.get(&request.provider) else {
+                    continue;
+                };
+                let binding = self.peek_request_binding(request, session, provider, &config, now);
+                if let Some(binding) = binding {
+                    if bound.as_ref().is_some_and(|id| *id != binding)
+                        || requests
+                            .iter()
+                            .any(|request| request.pinned.as_ref().is_some_and(|id| *id != binding))
+                        || crate::core::home_session_alias::should_rebind_result(
+                            error,
+                            RebindPolicy::Quota,
+                        )
+                    {
+                        return None;
+                    }
+                    bound = Some(binding);
+                }
+            }
+        }
+        let mut closest = None;
+        for request in requests {
+            if !scope_allows_provider(&request.scope, &request.provider) {
+                continue;
+            }
+            let Some(provider) = snapshot.providers.get(&request.provider) else {
+                continue;
+            };
+            let model = canonical_model(&request.model);
+            for slot in &provider.slots {
+                let c = &slot.credential;
+                if !scope_allows_credential(&request.scope, &c.id)
+                    || request.excluded.contains(&c.id)
+                    || request.pinned.as_ref().is_some_and(|id| *id != c.id)
+                    || bound.as_ref().is_some_and(|id| *id != c.id)
+                    || c.disabled
+                    || c.status.as_ref() == "disabled"
+                    || (weighted && c.weight == 0)
+                    || !supports_model(c, model)
+                    || !retry.eligible_next_round(c)
+                    || (c.capacity != 0 && slot.in_flight.load(Ordering::Acquire) >= c.capacity)
+                {
+                    continue;
+                }
+                let runtime = slot.state.read();
+                if runtime.terminal || (c.unavailable && runtime.models.is_empty()) {
+                    continue;
+                }
+                let Some(mut delay) = self
+                    .with_state_model(c, &request.model, |key| runtime.retry_round_delay(key, now))
+                else {
+                    continue;
+                };
+                let cooling_disabled = c
+                    .metadata
+                    .get("disable_cooling")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(config.disable_cooling);
+                if retry.attempted(&c.id)
+                    && !cooling_disabled
+                    && error.status == Some(429)
+                    && !self.with_state_model(c, &request.model, |key| {
+                        runtime.transient_zero_wait(key, now)
+                    })
+                {
+                    delay = delay.max(cooldown::MIN_QUOTA_COOLDOWN_FLOOR);
+                }
+                closest = Some(closest.map_or(delay, |old: Duration| old.min(delay)));
+            }
+        }
+        closest
+    }
+
+    fn peek_request_binding(
+        &self,
+        request: &SelectionRequest,
+        session: &SessionInfo,
+        provider: &ProviderState,
+        config: &SchedulerConfig,
+        now: Instant,
+    ) -> Option<CredentialId> {
+        if !session.explicit && !session.caller_scope.is_empty() {
+            let (fingerprints, minimum, tails, environment) =
+                lcp::PrefixMatcher::prepare(&session.turns);
+            if minimum > 0 && minimum <= fingerprints.len() {
+                let namespace = lcp_namespace(request, session, &config.affinity);
+                if let Some(matched) = provider.matcher.lock().unwrap().peek(
+                    &namespace,
+                    &fingerprints,
+                    minimum,
+                    &tails,
+                    &environment,
+                    now,
+                ) && !matched.is_fork
+                    && scope_allows_credential(&request.scope, &matched.credential_id)
+                {
+                    return Some(matched.credential_id);
+                }
+            }
+        }
+        let cache_identity = session.cache_identity();
+        let session_id = cache_identity.as_ref().or(request.session_id.as_ref());
+        session_binding(
+            request,
+            Some(session),
+            session_id.map(AsRef::as_ref),
+            &provider.sessions.lock().unwrap(),
+            &config.affinity,
+            now,
+        )
     }
 
     fn select_with_session(
@@ -502,17 +1212,7 @@ impl Scheduler {
             .get(request.provider.as_ref())
             .ok_or(SelectionError::NotFound)?;
         let config = self.config.read().unwrap();
-        let model = if request.provider.as_ref() == "antigravity"
-            && config.affinity.never_models.is_empty()
-        {
-            "*"
-        } else {
-            canonical_model(&request.model)
-        };
-        let namespace: Arc<str> = Arc::from(format!(
-            "lcp:v1::{}::{model}::{}",
-            request.provider, session.caller_scope
-        ));
+        let namespace = lcp_namespace(request, session, &config.affinity);
         drop(config);
         let (fingerprints, minimum, tails, environment) =
             lcp::PrefixMatcher::prepare(&session.turns);
@@ -555,12 +1255,12 @@ impl Scheduler {
             session.preferred_credential = Some(matched.credential_id);
         }
         let selected = self.select_resolved(request, Some(session), now, options)?;
-        let Selected::Lease(lease) = selected else {
+        let Selected::Lease(mut lease) = selected else {
             return Ok(selected);
         };
         if let Some(matched) = matcher.bind(
-            namespace,
-            fingerprints,
+            namespace.clone(),
+            fingerprints.clone(),
             minimum,
             tails,
             environment,
@@ -574,6 +1274,7 @@ impl Scheduler {
             session.is_fork = matched.is_fork;
             session.is_compaction = matched.is_compaction;
             session.client_type = Arc::from("lcp");
+            lease.lcp_binding = Some((namespace, fingerprints, matched.generation));
         }
         Ok(Selected::Lease(lease))
     }
@@ -660,12 +1361,25 @@ impl Scheduler {
                 if runtime.terminal {
                     continue;
                 }
-                if let Some((deadline, quota)) = runtime.blocked_until(model, now) {
-                    earliest = Some(earliest.map_or(deadline, |old| old.min(deadline)));
-                    if quota {
-                        cooling += 1;
-                    }
+                if options.antigravity_credits
+                    && !self.with_state_model(c, &request.model, |key| {
+                        runtime.antigravity_credits_eligible(key, now)
+                    })
+                {
                     continue;
+                }
+                if !options.antigravity_credits {
+                    if let Some((deadline, quota)) =
+                        self.with_state_model(c, &request.model, |key| {
+                            runtime.blocked_until(key, now)
+                        })
+                    {
+                        earliest = Some(earliest.map_or(deadline, |old| old.min(deadline)));
+                        if quota {
+                            cooling += 1;
+                        }
+                        continue;
+                    }
                 }
                 if c.unavailable && runtime.models.is_empty() {
                     continue;
@@ -695,39 +1409,16 @@ impl Scheduler {
             .then(|| provider.sessions.lock().unwrap());
         let cache_identity = session.and_then(SessionInfo::cache_identity);
         let session_id = cache_identity.as_ref().or(request.session_id.as_ref());
-        let mut binding = session_id.and_then(|id| {
-            sessions
-                .as_mut()
-                .and_then(|sessions| sessions.lookup(id, model, now))
+        let binding = sessions.as_ref().and_then(|sessions| {
+            session_binding(
+                request,
+                session,
+                session_id.map(AsRef::as_ref),
+                sessions,
+                &config.affinity,
+                now,
+            )
         });
-        if binding.is_none()
-            && let (Some(info), Some(sessions)) = (session, &mut sessions)
-        {
-            let aliases = info
-                .aliases
-                .iter()
-                .chain(
-                    info.parent_session_id
-                        .iter()
-                        .filter(|_| !info.is_subagent || config.affinity.subagent_affinity),
-                )
-                .chain(info.fallback_session_id.iter());
-            for alias in aliases {
-                let key: Arc<str> = if info.caller_scope.is_empty() {
-                    Arc::clone(alias)
-                } else {
-                    Arc::from(format!("{}\0{alias}", info.caller_scope))
-                };
-                binding = sessions.lookup(&key, model, now);
-                if binding.is_some() {
-                    break;
-                }
-            }
-            if binding.is_none() {
-                binding = info.preferred_credential.clone();
-            }
-        }
-        let binding = binding.filter(|id| scope_allows_credential(&request.scope, id));
         if session.is_some_and(|s| s.keepalive && !s.count_tokens)
             && binding.is_none()
             && request.pinned.is_none()
@@ -742,7 +1433,8 @@ impl Scheduler {
                 .copied()
                 .find(|index| bucket.slots[*index].credential.id == *id)
         });
-        if request.pinned.is_some() && bound_index.is_none() {
+        if request.pinned.is_some() && bound_index.is_none() && !(options.observe && options.mixed)
+        {
             return Err(SelectionError::PinnedUnavailable);
         }
         if let Some(binding) = &binding
@@ -756,36 +1448,48 @@ impl Scheduler {
                 && let Some(slot) = bucket.slots.iter().find(|s| s.credential.id == *binding)
             {
                 if !slot.credential.disabled
-                    && !slot.state.read().blocked_by_quota_or_auth(model, now)
+                    && !self.with_state_model(&slot.credential, &request.model, |key| {
+                        slot.state.read().blocked_by_quota_or_auth(key, now)
+                    })
                 {
                     return Err(SelectionError::SessionRetry);
                 }
             }
         }
-        let prefer_ws = request
-            .transport
-            .as_deref()
-            .is_some_and(|transport| transport == "ws" || transport == "websocket")
+        let prefer_ws = !options.mixed
+            && request
+                .transport
+                .as_deref()
+                .is_some_and(|transport| transport == "ws" || transport == "websocket")
             && matches!(request.provider.as_ref(), "codex" | "xai");
+        let websocket = prefer_ws
+            && bound_index.map_or_else(
+                || {
+                    state
+                        .ready
+                        .iter()
+                        .any(|index| bucket.slots[*index].websocket)
+                },
+                |index| bucket.slots[index].websocket,
+            );
+        if prefer_ws {
+            state
+                .ready
+                .retain(|index| bucket.slots[*index].websocket == websocket);
+        }
         if options.observe {
             let candidates = state
                 .ready
                 .iter()
                 .copied()
-                .filter(|index| bound_index.is_none_or(|bound| bound == *index))
-                .filter(|index| {
-                    !prefer_ws
-                        || bound_index.is_some()
-                        || bucket.slots[*index].websocket
-                        || !state.ready.iter().any(|other| {
-                            bucket.slots[*other].websocket
-                                && bucket.slots[*other].credential.priority
-                                    == bucket.slots[*index].credential.priority
-                        })
-                })
+                .filter(|index| options.mixed || bound_index.is_none_or(|bound| bound == *index))
                 .map(|index| Arc::clone(&bucket.slots[index].credential))
                 .collect();
-            return Ok(Selected::Candidates(snapshot.generation, candidates));
+            return Ok(Selected::Candidates(
+                snapshot.generation,
+                candidates,
+                bound_index.map(|index| Arc::clone(&bucket.slots[index].credential.id)),
+            ));
         }
         let chosen_index = options
             .chosen
@@ -802,25 +1506,18 @@ impl Scheduler {
         let bound_index = chosen_index.or(bound_index);
         let priority = bound_index
             .map(|index| bucket.slots[index].credential.priority)
-            .unwrap_or(highest_priority);
+            .unwrap_or_else(|| {
+                state
+                    .ready
+                    .iter()
+                    .map(|index| bucket.slots[*index].credential.priority)
+                    .max()
+                    .unwrap()
+            });
         if lowest_priority != highest_priority {
             state
                 .ready
                 .retain(|index| bucket.slots[*index].credential.priority == priority);
-        }
-        let websocket = if let Some(index) = bound_index {
-            prefer_ws && bucket.slots[index].websocket
-        } else {
-            prefer_ws
-                && state
-                    .ready
-                    .iter()
-                    .any(|index| bucket.slots[*index].websocket)
-        };
-        if prefer_ws {
-            state
-                .ready
-                .retain(|index| bucket.slots[*index].websocket == websocket);
         }
         let key = ViewKey {
             priority,
@@ -829,7 +1526,7 @@ impl Scheduler {
         if !state.views.contains_key(&key) && state.views.len() >= MAX_ROTATION_KEYS {
             state.views.clear();
         }
-        let BucketState { views, ready } = &mut *state;
+        let BucketState { views, ready, .. } = &mut *state;
         let view = views.entry(key).or_default();
         let mut attempted = 0;
         loop {
@@ -837,7 +1534,11 @@ impl Scheduler {
                 return Err(SelectionError::Unavailable);
             }
             let mut weighted_pool = None;
-            let selected = if strategy == Strategy::WeightedRoundRobin {
+            let selected = if options.mixed
+                && let Some(index) = bound_index
+            {
+                index
+            } else if strategy == Strategy::WeightedRoundRobin {
                 let dynamic =
                     ready.len() > MAX_WEIGHTED_MEMBERS || view.weighted.iter().any(|p| p.dynamic);
                 let pool_index = view
@@ -911,13 +1612,58 @@ impl Scheduler {
                     }
                 }
                 let c = &slot.credential;
+                let affinity_keys = if config.affinity.enabled
+                    && !session.is_some_and(|info| info.count_tokens)
+                {
+                    if let Some(info) = session {
+                        let mut keys = Vec::with_capacity(info.aliases.len() + 2);
+                        if let Some(identity) =
+                            info.cache_identity().or_else(|| request.session_id.clone())
+                        {
+                            keys.push(identity);
+                        }
+                        for alias in &info.aliases {
+                            keys.push(if info.caller_scope.is_empty() {
+                                Arc::clone(alias)
+                            } else {
+                                Arc::from(format!("{}\0{alias}", info.caller_scope))
+                            });
+                        }
+                        if let Some(fallback) = &info.fallback_session_id {
+                            if fallback.as_ref() != info.session_id.as_deref().unwrap_or_default()
+                                && !info.is_subagent
+                                && !info.is_fork
+                            {
+                                keys.push(if info.caller_scope.is_empty() {
+                                    Arc::clone(fallback)
+                                } else {
+                                    Arc::from(format!("{}\0{fallback}", info.caller_scope))
+                                });
+                            }
+                        }
+                        keys
+                    } else {
+                        request.session_id.iter().cloned().collect()
+                    }
+                } else {
+                    Vec::new()
+                };
                 return Ok(Selected::Lease(CredentialLease {
                     credential: Arc::clone(c),
                     epoch: c.registration_epoch,
                     version: c.credential_version,
                     sequence: self.sequence.fetch_add(1, Ordering::AcqRel) + 1,
                     model: Arc::clone(&request.model),
+                    state_model: self.with_state_model(c, &request.model, |key| {
+                        if key == request.model.as_ref() {
+                            Arc::clone(&request.model)
+                        } else {
+                            Arc::from(key)
+                        }
+                    }),
                     acquired_at: now,
+                    affinity_keys,
+                    lcp_binding: None,
                     in_flight: Arc::clone(&slot.in_flight),
                 }));
             }
@@ -953,11 +1699,13 @@ impl Scheduler {
         {
             return;
         }
-        if outcome.error_code.as_deref() == Some("request_canceled") {
+        if outcome.error_code.as_deref() == Some("request_canceled")
+            && outcome.retry_after.is_none()
+        {
             return;
         }
         slot.observations.lock().unwrap().record(
-            &lease.model,
+            &lease.state_model,
             &slot.credential.provider,
             &outcome,
             wall,
@@ -967,10 +1715,10 @@ impl Scheduler {
         }
         let config = self.config.read().unwrap();
         let watermark = self.sequence.load(Ordering::Acquire);
-        slot.state
-            .update(Some(canonical_model(&lease.model)), |state| {
-                state.apply(&lease, &outcome, &config, watermark, now)
-            });
+        slot.state.update(Some(&lease.state_model), |state| {
+            state.apply(&lease, &outcome, &config, watermark, now);
+            self.project_slot(slot, state, now);
+        });
         if !outcome.success && !outcome.request_scoped && !outcome.stream_truncated {
             let policy = config.affinity.policy_for(canonical_model(&lease.model));
             if policy == RebindPolicy::Any
@@ -978,11 +1726,21 @@ impl Scheduler {
                     && matches!(outcome.status, Some(401 | 402 | 403 | 404 | 429)))
             {
                 if let Some(provider) = snapshot.providers.get(slot.credential.provider.as_ref()) {
-                    provider
-                        .sessions
-                        .lock()
-                        .unwrap()
-                        .remove_credential(&slot.credential.id);
+                    let mut sessions = provider.sessions.lock().unwrap();
+                    for key in &lease.affinity_keys {
+                        sessions.remove_if(key, canonical_model(&lease.model), &slot.credential.id);
+                    }
+                }
+                if let Some((namespace, fingerprints, generation)) = &lease.lcp_binding
+                    && let Some(provider) =
+                        snapshot.providers.get(slot.credential.provider.as_ref())
+                {
+                    provider.matcher.lock().unwrap().remove_attempt(
+                        namespace,
+                        fingerprints,
+                        &slot.credential.id,
+                        *generation,
+                    );
                 }
             }
         }
@@ -999,11 +1757,13 @@ impl Scheduler {
         records
     }
     pub fn restore_cooldowns(&self, records: &[CooldownRecord], now: Instant) {
-        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        let snapshot = self.snapshot.read().unwrap();
         for record in records {
             if let Some(slot) = snapshot.credentials.get(record.credential_id.as_ref()) {
-                slot.state
-                    .update(Some(&record.model), |state| state.restore(record, now));
+                slot.state.update(None, |state| {
+                    state.restore(record, now);
+                    self.project_slot(slot, state, now);
+                });
             }
         }
     }
@@ -1054,7 +1814,7 @@ impl Scheduler {
                 serde_json::from_value::<source_state::SourceRecord>(record.clone())
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        let snapshot = self.snapshot.read().unwrap();
         let config = self.config.read().unwrap().clone();
         let watermark = self.sequence.load(Ordering::Acquire);
         for record in &decoded {
@@ -1073,22 +1833,48 @@ impl Scheduler {
                 .get("disable_cooling")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(config.disable_cooling);
-            slot.state
-                .update(Some(canonical_model(&record.model)), |state| {
-                    state.restore_source(record, disabled, watermark, now, wall_now)
-                })?;
+            slot.state.update(None, |state| {
+                state.restore_source(record, disabled, watermark, now, wall_now)?;
+                self.project_slot(slot, state, now);
+                Ok::<_, serde_json::Error>(())
+            })?;
+        }
+        for slot in snapshot.credentials.values() {
+            slot.state.update(None, |state| {
+                state.rescope_devin_quota(&slot.credential, config.devin_model_level_cooling, now);
+                self.project_slot(slot, state, now);
+            });
         }
         Ok(())
     }
     pub fn reset_cooldown(&self, id: &str, model: Option<&str>) -> bool {
-        let snapshot = Arc::clone(&self.snapshot.read().unwrap());
+        let snapshot = self.snapshot.read().unwrap();
         let Some(slot) = snapshot.credentials.get(id) else {
             return false;
         };
-        let model = model.map(canonical_model);
-        slot.state
-            .update(model, |state| state.reset(model, chrono::Utc::now()));
+        let reset = |model: Option<Arc<str>>| {
+            slot.state.update(None, |state| {
+                state.reset(model.as_deref(), chrono::Utc::now());
+                self.project_slot(slot, state, Instant::now());
+            })
+        };
+        if let Some(model) = model {
+            self.with_state_model(&slot.credential, model, |key| reset(Some(Arc::from(key))));
+        } else {
+            reset(None);
+        }
         true
+    }
+    pub(crate) fn affinity_rebind_policy(&self, model: &str) -> RebindPolicy {
+        let config = self
+            .config
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
+        if config.affinity.enabled {
+            config.affinity.policy_for(&canonical_model(model.trim()))
+        } else {
+            RebindPolicy::Any
+        }
     }
     pub fn lookup_affinity(
         &self,
@@ -1283,7 +2069,10 @@ impl Scheduler {
                 continue;
             }
             for model in c.models.iter() {
-                if runtime.blocked_until(canonical_model(model), now).is_none() {
+                if self
+                    .with_state_model(c, model, |key| runtime.blocked_until(key, now))
+                    .is_none()
+                {
                     models.insert(Arc::clone(model));
                 }
             }
@@ -1353,6 +2142,7 @@ fn normalize(value: &mut CredentialSnapshot) -> Result<(), SelectionError> {
     if value.id.trim().is_empty() || value.provider.trim().is_empty() {
         return Err(SelectionError::InvalidIdentity);
     }
+    value.adopted_at.get_or_insert_with(chrono::Utc::now);
     if let Some(priority) = value.attributes.get("priority") {
         value.priority = priority.trim().parse().unwrap_or(0);
     }
@@ -1396,22 +2186,6 @@ fn normalize(value: &mut CredentialSnapshot) -> Result<(), SelectionError> {
     value.ensure_index();
     Ok(())
 }
-fn websocket_enabled(c: &CredentialSnapshot) -> bool {
-    c.attributes
-        .get("websockets")
-        .and_then(|s| match s.trim() {
-            "true" | "1" | "TRUE" | "True" => Some(true),
-            "false" | "0" | "FALSE" | "False" => Some(false),
-            _ => None,
-        })
-        .or_else(|| {
-            c.metadata.get("websockets").and_then(|v| {
-                v.as_bool()
-                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-            })
-        })
-        .unwrap_or(false)
-}
 fn supports_model(c: &CredentialSnapshot, model: &str) -> bool {
     model.is_empty()
         || c.models
@@ -1430,6 +2204,62 @@ pub fn canonical_model(model: &str) -> &str {
     }
     model
 }
+fn lcp_namespace(
+    request: &SelectionRequest,
+    session: &SessionInfo,
+    config: &AffinityConfig,
+) -> Arc<str> {
+    let model = if request.provider.as_ref() == "antigravity" && config.never_models.is_empty() {
+        "*"
+    } else {
+        canonical_model(&request.model)
+    };
+    Arc::from(format!(
+        "lcp:v1::{}::{model}::{}",
+        request.provider, session.caller_scope
+    ))
+}
+
+fn session_binding(
+    request: &SelectionRequest,
+    session: Option<&SessionInfo>,
+    session_id: Option<&str>,
+    sessions: &affinity::SessionCache,
+    config: &AffinityConfig,
+    now: Instant,
+) -> Option<CredentialId> {
+    let model = canonical_model(&request.model);
+    let mut binding = session_id.and_then(|id| sessions.lookup(id, model, now));
+    if binding.is_none()
+        && let Some(info) = session
+    {
+        let aliases = info
+            .aliases
+            .iter()
+            .chain(
+                info.parent_session_id
+                    .iter()
+                    .filter(|_| !info.is_subagent || config.subagent_affinity),
+            )
+            .chain(info.fallback_session_id.iter());
+        for alias in aliases {
+            let key: Arc<str> = if info.caller_scope.is_empty() {
+                Arc::clone(alias)
+            } else {
+                Arc::from(format!("{}\0{alias}", info.caller_scope))
+            };
+            binding = sessions.lookup(&key, model, now);
+            if binding.is_some() {
+                break;
+            }
+        }
+        if binding.is_none() {
+            binding = info.preferred_credential.clone();
+        }
+    }
+    binding.filter(|id| scope_allows_credential(&request.scope, id))
+}
+
 fn scope_allows_provider(scope: &ScopeSnapshot, id: &ProviderId) -> bool {
     scope.providers.as_ref().is_none_or(|set| set.contains(id))
 }
@@ -1438,4 +2268,556 @@ fn scope_allows_credential(scope: &ScopeSnapshot, id: &CredentialId) -> bool {
         .credentials
         .as_ref()
         .is_none_or(|set| set.contains(id))
+}
+
+#[cfg(test)]
+mod antigravity_credit_tests {
+    use super::*;
+
+    #[test]
+    fn credit_pass_bypasses_only_positive_model_quota_and_preserves_capacity_and_force_blocks() {
+        let scheduler = Scheduler::default();
+        scheduler
+            .register(Arc::new(CredentialSnapshot {
+                id: "auth".into(),
+                provider: "antigravity".into(),
+                capacity: 1,
+                models: Arc::from([Arc::from("claude-opus")]),
+                ..Default::default()
+            }))
+            .unwrap();
+        let request = SelectionRequest {
+            provider: "antigravity".into(),
+            model: "claude-opus".into(),
+            pinned: Some("auth".into()),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let lease = scheduler.acquire(&request, now).unwrap();
+        assert!(
+            scheduler
+                .acquire_antigravity_credits(&request, now)
+                .is_err()
+        );
+        scheduler.complete_at(lease, crate::core::AttemptOutcome {
+            status: Some(429), retry_after: Some(Duration::from_secs(600)),
+            error_message: Some(r#"{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED"}]}}"#.into()),
+            ..Default::default()
+        }, now);
+        assert!(scheduler.acquire(&request, now).is_err());
+        let lease = scheduler
+            .acquire_antigravity_credits(&request, now)
+            .unwrap();
+        scheduler.complete_at(
+            lease,
+            crate::core::AttemptOutcome {
+                status: Some(429),
+                retry_after: Some(Duration::from_secs(600)),
+                error_code: Some("force_cooldown".into()),
+                error_message: Some("quota exhausted".into()),
+                ..Default::default()
+            },
+            now,
+        );
+        assert!(
+            scheduler
+                .acquire_antigravity_credits(&request, now)
+                .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod standalone_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn next_round_recovery_observes_all_cooldowns_without_claiming_capacity() {
+        let scheduler = Scheduler::default();
+        scheduler
+            .register(Arc::new(CredentialSnapshot {
+                id: "auth".into(),
+                provider: "p".into(),
+                models: Arc::from([Arc::from("m")]),
+                capacity: 1,
+                ..Default::default()
+            }))
+            .unwrap();
+        let request = SelectionRequest {
+            provider: "p".into(),
+            model: "m".into(),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let mut retry = RetryState::new(RetryConfig {
+            request_retry: 1,
+            ..Default::default()
+        });
+        let session = SessionInfo::default();
+        let error = AttemptOutcome::default();
+        assert_eq!(
+            scheduler.recovery_for_next_round(
+                std::slice::from_ref(&request),
+                &session,
+                &error,
+                &retry,
+                now
+            ),
+            Some(Duration::ZERO)
+        );
+        let lease = scheduler.acquire(&request, now).unwrap();
+        assert_eq!(
+            scheduler.recovery_for_next_round(
+                std::slice::from_ref(&request),
+                &session,
+                &error,
+                &retry,
+                now
+            ),
+            None
+        );
+        retry.record_attempt(&lease.credential);
+        scheduler.complete_at(
+            lease,
+            AttemptOutcome {
+                status: Some(500),
+                ..Default::default()
+            },
+            now,
+        );
+        assert_eq!(
+            scheduler.recovery_for_next_round(
+                std::slice::from_ref(&request),
+                &session,
+                &error,
+                &retry,
+                now
+            ),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(
+            scheduler.recovery_for_next_round(
+                std::slice::from_ref(&request),
+                &session,
+                &error,
+                &retry,
+                now + Duration::from_secs(60)
+            ),
+            Some(Duration::ZERO)
+        );
+        let mut excluded = request.clone();
+        excluded.excluded.insert("auth".into());
+        assert_eq!(
+            scheduler.recovery_for_next_round(&[excluded], &session, &error, &retry, now),
+            None
+        );
+        let mut wrong_pin = request.clone();
+        wrong_pin.pinned = Some("other".into());
+        assert_eq!(
+            scheduler.recovery_for_next_round(&[wrong_pin], &session, &error, &retry, now),
+            None
+        );
+        assert!(retry.next_round(&scheduler.credentials()));
+        assert_eq!(
+            scheduler.recovery_for_next_round(&[request], &session, &error, &retry, now),
+            None
+        );
+    }
+    #[test]
+    fn never_recovery_peeks_explicit_alias_parent_and_lcp_bindings_without_renewing() {
+        for source in [
+            "explicit",
+            "alias",
+            "parent",
+            "fallback",
+            "lcp",
+            "model-never",
+        ] {
+            let scheduler = Scheduler::new(SchedulerConfig {
+                affinity: AffinityConfig {
+                    enabled: true,
+                    ttl: Duration::from_secs(90),
+                    rebind: if source == "model-never" {
+                        RebindPolicy::Any
+                    } else {
+                        RebindPolicy::Never
+                    },
+                    never_models: if source == "model-never" {
+                        [Arc::from("m")].into()
+                    } else {
+                        HashSet::new()
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            for id in ["bound", "ready"] {
+                scheduler
+                    .register(Arc::new(CredentialSnapshot {
+                        id: id.into(),
+                        provider: "p".into(),
+                        models: Arc::from([Arc::from("m")]),
+                        capacity: 1,
+                        ..Default::default()
+                    }))
+                    .unwrap();
+            }
+            let now = Instant::now();
+            let mut request = SelectionRequest {
+                provider: "p".into(),
+                model: "m(high)".into(),
+                pinned: Some("bound".into()),
+                ..Default::default()
+            };
+            let mut session = SessionInfo {
+                explicit: source != "lcp",
+                session_id: Some("session".into()),
+                caller_scope: "caller".into(),
+                ..Default::default()
+            };
+            if source == "lcp" {
+                session.session_id = None;
+                session.turns = lcp::canonical_turns(
+                    "openai",
+                    &serde_json::json!({"messages":[{"role":"user","content":"hello"}]}),
+                );
+            }
+            let lease = scheduler
+                .acquire_with_session(&request, &mut session, now)
+                .unwrap();
+            let mut retry = RetryState::new(RetryConfig {
+                request_retry: 1,
+                ..Default::default()
+            });
+            retry.record_attempt(&lease.credential);
+            let error = AttemptOutcome {
+                status: Some(500),
+                ..Default::default()
+            };
+            scheduler.complete_at(lease, error.clone(), now);
+            request.pinned = None;
+            match source {
+                "alias" => {
+                    session.aliases.push(session.session_id.take().unwrap());
+                }
+                "parent" => {
+                    session.parent_session_id = session.session_id.take();
+                }
+                "fallback" => {
+                    session.fallback_session_id = session.session_id.take();
+                }
+                _ => {}
+            }
+            let snapshot = scheduler.snapshot.read().unwrap();
+            let provider = &snapshot.providers["p"];
+            let generation = provider.matcher.lock().unwrap().generation;
+            assert_eq!(
+                scheduler.recovery_for_next_round(
+                    std::slice::from_ref(&request),
+                    &session,
+                    &error,
+                    &retry,
+                    now + Duration::from_secs(30)
+                ),
+                Some(Duration::from_secs(30)),
+                "{source}"
+            );
+            assert_eq!(
+                provider.matcher.lock().unwrap().generation,
+                generation,
+                "{source}"
+            );
+            assert_eq!(
+                provider.sessions.lock().unwrap().lookup(
+                    "caller\0session",
+                    "m",
+                    now + Duration::from_secs(90)
+                ),
+                None,
+                "{source}"
+            );
+            if source == "lcp" {
+                let (fingerprints, minimum, tails, environment) =
+                    lcp::PrefixMatcher::prepare(&session.turns);
+                assert!(
+                    provider
+                        .matcher
+                        .lock()
+                        .unwrap()
+                        .peek(
+                            &lcp_namespace(
+                                &request,
+                                &session,
+                                &scheduler.config.read().unwrap().affinity
+                            ),
+                            &fingerprints,
+                            minimum,
+                            &tails,
+                            &environment,
+                            now + Duration::from_secs(90)
+                        )
+                        .is_none()
+                );
+            }
+            let mut bypass = session.clone();
+            bypass.count_tokens = true;
+            assert_eq!(
+                scheduler.recovery_for_next_round(
+                    std::slice::from_ref(&request),
+                    &bypass,
+                    &error,
+                    &retry,
+                    now
+                ),
+                Some(Duration::ZERO),
+                "{source}"
+            );
+            request.scope.credentials = Some(Arc::new([Arc::from("ready")].into()));
+            assert_eq!(
+                scheduler.recovery_for_next_round(&[request], &session, &error, &retry, now),
+                Some(Duration::ZERO),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn never_recovery_rejects_conflicting_ambiguous_and_rebind_worthy_bindings() {
+        let scheduler = Scheduler::new(SchedulerConfig {
+            affinity: AffinityConfig {
+                enabled: true,
+                rebind: RebindPolicy::Never,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let now = Instant::now();
+        let mut session = SessionInfo {
+            explicit: true,
+            session_id: Some("session".into()),
+            ..Default::default()
+        };
+        let mut requests = Vec::new();
+        for (id, provider) in [("a", "p"), ("b", "q")] {
+            scheduler
+                .register(Arc::new(CredentialSnapshot {
+                    id: id.into(),
+                    provider: provider.into(),
+                    models: Arc::from([Arc::from("m")]),
+                    ..Default::default()
+                }))
+                .unwrap();
+            let request = SelectionRequest {
+                provider: provider.into(),
+                model: "m".into(),
+                ..Default::default()
+            };
+            drop(
+                scheduler
+                    .acquire_with_session(&request, &mut session, now)
+                    .unwrap(),
+            );
+            requests.push(request);
+        }
+        let retry = RetryState::new(RetryConfig {
+            request_retry: 1,
+            ..Default::default()
+        });
+        let transient = AttemptOutcome {
+            status: Some(500),
+            ..Default::default()
+        };
+        assert_eq!(
+            scheduler.recovery_for_next_round(&requests, &session, &transient, &retry, now),
+            None
+        );
+        let mut conflict = requests[0].clone();
+        conflict.pinned = Some("b".into());
+        assert_eq!(
+            scheduler.recovery_for_next_round(&[conflict], &session, &transient, &retry, now),
+            None
+        );
+        for error in [
+            AttemptOutcome {
+                status: Some(403),
+                ..Default::default()
+            },
+            AttemptOutcome {
+                status: Some(429),
+                ..Default::default()
+            },
+            AttemptOutcome {
+                error_code: Some("session_auth_unavailable".into()),
+                ..Default::default()
+            },
+            AttemptOutcome {
+                status: Some(400),
+                error_message: Some("invalid_grant".into()),
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(
+                scheduler.recovery_for_next_round(&requests[..1], &session, &error, &retry, now),
+                None
+            );
+        }
+        assert_eq!(
+            scheduler.recovery_for_next_round(&requests[..1], &session, &transient, &retry, now),
+            Some(Duration::ZERO)
+        );
+        scheduler.configure(SchedulerConfig::default());
+        assert_eq!(
+            scheduler.recovery_for_next_round(&requests, &session, &transient, &retry, now),
+            Some(Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn quota_floor_only_applies_to_attempted_ordinary_quota_with_cooling_enabled() {
+        for mode in [
+            "ordinary",
+            "unattempted",
+            "global-disabled",
+            "auth-disabled",
+            "transient",
+            "transient-zero",
+            "live-quota",
+        ] {
+            let scheduler = Scheduler::new(SchedulerConfig {
+                disable_cooling: mode == "global-disabled",
+                ..Default::default()
+            });
+            let mut credential = CredentialSnapshot {
+                id: "auth".into(),
+                provider: "p".into(),
+                models: Arc::from([Arc::from("m")]),
+                ..Default::default()
+            };
+            if mode == "auth-disabled" {
+                credential
+                    .metadata
+                    .insert("disable_cooling".into(), serde_json::json!(true));
+            }
+            let credential = Arc::new(credential);
+            scheduler.register(Arc::clone(&credential)).unwrap();
+            let request = SelectionRequest {
+                provider: "p".into(),
+                model: "m".into(),
+                ..Default::default()
+            };
+            let now = Instant::now();
+            let transient = matches!(mode, "transient" | "transient-zero" | "live-quota");
+            // A concurrent ordinary quota remains authoritative over a transient zero hint.
+            let quota_lease =
+                (mode == "live-quota").then(|| scheduler.acquire(&request, now).unwrap());
+            let lease = scheduler.acquire(&request, now).unwrap();
+            if let Some(quota_lease) = quota_lease {
+                scheduler.complete_at(
+                    quota_lease,
+                    AttemptOutcome {
+                        status: Some(429),
+                        ..Default::default()
+                    },
+                    now,
+                );
+            }
+            let outcome = AttemptOutcome {
+                status: Some(429),
+                transient_rate_limit: transient,
+                retry_after: if transient {
+                    Some(Duration::from_secs(if mode == "transient" { 2 } else { 0 }))
+                } else {
+                    None
+                },
+                ..Default::default()
+            };
+            scheduler.complete_at(lease, outcome.clone(), now);
+            let mut retry = RetryState::new(RetryConfig {
+                request_retry: 1,
+                max_retry_interval: Duration::from_secs(5),
+                ..Default::default()
+            });
+            if mode != "unattempted" {
+                retry.record_attempt(&credential);
+            }
+            let delay = scheduler
+                .recovery_for_next_round(&[request], &SessionInfo::default(), &outcome, &retry, now)
+                .unwrap();
+            let seconds = match mode {
+                "ordinary" | "live-quota" => 10,
+                "unattempted" => 1,
+                "transient" => 2,
+                _ => 0,
+            };
+            assert_eq!(delay, Duration::from_secs(seconds), "{mode}");
+            assert_eq!(retry.cooldown_wait(delay).is_some(), seconds <= 5, "{mode}");
+        }
+    }
+
+    #[test]
+    fn credential_state_recovery_reads_prefixed_and_oauth_alias_cooldowns() {
+        for (failed, recovered) in [("team/public", "native"), ("native", "team/public")] {
+            let scheduler = Scheduler::default();
+            scheduler
+                .register(Arc::new(CredentialSnapshot {
+                    id: "a".into(),
+                    provider: "codex".into(),
+                    prefix: "team".into(),
+                    models: ["team/public", "native"].map(Arc::from).into(),
+                    metadata: [(
+                        "model_aliases".into(),
+                        serde_json::json!([{"name":"native", "alias":"public"}]),
+                    )]
+                    .into(),
+                    ..Default::default()
+                }))
+                .unwrap();
+            let now = Instant::now();
+            let mut request = SelectionRequest {
+                provider: "codex".into(),
+                model: failed.into(),
+                ..Default::default()
+            };
+            let lease = scheduler.acquire(&request, now).unwrap();
+            scheduler.complete_at(
+                lease,
+                AttemptOutcome {
+                    status: Some(429),
+                    retry_after: Some(Duration::from_secs(120)),
+                    ..Default::default()
+                },
+                now,
+            );
+            request.model = recovered.into();
+            let retry = RetryState::new(RetryConfig {
+                request_retry: 1,
+                ..Default::default()
+            });
+            assert_eq!(
+                scheduler.recovery_for_next_round(
+                    &[request],
+                    &SessionInfo::default(),
+                    &AttemptOutcome::default(),
+                    &retry,
+                    now
+                ),
+                Some(Duration::from_secs(120))
+            );
+            let credential = scheduler.credential("a").unwrap();
+            let verification = scheduler
+                .lease_for_management(&credential, recovered)
+                .unwrap();
+            assert_eq!(verification.model.as_ref(), recovered);
+            assert_eq!(verification.state_model.as_ref(), "native");
+            scheduler.complete_at(
+                verification,
+                AttemptOutcome {
+                    success: true,
+                    ..Default::default()
+                },
+                now,
+            );
+            assert!(scheduler.cooldowns(now).is_empty());
+        }
+    }
 }

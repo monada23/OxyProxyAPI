@@ -24,6 +24,7 @@ pub enum LegacyOperation {
     GetOAuthCallbackV8,
     PostOAuthCallbackV8,
     GetLatestVersion,
+    GetConfig,
     ListPlugins,
     ListPluginStore,
     InstallPluginFromStore,

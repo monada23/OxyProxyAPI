@@ -3,7 +3,8 @@ use crate::translate::{
     claude, codex,
     common::{
         payload::{self, PayloadInput},
-        summary, thinking,
+        summary::{SummaryConfig, SummaryMode},
+        thinking,
         thinking_pipeline::{self, ThinkingInput},
     },
     openai,
@@ -35,7 +36,7 @@ impl CopilotProvider {
         let route: Route = serde_json::from_value(request.metadata["copilot.route"].clone())
             .map_err(|_| failure(StatusCode::BAD_REQUEST, "copilot: invalid route plan"))?;
         let model = thinking::parse_suffix(&request.model).model.to_owned();
-        let plan = if catalog::tier(&model).is_empty() {
+        let (route, plan) = if catalog::tier(&model).is_empty() {
             let current = self.resolve_route(&credential, &model)?;
             if current.endpoint != route.endpoint {
                 return Err(failure(
@@ -43,21 +44,36 @@ impl CopilotProvider {
                     "copilot: model route changed after refresh",
                 ));
             }
-            None
+            (current, None)
         } else {
-            Some(self.auto.request_plan(context.request_id).ok_or_else(|| {
+            let route = self
+                .plan_auto(
+                    &mut request,
+                    credential.clone(),
+                    &context,
+                    catalog::tier(&model),
+                    &cancel,
+                    true,
+                )
+                .await?;
+            let plan = self.auto.request_plan(context.request_id).ok_or_else(|| {
                 failure(
                     StatusCode::BAD_REQUEST,
                     "copilot: expired Fusion route plan",
                 )
-            })?)
+            })?;
+            (route, Some(plan))
         };
+        request.metadata.insert(
+            "copilot.route".into(),
+            serde_json::to_value(&route).expect("route serialization"),
+        );
         self.prepare_route(request, credential, context, cancel, route, plan)
             .await
     }
     pub(super) async fn prepare_route(
         &self,
-        request: ExecutionRequest,
+        mut request: ExecutionRequest,
         credential: Arc<CredentialSnapshot>,
         context: Arc<RequestContext>,
         cancel: CancellationToken,
@@ -111,7 +127,7 @@ impl CopilotProvider {
                 "copilot: Decisions does not support streaming",
             ));
         }
-        let input = state::parse_input(&input_value, source);
+        let mut input = state::parse_input(&input_value, source);
         let mut working = input_value.clone();
         if let Some(plan) = &plan {
             self.auto.prepare_history(plan, &mut working, source)?;
@@ -179,7 +195,37 @@ impl CopilotProvider {
         }
         body["model"] = json!(route.info.id);
         if target != "openai-decisions" {
+            let mut summary = crate::providers::request_summary::request_summary(
+                &body,
+                &working,
+                if original == request.payload {
+                    &[]
+                } else {
+                    &original
+                },
+                source,
+                if target == "openai-response" {
+                    "codex"
+                } else {
+                    target
+                },
+                Some(&route.info),
+            );
             thinking_defaults(&mut body, &working, &route, source, stream);
+            if summary.mode == SummaryMode::Unspecified
+                && (!route.default_effort.is_empty() || route.default_budget > 0)
+                && (target == "openai-response"
+                    || target == "claude"
+                        && matches!(
+                            body["thinking"]["type"].as_str(),
+                            Some("adaptive" | "enabled")
+                        ))
+            {
+                summary = SummaryConfig {
+                    mode: SummaryMode::Enabled,
+                    detail: "auto".into(),
+                };
+            }
             let mut thinking_model = request.model.to_string();
             if let Some(plan) = &plan {
                 thinking_model = route.info.id.to_string();
@@ -193,7 +239,7 @@ impl CopilotProvider {
                     }
                 }
             }
-            thinking_pipeline::apply(
+            thinking_pipeline::apply_with_plugins(
                 &mut body,
                 ThinkingInput {
                     model: &thinking_model,
@@ -202,10 +248,13 @@ impl CopilotProvider {
                     provider: "copilot",
                     model_info: Some(&route.info),
                     source: Some(&working),
-                    summary: summary::extract(&working, source, false),
+                    summary,
                     configuration_updates_changed: translated.configuration_updates_changed,
                 },
+                context.translation_hooks.as_deref(),
+                cancel.clone(),
             )
+            .await
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
             wire::normalize(&mut body, &route, source, &working, stream);
             if target == "openai-response" {
@@ -214,17 +263,29 @@ impl CopilotProvider {
         }
         let replay_auth = plan
             .as_ref()
-            .map(|p| p.replay.to_string())
+            .map(|p| {
+                if p.step().role == "draft" {
+                    p.turn.interaction.to_string()
+                } else {
+                    p.replay.to_string()
+                }
+            })
             .unwrap_or_else(|| credential.id.to_string());
+        let replay_context = plan.as_ref().map(|p| {
+            let mut context = (*context).clone();
+            context.session_id = Some(Arc::from(p.turn.session.to_string()));
+            context
+        });
         let replay = self.turns.prepare_replay(
             &replay_auth,
-            &context,
+            replay_context.as_ref().unwrap_or(&context),
             &request,
             &route,
             &working,
             &mut body,
             plan.as_ref().is_some_and(|p| p.step().role == "draft"),
             &self.config,
+            &mut input,
         );
         if target == "claude" {
             cache_control(&mut body, &input_value, &original);
@@ -309,7 +370,7 @@ impl CopilotProvider {
         });
         let mut headers = wire::inference_headers(&route, &body, &input.initiator, &turn)?;
         if let Some(plan) = &plan {
-            if (self.clock)() >= plan.selection.expires_at {
+            if !count && (self.clock)() >= plan.selection.expires_at {
                 return Err(failure(
                     StatusCode::BAD_REQUEST,
                     "copilot: Fusion routing turn token expired; submit a new user turn",
@@ -333,6 +394,39 @@ impl CopilotProvider {
                 StatusCode::UNAUTHORIZED,
                 "copilot: missing trusted API endpoint",
             ));
+        }
+        let effort =
+            crate::translate::common::thinking_fields::extract_for_usage(&body, &route.format);
+        let effort = if crate::translate::common::thinking_fields::has_config(&effort) {
+            use crate::translate::common::thinking::{Mode, budget_to_level};
+            match effort.mode {
+                Mode::None => "none".to_owned(),
+                Mode::Auto => "auto".to_owned(),
+                Mode::Level => effort.level.trim().to_ascii_lowercase(),
+                Mode::Budget => budget_to_level(effort.budget).unwrap_or("").to_owned(),
+            }
+        } else {
+            String::new()
+        };
+        request
+            .metadata
+            .insert("reasoning_effort".into(), json!(effort));
+        let usage_model = if plan.is_none() {
+            thinking::parse_suffix(&request.model).model.to_owned()
+        } else if self.home.is_some() {
+            format!("copilot/{}", route.info.id)
+        } else {
+            route.info.id.to_string()
+        };
+        request
+            .metadata
+            .insert("usage_model".into(), json!(usage_model));
+        request.metadata.remove("home_result_model");
+        if self.home.is_some() && plan.is_some() {
+            request.metadata.insert(
+                "home_result_model".into(),
+                json!(thinking::parse_suffix(&request.model).model),
+            );
         }
         let bytes = Bytes::from(serde_json::to_vec(&body).unwrap());
         let mut outbound = PreparedRequest {
@@ -396,16 +490,20 @@ async fn translate_request_with_hooks(
         body,
         stream,
     };
-    let bytes = if let Some(hooks) = &context.translation_hooks {
-        hooks.normalize_request(input(bytes), cancel.clone()).await
-    } else {
-        bytes
-    };
     check_cancel(&cancel)?;
     match translate_request(source, route, catalogs, bytes.clone(), stream, context) {
-        Ok(translated) => Ok(translated),
+        Ok(mut translated) => {
+            if let Some(hooks) = &context.translation_hooks {
+                translated.body = hooks
+                    .normalize_request(input(translated.body), cancel.clone())
+                    .await;
+            }
+            check_cancel(&cancel)?;
+            Ok(translated)
+        }
         Err(error) => {
             if let Some(hooks) = &context.translation_hooks {
+                let bytes = hooks.normalize_request(input(bytes), cancel.clone()).await;
                 if let Some(body) = hooks.translate_request(input(bytes), cancel.clone()).await {
                     check_cancel(&cancel)?;
                     return Ok(crate::translate::TranslatedRequest {
@@ -456,14 +554,7 @@ fn translate_request(
             }
             Ok(out)
         }
-        "openai" => openai::translate_request(
-            source,
-            &route.info.id,
-            bytes,
-            stream,
-            context,
-            Some(&route.info),
-        ),
+        "openai" => openai::translate_request_copilot(source, &route.info.id, bytes, stream),
         "openai-response" => {
             if source == "openai-response" {
                 return Ok(crate::translate::TranslatedRequest {

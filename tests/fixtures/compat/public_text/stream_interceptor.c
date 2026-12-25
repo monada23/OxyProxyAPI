@@ -34,7 +34,7 @@ static int observe(const uint8_t *request,size_t len) {
 }
 static int call(const char *method,const uint8_t *request,size_t len,buffer *out) {
  if(!strcmp(method,"plugin.register"))
-  return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":2,\"metadata\":{\"name\":\"stream-interceptor\"},\"capabilities\":{\"response_stream_interceptor\":true}}}");
+  return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":2,\"metadata\":{\"name\":\"stream-interceptor\",\"version\":\"fixture\",\"author\":\"fixture\",\"githubrepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"response_stream_interceptor\":true}}}");
  if(!strcmp(method,"fixture.configure_stream")) {
   char *input=malloc(len+1); if(!input)return 1;
   memcpy(input,request,len); input[len]=0; enabled=strstr(input,"\"enabled\":true")!=NULL;
@@ -54,13 +54,13 @@ static int call(const char *method,const uint8_t *request,size_t len,buffer *out
   const char *index_field=strstr(input,"\"ChunkIndex\":");long index=index_field?strtol(index_field+13,NULL,10):-2;
   if(observe(request,len)) { free(input); return 1; }
   if(index==-1) {
-   free(input); return reply(out,"{\"ok\":true,\"result\":{\"Headers\":{\"X-Stream-Init\":[\"init\"],\"X-Stream-Stage\":[\"init\"],\"X-Stream-Values\":[\"one\",\"two\"],\"Connection\":[\"x-hidden\"],\"X-Hidden\":[\"secret\"],\"Set-Cookie\":[\"secret=value\"],\"Content-Length\":[\"123\"]},\"Body\":\"aWdub3JlZC1pbml0\",\"DropChunk\":true}}");
+   free(input); return reply(out,"{\"ok\":true,\"result\":{\"headers\":{\"X-Stream-Init\":[\"init\"],\"X-Stream-Stage\":[\"init\"],\"X-Stream-Values\":[\"one\",\"two\"],\"Connection\":[\"x-hidden\"],\"X-Hidden\":[\"secret\"],\"Set-Cookie\":[\"secret=value\"],\"Content-Length\":[\"123\"]},\"clearHeaders\":[\"Connection\"],\"Body\":\"aWdub3JlZC1pbml0\",\"dropChunk\":true}}");
   }
   if(drop_first&&index==0) {
-   free(input); return reply(out,"{\"ok\":true,\"result\":{\"DropChunk\":true}}");
+   free(input); return reply(out,"{\"ok\":true,\"result\":{\"dropChunk\":true}}");
   }
   if(index==(drop_first?1:0)) {
-   char json[4608];snprintf(json,sizeof(json),"{\"ok\":true,\"result\":{\"Headers\":{\"X-Stream-First\":[\"first\"],\"X-Stream-Stage\":[\"payload\"]},\"Body\":\"%s\"}}",replacement);
+   char json[4608];snprintf(json,sizeof(json),"{\"ok\":true,\"result\":{\"Headers\":{\"X-Stream-First\":[\"first\"],\"X-Stream-Stage\":[\"payload\"]},\"body\":\"%s\\r\\n\",\"DropChunk\":null}}",replacement);
    free(input);return reply(out,json);
   }
   if(index==1&&next_body[0]) {

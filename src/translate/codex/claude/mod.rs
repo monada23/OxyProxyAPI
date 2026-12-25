@@ -6,7 +6,28 @@ pub fn request(
     model: &str,
     source: &Value,
     raw: &[u8],
+    stream: bool,
+) -> Result<Value, ExecutionError> {
+    request_with_compat(model, source, raw, stream, false)
+}
+
+pub fn request_with_compat(
+    model: &str,
+    source: &Value,
+    raw: &[u8],
+    stream: bool,
+    is_compat: bool,
+) -> Result<Value, ExecutionError> {
+    request_with_options(model, source, raw, stream, is_compat, false)
+}
+
+pub fn request_with_options(
+    model: &str,
+    source: &Value,
+    raw: &[u8],
     _stream: bool,
+    is_compat: bool,
+    visible_commentary: bool,
 ) -> Result<Value, ExecutionError> {
     let raw = std::str::from_utf8(raw).map_err(|e| error(e.to_string()))?;
     let mut out = json!({"model":model,"instructions":"","input":[],"parallel_tool_calls":source.pointer("/tool_choice/disable_parallel_tool_use")!=Some(&Value::Bool(true)),"reasoning":{"effort":"medium"},"stream":true,"store":false,"include":["reasoning.encrypted_content"]});
@@ -79,14 +100,21 @@ pub fn request(
         pending_ids.clear();
         let mut dropped = false;
         let mut sendable = false;
+        let mut commentary_mirror = None;
         for (pi, part) in ordered {
             let ty = s(field(part, "type"));
+            if !matches!(ty, "text" | "thinking") {
+                commentary_mirror = None;
+            }
             if !matches!(ty, "text" | "image" | "document" | "container_upload") {
                 flush(&mut input, &mut parts, role, &mut last_assistant);
             }
             match ty {
                 "text" => {
                     let value = s(field(part, "text"));
+                    if commentary_mirror.take() == Some(value) {
+                        continue;
+                    }
                     sendable |= !value.is_empty();
                     parts.push(text(role, value));
                 }
@@ -107,6 +135,7 @@ pub fn request(
                     }
                 }
                 "thinking" if role == "assistant" => {
+                    commentary_mirror = None;
                     let sig = s(field(part, "signature"));
                     if sig == "cli-proxy-api:codex-commentary" {
                         let mut m = message(
@@ -114,7 +143,13 @@ pub fn request(
                             vec![text("assistant", s(field(part, "thinking")))],
                         );
                         m["phase"] = json!("commentary");
+                        if let Some(i) = last_assistant.take() {
+                            input[i]["phase"] = json!("commentary");
+                        }
                         input.push(m);
+                        if visible_commentary {
+                            commentary_mirror = part.get("thinking").and_then(Value::as_str);
+                        }
                     } else if let Some(signature) =
                         replay_signature(replay_target_model(model, source), sig)
                     {
@@ -122,6 +157,16 @@ pub fn request(
                             input[i]["phase"] = json!("commentary")
                         }
                         input.push(json!({"type":"reasoning","summary":[],"content":null,"encrypted_content":signature}));
+                    } else if is_compat
+                        && (sig.trim().is_empty()
+                            || (part.get("signature").is_some_and(Value::is_string)
+                                && crate::translate::common::signature::detect(sig)
+                                    == crate::translate::common::signature::Provider::Unknown))
+                    {
+                        if let Some(i) = last_assistant.take() {
+                            input[i]["phase"] = json!("commentary")
+                        }
+                        input.push(json!({"type":"reasoning","summary":[],"content":null,"encrypted_content":sig}));
                     }
                 }
                 "tool_use" => {

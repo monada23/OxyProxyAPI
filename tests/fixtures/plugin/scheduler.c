@@ -92,6 +92,10 @@ static int call(const char *method, const uint8_t *input, size_t len, buffer *ou
         }
         return reply(out,pick_response ? pick_response : "{\"ok\":true,\"result\":{}}");
     }
+    if (!strcmp(method, "websocket.response_event")) {
+        if (observe(input,len)) return 1;
+        return reply(out,"{\"ok\":true,\"result\":{}}");
+    }
     if (!strcmp(method, "scheduler.continuity")) {
         if (observe(input,len)) return 1;
         int rc = reply(out,continuity_response ? continuity_response : "{\"ok\":true,\"result\":{}}");

@@ -5,6 +5,7 @@ use crate::{
     core::CredentialSnapshot,
     plugin::adapters::PluginAdapter,
     runtime::{
+        RuntimeError,
         assembly::Application,
         plugin_store::{self, PluginStore, text},
     },
@@ -16,15 +17,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
 pub(super) struct NativeCache {
+    adapter: Weak<PluginAdapter>,
     supported: Option<Vec<String>>,
-    pub(super) management: Option<Arc<super::plugin_http::ManagementRegistration>>,
+}
+impl NativeCache {
+    pub(super) fn refresh(&mut self, plugin: &Arc<PluginAdapter>) {
+        if self.adapter.as_ptr() != Arc::as_ptr(plugin) {
+            *self = Self {
+                adapter: Arc::downgrade(plugin),
+                ..Self::default()
+            };
+        }
+    }
 }
 pub struct PluginOperations {
     pub(super) application: Arc<Application>,
@@ -124,14 +135,52 @@ impl PluginOperations {
         };
         Ok(match operation {
             GetPluginConfig => {
-                let config = self
-                    .application
-                    .config
-                    .read()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
+                let Some(manager) = self.application.config_manager.as_ref() else {
+                    return Ok(error(
+                        500,
+                        "config_read_failed",
+                        "configuration manager unavailable",
+                    ));
+                };
+                let snapshot = match manager.snapshot() {
+                    Ok(snapshot) => snapshot,
+                    Err(failure) => {
+                        return Ok(error(500, "config_read_failed", failure.to_string()));
+                    }
+                };
+                let config = &snapshot.config;
                 if let Some(item) = config.value["plugins"]["configs"].get(&id) {
-                    json_response(200, item.clone())
+                    let document = match crate::config::Config::document_value(&snapshot.bytes) {
+                        Ok(document) => document,
+                        Err(failure) => {
+                            return Ok(error(
+                                500,
+                                "plugin_config_encode_failed",
+                                failure.to_string(),
+                            ));
+                        }
+                    };
+                    let raw = &document["plugins"]["configs"][&id];
+                    json_response(
+                        200,
+                        if raw.is_object() {
+                            raw.clone()
+                        } else {
+                            let mut object = serde_json::Map::new();
+                            if let Some(enabled) =
+                                item.get("enabled").filter(|value| value.is_boolean())
+                            {
+                                object.insert("enabled".into(), enabled.clone());
+                            }
+                            if let Some(priority) = item
+                                .get("priority")
+                                .filter(|value| value.as_i64().is_some_and(|value| value != 0))
+                            {
+                                object.insert("priority".into(), priority.clone());
+                            }
+                            Value::Object(object)
+                        },
+                    )
                 } else if self.registered(&id).await {
                     json_response(200, json!({}))
                 } else {
@@ -188,6 +237,21 @@ impl PluginOperations {
             _ => unreachable!(),
         })
     }
+    fn saved_config(&self) -> Result<crate::config::Config, Response<Body>> {
+        self.application
+            .config_manager
+            .as_ref()
+            .ok_or_else(|| {
+                error(
+                    500,
+                    "config_read_failed",
+                    "configuration manager unavailable",
+                )
+            })?
+            .snapshot()
+            .map(|snapshot| snapshot.config)
+            .map_err(|failure| error(500, "config_read_failed", failure.to_string()))
+    }
     async fn registered(&self, id: &str) -> bool {
         self.application
             .management_plugins()
@@ -196,12 +260,10 @@ impl PluginOperations {
             .any(|plugin| plugin.adapter.native.id() == id)
     }
     async fn list_plugins(&self, v8: bool) -> Response<Body> {
-        let config = self
-            .application
-            .config
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let config = match self.saved_config() {
+            Ok(config) => config,
+            Err(response) => return response,
+        };
         let root = match plugin_store::directory(&config.value) {
             Ok(root) => root,
             Err(failure) => return error(500, "plugin_directory_invalid", failure.to_string()),
@@ -268,7 +330,13 @@ impl PluginOperations {
                     entry["quota_provider"] = json!(identifier);
                 }
             }
-            entry["menus"] = Value::Array(self.menus(adapter).await);
+            entry["menus"] = Value::Array(
+                plugin
+                    .management
+                    .as_ref()
+                    .map(|registration| registration.menus())
+                    .unwrap_or_default(),
+            );
         }
         let enabled = config.value["plugins"]["enabled"] == true;
         for entry in entries.values_mut() {
@@ -285,23 +353,30 @@ impl PluginOperations {
             .await
             .retain(|instance, _| instances.contains(instance));
     }
-    async fn menus(&self, plugin: &Arc<PluginAdapter>) -> Vec<Value> {
-        self.management_registration(plugin).await.menus()
-    }
     async fn delete_plugin(&self, id: &str) -> Response<Body> {
-        let config = self
-            .application
-            .config
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let config = match self.saved_config() {
+            Ok(config) => config,
+            Err(response) => return response,
+        };
         let configured = config.value["plugins"]["configs"].get(id).is_some();
+        if let Err(failure) = plugin_store::directory(&config.value) {
+            return error(500, "plugin_directory_invalid", failure.to_string());
+        }
         let path = match plugin_store::plugin_path(&config.value, id) {
             Ok(path) => path,
             Err(failure) => return error(500, "plugin_discovery_failed", failure.to_string()),
         };
         if path.is_none() && !configured {
             return error(404, "plugin_not_found", "plugin not found");
+        }
+        if self.application.management_plugin_busy(id).await
+            && !self.application.management_unload_plugin(id).await
+            && self.application.management_plugin_busy(id).await
+        {
+            return json_response(
+                409,
+                json!({"error":"plugin_delete_requires_restart","message":"loaded plugin cannot be deleted while the server is running","restart_required":true}),
+            );
         }
         let deleted = if let Some(path) = &path {
             match std::fs::remove_file(path) {
@@ -317,7 +392,14 @@ impl PluginOperations {
                 .management_save_plugin_config(id, None, false)
                 .await
         } else {
-            self.application.reload().await
+            let application = self.application.clone();
+            self.application.tasks.spawn(async move {
+                if let Err(error) = application.reload().await {
+                    tracing::warn!(%error, "plugins could not be reloaded after deletion");
+                }
+                Ok(())
+            });
+            Ok(())
         };
         if let Err(failure) = changed {
             return json_response(
@@ -331,18 +413,22 @@ impl PluginOperations {
         )
     }
     async fn list_store(&self, refresh: &str) -> Response<Body> {
-        let config = self
-            .application
-            .config
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let config = match self.saved_config() {
+            Ok(config) => config,
+            Err(response) => return response,
+        };
         let root = match plugin_store::directory(&config.value) {
             Ok(root) => root,
             Err(failure) => return error(500, "plugin_directory_invalid", failure.to_string()),
         };
-        let sources = self.store.sources(&config.value);
+        let sources = match self.store.sources(&config.value) {
+            Ok(sources) => sources,
+            Err(failure) => {
+                return error(500, "plugin_store_source_invalid", failure.to_string());
+            }
+        };
         let cancel = CancellationToken::new();
+        let _cancel_on_drop = cancel.clone().drop_guard();
         let (plugins, errors) = self
             .store
             .catalog(
@@ -353,11 +439,7 @@ impl PluginOperations {
             )
             .await;
         if plugins.is_empty() && !errors.is_empty() {
-            return error(
-                502,
-                "plugin_store_registry_failed",
-                text(&errors[0], "message"),
-            );
+            return error(502, "plugin_store_registry_failed", &errors[0].message);
         }
         let files = match plugin_store::discover(&config.value) {
             Ok(files) => files,
@@ -368,67 +450,109 @@ impl PluginOperations {
         for item in &plugins {
             *counts.entry(text(&item.plugin, "id")).or_default() += 1;
         }
-        let mut entries = Vec::new();
-        for item in &plugins {
+        let refresh = refresh.trim().eq_ignore_ascii_case("true") || refresh.trim() == "1";
+        let resolved = futures_util::future::join_all(plugins.iter().map(async |item| {
             let plugin = &item.plugin;
-            let source = &item.source;
             let id = text(plugin, "id");
             let config_item = &config.value["plugins"]["configs"][id];
             let runtime = registered
                 .iter()
                 .find(|plugin| plugin.adapter.native.id() == id);
-            let installed = files.contains_key(id) || runtime.is_some();
-            let configured = !config_item.is_null();
-            let mut installed_version = files
-                .get(id)
-                .map(|(version, _)| version.as_str())
-                .unwrap_or("");
-            if let Some(runtime) = runtime {
-                installed_version =
-                    meta_text(&runtime.adapter.registration.metadata, "Version", "version").trim();
-            }
-            let enabled = if configured {
-                config_item["enabled"] == true
-            } else {
-                files.contains_key(id)
-            };
+            let file = files.get(id);
+            let installed = file.is_some() || runtime.is_some();
             let (installed_source, status, allowed) = plugin_store::source_status(
                 config_item,
                 installed,
-                configured,
+                !config_item.is_null(),
                 &sources,
-                text(source, "id"),
+                text(&item.source, "id"),
                 counts[id],
             );
-            let latest = self
-                .store
-                .latest(
-                    &config.value,
-                    plugin,
-                    &self.application.transport,
-                    refresh.eq_ignore_ascii_case("true") || refresh == "1",
-                    installed && allowed,
-                    &cancel,
-                )
-                .await;
+            let latest = if installed && allowed {
+                self.store
+                    .latest(
+                        &config.value,
+                        plugin,
+                        &self.application.transport,
+                        refresh,
+                        true,
+                        &cancel,
+                    )
+                    .await
+            } else {
+                String::new()
+            };
+            (
+                item,
+                config_item,
+                runtime,
+                file,
+                (installed_source, status, allowed),
+                latest,
+            )
+        }))
+        .await;
+        let mut entries = Vec::with_capacity(resolved.len());
+        for (item, config_item, runtime, file, (installed_source, status, allowed), mut latest) in
+            resolved
+        {
+            let plugin = &item.plugin;
+            let source = &item.source;
+            let id = text(plugin, "id");
+            let installed = file.is_some() || runtime.is_some();
+            let configured = !config_item.is_null();
+            let installed_version = if let Some(runtime) = runtime {
+                meta_text(&runtime.adapter.registration.metadata, "Version", "version").trim()
+            } else {
+                file.map_or("", |(version, _)| version.as_str())
+            };
+            let enabled = if configured {
+                config_item["enabled"] == true
+            } else {
+                file.is_some()
+            };
+            if latest.is_empty() {
+                latest = self
+                    .store
+                    .latest(
+                        &config.value,
+                        plugin,
+                        &self.application.transport,
+                        false,
+                        false,
+                        &cancel,
+                    )
+                    .await;
+            }
             let version = if latest.is_empty() {
                 text(plugin, "version")
             } else {
                 &latest
             };
-            let mut entry = json!({"store_id":format!("{}/{}",text(source,"id"),id),"source_id":source["id"],"source_name":source["name"],"source_url":source["url"],"id":id,"name":text(plugin,"name"),"description":text(plugin,"description"),"author":text(plugin,"author"),"version":version,"repository":text(plugin,"repository"),"install_type":plugin_store::install_type(plugin),"auth_required":plugin["auth_required"]==true,"auth_configured":plugin_store::auth_configured(&config.value,source,plugin),"installed":installed,"installed_version":installed_version,"path":files.get(id).map(|(_,path)|plugin_store::path_text(path)).unwrap_or_default(),"configured":configured,"registered":runtime.is_some(),"enabled":enabled,"effective_enabled":config.value["plugins"]["enabled"]==true&&enabled&&runtime.is_some(),"update_available":allowed&&plugin_store::update_available(installed_version,version)});
+            let mut entry = json!({"store_id":format!("{}/{}",text(source,"id"),id),"source_id":source["id"],"source_name":source["name"],"source_url":source["url"],"id":id,"name":text(plugin,"name"),"description":text(plugin,"description"),"author":text(plugin,"author"),"version":version,"repository":text(plugin,"repository"),"install_type":plugin_store::install_type(plugin),"auth_required":plugin["auth_required"]==true,"auth_configured":plugin_store::auth_configured(&config.value,source,plugin),"installed":installed,"installed_version":installed_version,"path":file.map(|(_,path)|plugin_store::path_text(path)).unwrap_or_default(),"configured":configured,"registered":runtime.is_some(),"enabled":enabled,"effective_enabled":config.value["plugins"]["enabled"]==true&&enabled&&runtime.is_some(),"update_available":allowed&&plugin_store::update_available(installed_version,version)});
             if !installed_source.is_empty() {
                 entry["installed_source_id"] = json!(installed_source);
             }
             if !status.is_empty() {
                 entry["install_source_status"] = json!(status);
             }
-            for key in ["logo", "homepage", "license", "tags", "locales"] {
+            for key in ["logo", "homepage", "license", "tags"] {
                 if plugin.get(key).is_some_and(nonempty) {
                     entry[key] = plugin[key].clone();
                 }
             }
-            let mut platforms = BTreeSet::new();
+            if let Some(locales) = plugin["locales"]
+                .as_object()
+                .filter(|locales| !locales.is_empty())
+            {
+                entry["locales"] = Value::Object(
+                    locales
+                        .iter()
+                        .map(|(key, value)| (plugin_store::escape_html(key), value.clone()))
+                        .collect(),
+                );
+            }
+            let mut platforms = Vec::new();
             if plugin_store::install_type(plugin) == "direct" {
                 for artifact in plugin["install"]["artifacts"]
                     .as_array()
@@ -447,7 +571,13 @@ impl PluginOperations {
                             }),
                     )
                 {
-                    platforms.insert((text(artifact, "goos"), text(artifact, "goarch")));
+                    let platform = (text(artifact, "goos"), text(artifact, "goarch"));
+                    if !platform.0.is_empty()
+                        && !platform.1.is_empty()
+                        && !platforms.contains(&platform)
+                    {
+                        platforms.push(platform);
+                    }
                 }
             }
             if !platforms.is_empty() {
@@ -523,14 +653,18 @@ impl PluginOperations {
                 );
             }
         }
-        let config = self
-            .application
-            .config
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let sources = self.store.sources(&config.value);
+        let config = match self.saved_config() {
+            Ok(config) => config,
+            Err(response) => return response,
+        };
+        let sources = match self.store.sources(&config.value) {
+            Ok(sources) => sources,
+            Err(failure) => {
+                return error(500, "plugin_store_source_invalid", failure.to_string());
+            }
+        };
         let cancel = CancellationToken::new();
+        let _cancel_on_drop = cancel.clone().drop_guard();
         let selected: Vec<_> = if requested_source.is_empty() {
             sources.clone()
         } else {
@@ -562,7 +696,7 @@ impl PluginOperations {
             .collect();
         if matches.is_empty() {
             if plugins.is_empty() && !errors.is_empty() {
-                return store_error("plugin_store_registry_failed", text(&errors[0], "message"));
+                return store_error("plugin_store_registry_failed", &errors[0].cause);
             }
             return error(
                 404,
@@ -599,7 +733,6 @@ impl PluginOperations {
                 _ => {}
             }
         }
-        let busy = self.application.management_plugin_busy(id).await;
         let (manifest, path) = match self
             .store
             .install(
@@ -608,22 +741,16 @@ impl PluginOperations {
                 &selected.plugin,
                 &requested,
                 &self.application.transport,
-                busy,
+                || self.application.management_plugin_busy(id),
                 &cancel,
             )
             .await
         {
             Ok(result) => result,
-            Err(failure) => {
-                let message = failure.to_string();
-                if message.contains("loaded plugin library cannot be overwritten") {
-                    return json_response(
-                        409,
-                        json!({"error":"plugin_update_requires_restart","message":"loaded plugin cannot be overwritten while the server is running","restart_required":true}),
-                    );
-                }
-                return store_error("plugin_install_failed", &message);
+            Err(RuntimeError::PluginStoreManifestInvalid(message)) => {
+                return error(502, "plugin_manifest_invalid", message);
             }
+            Err(failure) => return store_error("plugin_install_failed", &failure),
         };
         let patch = json!({"enabled":true,"store":plugin_store::yaml_manifest(&manifest)});
         if let Err(failure) = self
@@ -650,7 +777,7 @@ impl PluginOperations {
             }
             let identifier = quota_identifier(adapter).await;
             let identifier = if identifier.is_empty() {
-                adapter.native.id().to_lowercase()
+                adapter.native.id().trim().to_lowercase()
             } else {
                 identifier
             };
@@ -711,7 +838,7 @@ impl PluginOperations {
                 continue;
             }
             if quota_identifier(plugin).await == provider
-                || plugin.native.id().trim().eq_ignore_ascii_case(&provider)
+                || plugin.native.id().trim().to_lowercase() == provider
             {
                 return Some(plugin.clone());
             }
@@ -735,6 +862,7 @@ impl PluginOperations {
             }
             let mut cache = self.native.lock().await;
             let entry = cache.entry(plugin.native.instance_id()).or_default();
+            entry.refresh(&plugin);
             if entry.supported.is_none() {
                 if let Ok(description) = invoke(
                     &plugin,
@@ -749,16 +877,16 @@ impl PluginOperations {
                             .into_iter()
                             .flatten()
                             .filter_map(Value::as_str)
-                            .map(str::to_owned)
+                            .map(|provider| provider.trim().to_lowercase())
                             .collect(),
                     );
                 }
             }
-            if entry.supported.as_ref().is_some_and(|supported| {
-                supported
-                    .iter()
-                    .any(|id| id.trim().eq_ignore_ascii_case(&provider))
-            }) && plugin.is_active()
+            if entry
+                .supported
+                .as_ref()
+                .is_some_and(|supported| supported.iter().any(|id| id == &provider))
+                && plugin.is_active()
             {
                 return Some(plugin);
             }
@@ -772,17 +900,25 @@ impl PluginOperations {
         path_plugin: Option<&str>,
     ) -> Response<Body> {
         use LegacyOperation::*;
-        let body = if operation == GetPluginQuota {
+        let query_index = if matches!(operation, GetPluginQuota | ResetPluginQuota) {
             let index = query(request.uri().query(), "auth_index");
-            let index = if index.is_empty() {
+            if index.is_empty() {
                 query(request.uri().query(), "authIndex")
             } else {
                 index
-            };
-            json!({"auth_index":index})
+            }
+        } else {
+            String::new()
+        };
+        let body = if operation == GetPluginQuota || !query_index.is_empty() {
+            json!({"auth_index":query_index})
         } else {
             match json_body(request).await {
                 Ok(body) => body,
+                Err(response) if response.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+                    return json_response(413, json!({"error":"invalid request body"}));
+                }
+                Err(_) if operation == ResetPluginQuota => Value::Null,
                 Err(_) => return json_response(400, json!({"error":"invalid request body"})),
             }
         };
@@ -828,15 +964,8 @@ impl PluginOperations {
         };
         let reset = matches!(operation, ResetPluginQuota | ResetCredentialQuota);
         let Some(adapter) = self.quota_adapter(plugin_id, provider).await else {
-            if !plugin_id.is_empty() {
-                return json_response(
-                    if path_plugin.is_some() || reset {
-                        404
-                    } else {
-                        501
-                    },
-                    json!({"error":if path_plugin.is_some()||reset{"quota provider not found for plugin"}else{"no quota provider available for credential"}}),
-                );
+            if path_plugin.is_some() || (reset && !plugin_id.is_empty()) {
+                return json_response(404, json!({"error":"quota provider not found for plugin"}));
             }
             if !reset {
                 return self.quota_probe(&auth).await;
@@ -858,18 +987,21 @@ impl PluginOperations {
         if let Some(storage) = storage {
             request["storage_json"] = json!(STANDARD.encode(storage));
         }
-        let response = match invoke(
-            &adapter,
-            if reset { "quota.reset" } else { "quota.fetch" },
-            request,
-        )
-        .await
+        let response = match adapter
+            .invoke_with_proxy(
+                CancellationToken::new(),
+                if reset { "quota.reset" } else { "quota.fetch" },
+                request,
+                &auth.proxy_url,
+            )
+            .await
         {
             Ok(response) => response,
             Err(failure) => {
+                adapter.report_failure(&failure);
                 return json_response(
                     502,
-                    json!({"error":format!("{}: {failure}",if reset{"plugin quota reset failed"}else{"failed to fetch quota"})}),
+                    json!({"error":format!("{}: {failure}",if reset && path_plugin.is_some(){"failed to reset quota"}else if reset{"plugin quota reset failed"}else{"failed to fetch quota"})}),
                 );
             }
         };
@@ -880,7 +1012,12 @@ impl PluginOperations {
                     json!({"error":if text(&response,"message").is_empty(){if path_plugin.is_some(){"quota reset rejected by plugin"}else{"quota reset rejected by provider"}}else{text(&response,"message")}}),
                 );
             }
-            self.application.scheduler.reset_cooldown(&auth.id, None);
+            if let Err(failure) = self.application.management_reset_quota(&auth.id).await {
+                return json_response(
+                    500,
+                    json!({"error":format!("failed to reset routing quota: {failure}")}),
+                );
+            }
             let mut result = json!({"status":"ok","auth_index":auth.auth_index});
             if !text(&response, "message").is_empty() {
                 result["message"] = response["message"].clone();
@@ -922,12 +1059,15 @@ fn config_fields(metadata: &Value) -> Vec<Value> {
 }
 fn auth_identifiers(info: &Value) -> (Vec<String>, Vec<Value>) {
     let mut ids = Vec::new();
-    for value in info["identifiers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .chain(std::iter::once(text(info, "identifier")))
+    for value in std::iter::once(text(info, "identifier"))
+        .chain(
+            info["identifiers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        )
+        .flat_map(|value| value.split(','))
     {
         let id = value.trim().to_lowercase();
         if !id.is_empty() && !ids.contains(&id) {
@@ -936,13 +1076,16 @@ fn auth_identifiers(info: &Value) -> (Vec<String>, Vec<Value>) {
     }
     let mut entries = Vec::new();
     for entry in info["entries"].as_array().into_iter().flatten() {
-        let id = text(entry, "identifier").to_lowercase();
-        if !id.is_empty() {
-            if !ids.contains(&id) {
-                ids.push(id.clone());
+        for id in text(entry, "identifier").split(',') {
+            let id = id.trim().to_lowercase();
+            if !id.is_empty() {
+                if !ids.contains(&id) {
+                    ids.push(id.clone());
+                }
+                entries.push(
+                    json!({"identifier":id,"name":text(entry,"name"),"logo":text(entry,"logo")}),
+                );
             }
-            entries
-                .push(json!({"identifier":id,"name":text(entry,"name"),"logo":text(entry,"logo")}));
         }
     }
     (ids, entries)
@@ -950,7 +1093,7 @@ fn auth_identifiers(info: &Value) -> (Vec<String>, Vec<Value>) {
 async fn quota_identifier(plugin: &Arc<PluginAdapter>) -> String {
     invoke(plugin, "quota.identifier", json!({}))
         .await
-        .map(|value| text(&value, "identifier").to_lowercase())
+        .map(|value| text(&value, "identifier").trim().to_lowercase())
         .unwrap_or_default()
 }
 pub(super) async fn invoke(
@@ -969,7 +1112,17 @@ pub(super) async fn invoke(
 async fn json_body(request: Request<Body>) -> Result<Value, Response<Body>> {
     let bytes = to_bytes(request.into_body(), usize::MAX)
         .await
-        .map_err(|failure| error(400, "invalid_body", failure.to_string()))?;
+        .map_err(|failure| {
+            error(
+                if crate::runtime::http::body_limit::is_too_large(&failure) {
+                    413
+                } else {
+                    400
+                },
+                "invalid_body",
+                failure.to_string(),
+            )
+        })?;
     let mut decoder = serde_json::Deserializer::from_slice(&bytes);
     Value::deserialize(&mut decoder)
         .map_err(|failure| error(400, "invalid_body", failure.to_string()))
@@ -1015,27 +1168,55 @@ fn json_sanitized(status: u16, mut value: Value) -> Response<Body> {
 fn error(status: u16, code: &str, message: impl Into<String>) -> Response<Body> {
     json_response(status, json!({"error":code,"message":message.into()}))
 }
-fn store_error(code: &str, message: &str) -> Response<Body> {
-    if message.contains("GitHub API rate limited") {
-        let now = chrono::Utc::now();
-        let retry_at = message
-            .rsplit("; retry after ")
-            .next()
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&chrono::Utc))
-            .unwrap_or(now + chrono::Duration::seconds(60));
-        let retry = (retry_at - now).num_seconds().max(1);
-        let mut response = json_response(
-            429,
-            json!({"error":"plugin_store_rate_limited","message":message,"retry_after":retry,"retry_at":retry_at.to_rfc3339_opts(chrono::SecondsFormat::Secs,true)}),
+fn store_error(code: &str, failure: &RuntimeError) -> Response<Body> {
+    if matches!(failure, RuntimeError::PluginStoreLoadedLocked(_)) {
+        return json_response(
+            409,
+            json!({"error":"plugin_update_requires_restart","message":"loaded plugin cannot be overwritten while the server is running","restart_required":true}),
         );
-        response
-            .headers_mut()
-            .insert("retry-after", retry.to_string().parse().unwrap());
-        response
-    } else {
-        error(502, code, message)
     }
+    let RuntimeError::PluginStoreRateLimit { retry_at } = failure else {
+        return error(502, code, failure.to_string());
+    };
+    let delay = (*retry_at - chrono::Utc::now())
+        .to_std()
+        .unwrap_or_default();
+    let retry = delay.as_secs() + u64::from(delay.subsec_nanos() != 0);
+    let mut response = json_response(
+        429,
+        json!({"error":"plugin_store_rate_limited","message":failure.to_string(),"retry_after":retry,"retry_at":retry_at.to_rfc3339_opts(chrono::SecondsFormat::Secs,true)}),
+    );
+    response.headers_mut().insert("retry-after", retry.into());
+    response
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn plugin_store_loaded_error_maps_to_restart_conflict() {
+    let response = store_error(
+        "plugin_install_failed",
+        &RuntimeError::PluginStoreLoadedLocked(
+            "install release by tag: 1.0: locked\nv1.0: not found".into(),
+        ),
+    );
+    assert_eq!(response.status(), 409);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "error": "plugin_update_requires_restart",
+            "message": "loaded plugin cannot be overwritten while the server is running",
+            "restart_required": true
+        })
+    );
+    let response = store_error(
+        "plugin_install_failed",
+        &RuntimeError::Invalid("loaded plugin library cannot be overwritten".into()),
+    );
+    assert_eq!(response.status(), 502);
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -1255,6 +1436,9 @@ async fn api_call(application: &Application, request: Request<Body>) -> Response
     .await
     {
         Ok(response) => response,
+        Err(management_token::ManagementRequestError::ResponseBody(_)) => {
+            return json_response(502, json!({"error":"failed to read response"}));
+        }
         Err(_) => return json_response(502, json!({"error":"request failed"})),
     };
     let mut headers: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1383,7 +1567,13 @@ async fn quota_probe(application: &Application, auth: &Arc<CredentialSnapshot>) 
         Err(failure) => {
             return json_response(
                 502,
-                json!({"error":format!("quota probe failed: probe request failed: {failure}")}),
+                json!({"error":format!(
+                    "quota probe failed: {}: {failure}",
+                    match &failure {
+                        management_token::ManagementRequestError::ResponseBody(_) => "read probe response",
+                        management_token::ManagementRequestError::Request(_) => "probe request failed",
+                    }
+                )}),
             );
         }
     };

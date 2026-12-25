@@ -13,8 +13,8 @@ use http::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    collections::{BTreeMap, BTreeSet, HashSet},
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -71,15 +71,15 @@ impl ReadOperations {
                 Ok(self.download(request, self.reader().error_log(&name)).await)
             }
             GetRequestLogByID => {
-                let id = path_parameter(request.uri().path(), "request-log-by-id")
-                    .or_else(|| path_parameter(request.uri().path(), "requests"))
+                let id = trimmed_path_parameter(request.uri().path(), "request-log-by-id")
+                    .or_else(|| trimmed_path_parameter(request.uri().path(), "requests"))
                     .or_else(|| query_value(&request, "id"))
                     .unwrap_or_default();
                 Ok(self.download(request, self.reader().request_log(&id)).await)
             }
             GetLatestVersion => Ok(self.latest_version(RELEASE_URL).await),
             GetStaticModelDefinitions => {
-                let channel = path_parameter(request.uri().path(), "model-definitions")
+                let channel = trimmed_path_parameter(request.uri().path(), "model-definitions")
                     .or_else(|| query_value(&request, "channel"))
                     .unwrap_or_default()
                     .trim()
@@ -180,8 +180,8 @@ impl ReadOperations {
                 headers.insert(header::AUTHORIZATION, value);
             }
         }
-        let uri = match endpoint.parse::<http::Uri>() {
-            Ok(uri) => uri,
+        let mut url = match url::Url::parse(endpoint) {
+            Ok(url) => url,
             Err(error) => {
                 return json_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -189,28 +189,83 @@ impl ReadOperations {
                 );
             }
         };
-        let response = self
-            .application
-            .transport
-            .send(TransportRequest {
-                method: Method::GET,
-                uri,
-                headers,
-                ordered_headers: Vec::new(),
-                body: Bytes::new(),
-                profile: TransportProfile::Standard,
-                proxy: self.proxy_config(),
-                tls: None,
-                pool: ConnectionPool::Shared,
-                timeout: Some(Duration::from_secs(10)),
-            })
-            .await;
-        let response = match response {
-            Ok(response) => response,
-            Err(error) => {
+        let initial_host = url.host_str().unwrap_or_default().to_owned();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let response = async {
+            for redirects in 0..10 {
+                let response = self
+                    .application
+                    .transport
+                    .send(TransportRequest {
+                        method: Method::GET,
+                        uri: url
+                            .as_str()
+                            .parse()
+                            .map_err(|error: http::uri::InvalidUri| error.to_string())?,
+                        headers: headers.clone(),
+                        ordered_headers: Vec::new(),
+                        body: Bytes::new(),
+                        profile: TransportProfile::Standard,
+                        proxy: self.proxy_config(),
+                        tls: None,
+                        pool: ConnectionPool::Shared,
+                        timeout: Some(
+                            deadline.saturating_duration_since(tokio::time::Instant::now()),
+                        ),
+                    })
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if !matches!(response.status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+                    return Ok(response);
+                }
+                let Some(location) = response.headers.get(header::LOCATION) else {
+                    return Ok(response);
+                };
+                let location = location.to_str().map_err(|error| error.to_string())?;
+                if location.is_empty() {
+                    return Ok(response);
+                }
+                if redirects == 9 {
+                    return Err("stopped after 10 redirects".to_owned());
+                }
+                let next = url.join(location).map_err(|error| error.to_string())?;
+                if !matches!(next.scheme(), "http" | "https") {
+                    return Err("unsupported redirect scheme".to_owned());
+                }
+                let host = next.host_str().unwrap_or_default();
+                if host != initial_host
+                    && !(host
+                        .strip_suffix(&initial_host)
+                        .is_some_and(|prefix| prefix.ends_with('.'))
+                        && host.parse::<std::net::IpAddr>().is_err())
+                {
+                    headers.remove(header::AUTHORIZATION);
+                }
+                headers.remove(header::REFERER);
+                if url.scheme() != "https" || next.scheme() != "http" {
+                    let mut referer = url.clone();
+                    let _ = referer.set_username("");
+                    let _ = referer.set_password(None);
+                    referer.set_fragment(None);
+                    if let Ok(value) = HeaderValue::from_str(referer.as_str()) {
+                        headers.insert(header::REFERER, value);
+                    }
+                }
+                url = next;
+            }
+            unreachable!()
+        };
+        let response = match tokio::time::timeout_at(deadline, response).await {
+            Ok(Ok(response)) => response,
+            result => {
+                let message = match result {
+                    Ok(Err(error)) => error,
+                    Err(error) => error.to_string(),
+                    Ok(Ok(_)) => unreachable!(),
+                };
                 return json_response(
                     StatusCode::BAD_GATEWAY,
-                    json!({"error":"request_failed","message":error.to_string()}),
+                    json!({"error":"request_failed","message":message}),
                 );
             }
         };
@@ -328,10 +383,13 @@ impl ReadOperations {
             from_static = !models.is_empty();
         }
         if models.is_empty() {
-            let available = self
-                .application
-                .registry
-                .available(&ScopeSnapshot::default(), std::time::Instant::now());
+            let available = self.application.registry.available(
+                &ScopeSnapshot {
+                    providers: Some(Arc::new(HashSet::from([Arc::from(normalized.as_str())]))),
+                    credentials: None,
+                },
+                std::time::Instant::now(),
+            );
             let mut providers = BTreeSet::new();
             for credential in self.application.scheduler.credentials() {
                 if !credential.disabled
@@ -448,9 +506,9 @@ impl ReadOperations {
             .into_iter()
             .find(|auth| {
                 if auth_index.is_empty() {
-                    auth.id.trim() == name || auth.label.trim() == name
+                    auth.id.trim() == name || auth.file_name.trim() == name
                 } else {
-                    (name.is_empty() || auth.id.trim() == name || auth.label.trim() == name)
+                    (name.is_empty() || auth.id.trim() == name || auth.file_name.trim() == name)
                         && auth.auth_index.trim() == auth_index
                 }
             });
@@ -522,6 +580,12 @@ fn path_parameter(path: &str, anchor: &str) -> Option<String> {
         .and_then(|value| decode_path_segment(value))
 }
 
+fn trimmed_path_parameter(path: &str, anchor: &str) -> Option<String> {
+    path_parameter(path, anchor)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 fn decode_path_segment(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
@@ -584,32 +648,6 @@ fn content_disposition(filename: &str) -> Result<HeaderValue, http::header::Inva
     HeaderValue::from_str(&value)
 }
 
-pub(crate) fn apply_if_range(request: &mut Request<Body>, path: &Path) {
-    let Some(if_range) = request.headers().get(header::IF_RANGE) else {
-        return;
-    };
-    let matches = if let Ok(if_range) = if_range.to_str() {
-        if if_range.starts_with('"') || if_range.starts_with("W/") {
-            false
-        } else {
-            let modified = std::fs::metadata(path)
-                .and_then(|metadata| metadata.modified())
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_secs());
-            let requested = chrono::DateTime::parse_from_rfc2822(if_range)
-                .ok()
-                .and_then(|time| u64::try_from(time.timestamp()).ok());
-            modified.zip(requested).is_some_and(|(m, r)| m == r)
-        }
-    } else {
-        false
-    };
-    if !matches {
-        request.headers_mut().remove(header::RANGE);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,6 +667,14 @@ mod tests {
                 "errors"
             ),
             Some("error-x.log".to_owned())
+        );
+        assert_eq!(
+            trimmed_path_parameter("/v0/management/requests/%20%20", "requests"),
+            None
+        );
+        assert_eq!(
+            trimmed_path_parameter("/v0/management/requests/%20a%2Bb%20", "requests"),
+            Some("a+b".to_owned())
         );
     }
 
@@ -651,28 +697,75 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let proxy = tokio::spawn(async move {
-            for release in [
-                r#"{"tag_name":" v8.2.1 ","name":"ignored"}"#,
-                r#"{"name":" v8.2.2 "}"#,
+            for (target, location, release) in [
+                ("release.invalid/latest", Some("/release"), ""),
+                (
+                    "release.invalid/release",
+                    Some("http://child.release.invalid/final"),
+                    "",
+                ),
+                (
+                    "child.release.invalid/final",
+                    None,
+                    r#"{"tag_name":" v8.2.1 ","name":"ignored"}"#,
+                ),
+                (
+                    "release.invalid/latest",
+                    Some("http://other.invalid/final"),
+                    "",
+                ),
+                ("other.invalid/final", None, r#"{"name":" v8.2.2 "}"#),
             ] {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") {
-                    request.push(socket.read_u8().await.unwrap());
-                }
-                let request = String::from_utf8(request).unwrap();
-                assert!(request.starts_with("GET http://release.invalid/latest HTTP/1.1\r\n"));
+                let (mut socket, request) = loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        request.push(socket.read_u8().await.unwrap());
+                    }
+                    let request = String::from_utf8(request).unwrap();
+                    if request.starts_with("CONNECT ") {
+                        socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                        continue;
+                    }
+                    break (socket, request);
+                };
+                assert!(request.starts_with(&format!("GET http://{target} HTTP/1.1\r\n")));
                 let headers = request.to_ascii_lowercase();
                 assert!(headers.contains("accept: application/vnd.github+json\r\n"));
                 assert!(headers.contains("user-agent: cliproxyapi\r\n"));
-                assert!(headers.contains("authorization: bearer fixture-release-token\r\n"));
-                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{release}", release.len()).as_bytes()).await.unwrap();
+                if target.contains("release.invalid/") {
+                    assert!(headers.contains("authorization: bearer fixture-release-token\r\n"));
+                } else {
+                    assert_eq!(
+                        headers
+                            .lines()
+                            .find(|line| line.starts_with("authorization:")),
+                        None
+                    );
+                }
+                if target == "release.invalid/release" {
+                    assert!(headers.contains("referer: http://release.invalid/latest\r\n"));
+                }
+                if target == "child.release.invalid/final" {
+                    assert!(headers.contains("referer: http://release.invalid/release\r\n"));
+                }
+                let response = if let Some(location) = location {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{release}",
+                        release.len()
+                    )
+                };
+                socket.write_all(response.as_bytes()).await.unwrap();
             }
         });
         let temp = tempfile::tempdir().unwrap();
         let config_path = temp.path().join("config.yaml");
         let auth_dir = temp.path().join("auth");
-        let bytes = serde_json::to_vec(&json!({"port":8317,"auth-dir":auth_dir,"proxy-url":format!("http://{address}"),"server":{"github-token":"fixture-release-token"}})).unwrap();
+        let bytes = serde_json::to_vec(&json!({"port":8317,"auth-dir":auth_dir,"proxy-url":format!("http://{address}"),"remote-management":{"disable-control-panel":true},"server":{"github-token":"fixture-release-token"}})).unwrap();
         std::fs::write(&config_path, &bytes).unwrap();
         let app = Application::open(
             Config::parse_yaml(&bytes).unwrap(),

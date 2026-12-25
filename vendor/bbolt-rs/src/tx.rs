@@ -1,3 +1,6 @@
+#![allow(dead_code)]
+
+use crate::TxCheck;
 use crate::arch::size::MAX_ALLOC_SIZE;
 use crate::bucket::{
   BucketCell, BucketIApi, BucketImpl, BucketR, BucketRW, BucketRwIApi, BucketRwImpl, BucketW,
@@ -8,8 +11,8 @@ use crate::common::defaults::IGNORE_NO_SYNC;
 use crate::common::lock::{LockGuard, PinLockGuard};
 use crate::common::memory::BCell;
 use crate::common::page::meta::{MappedMetaPage, Meta, MetaPage};
-use crate::common::page::tree::branch::MappedBranchPage;
 use crate::common::page::tree::TreePage;
+use crate::common::page::tree::branch::MappedBranchPage;
 use crate::common::page::{CoerciblePage, MutPage, PageHeader, PageInfo, RefPage};
 use crate::common::pool::SyncReusable;
 use crate::common::self_owned::SelfOwned;
@@ -18,15 +21,13 @@ use crate::cursor::{CursorImpl, InnerCursor};
 use crate::db::{AllocateResult, DbIApi, DbMutIApi, DbShared};
 use crate::iter::{BucketIter, BucketIterMut};
 use crate::tx::check::TxICheck;
-use crate::TxCheck;
 use aliasable::boxed::AliasableBox;
-use aligners::{alignment, AlignedBytes};
+use aligners::{AlignedBytes, alignment};
 use bumpalo::Bump;
 use parking_lot::{Mutex, RwLockReadGuard, RwLockUpgradableReadGuard};
 use std::alloc::Layout;
 use std::borrow::Cow;
 use std::fmt::{Debug, Formatter};
-use std::io::Write;
 use std::marker::PhantomData;
 use std::mem;
 use std::mem::MaybeUninit;
@@ -34,8 +35,8 @@ use std::ops::{Deref, SubAssign};
 use std::pin::Pin;
 use std::ptr::{addr_of, addr_of_mut};
 use std::slice::from_raw_parts_mut;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Read-only transaction API
@@ -873,16 +874,16 @@ pub struct TxCell<'tx> {
 }
 
 impl<'tx> SplitRef<TxR<'tx>, BucketCell<'tx>, TxW<'tx>> for TxCell<'tx> {
-  fn split_r(&self) -> Ref<TxR<'tx>> {
+  fn split_r(&self) -> Ref<'_, TxR<'tx>> {
     Ref::map(self.cell.borrow(), |c| &c.r)
   }
 
-  fn split_ref(&self) -> (Ref<TxR<'tx>>, Ref<Option<TxW<'tx>>>) {
+  fn split_ref(&self) -> (Ref<'_, TxR<'tx>>, Ref<'_, Option<TxW<'tx>>>) {
     let (r, w) = Ref::map_split(self.cell.borrow(), |b| (&b.r, &b.w));
     (r, w)
   }
 
-  fn split_ow(&self) -> Ref<Option<TxW<'tx>>> {
+  fn split_ow(&self) -> Ref<'_, Option<TxW<'tx>>> {
     Ref::map(self.cell.borrow(), |c| &c.w)
   }
 
@@ -891,11 +892,11 @@ impl<'tx> SplitRef<TxR<'tx>, BucketCell<'tx>, TxW<'tx>> for TxCell<'tx> {
     self.cell.bound()
   }
 
-  fn split_r_mut(&self) -> RefMut<TxR<'tx>> {
+  fn split_r_mut(&self) -> RefMut<'_, TxR<'tx>> {
     RefMut::map(self.cell.borrow_mut(), |c| &mut c.r)
   }
 
-  fn split_ow_mut(&self) -> RefMut<Option<TxW<'tx>>> {
+  fn split_ow_mut(&self) -> RefMut<'_, Option<TxW<'tx>>> {
     RefMut::map(self.cell.borrow_mut(), |c| &mut c.w)
   }
 }
@@ -1827,9 +1828,9 @@ impl<'tx> TxRwRefApi<'tx> for TxRwRef<'tx> {
 
 pub(crate) mod check {
   use crate::bucket::{BucketCell, BucketIApi};
+  use crate::common::page::tree::TreePage;
   use crate::common::page::tree::branch::MappedBranchPage;
   use crate::common::page::tree::leaf::MappedLeafPage;
-  use crate::common::page::tree::TreePage;
   use crate::common::page::{CoerciblePage, RefPage};
   use crate::common::refstack::RefStack;
   use crate::common::{BVec, HashMap, HashSet, PgId, SplitRef, ZERO_PGID};

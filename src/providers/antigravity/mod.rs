@@ -1,6 +1,9 @@
 mod auth;
 pub mod catalog;
 pub mod codec;
+mod compaction;
+mod credits;
+pub(crate) mod credits_admission;
 mod envelope;
 mod execute;
 mod grounding;
@@ -8,6 +11,7 @@ mod persistence;
 pub(crate) mod policy;
 mod probe;
 mod replay;
+mod replay_home;
 mod replay_index;
 mod retry;
 mod stream;
@@ -15,15 +19,15 @@ mod stream;
 use super::gemini::{failure, request_transport};
 use crate::{
     core::{
-        CredentialSnapshot, ExecutionError, ExecutionRequest, ExecutionResponse, PreparedExecution,
-        PreparedRequest, RequestContext,
+        CredentialSnapshot, ExecutionError, ExecutionObservation, ExecutionRequest,
+        ExecutionResponse, PreparedExecution, PreparedRequest, RequestContext,
     },
     registry::catalog::Catalogs,
     translate::{
         antigravity,
         common::{
             payload::{self, PayloadInput},
-            summary, thinking,
+            thinking,
             thinking_pipeline::{self, ThinkingInput},
         },
     },
@@ -47,6 +51,9 @@ pub struct PreparedState {
     pub aicode: bool,
     pub native_continuation: bool,
     pub request: ExecutionRequest,
+    compaction: Option<compaction::State>,
+    home_replay: Option<replay_home::Snapshot>,
+    local_replay: Option<replay_index::Snapshot>,
 }
 #[derive(Clone)]
 pub struct AntigravityProvider {
@@ -55,13 +62,14 @@ pub struct AntigravityProvider {
     config: Arc<Value>,
     catalogs: Arc<Catalogs>,
     home: Option<Arc<crate::home::HomeClient>>,
-    local_kv: Option<Arc<crate::runtime::kv::BoltStore>>,
-    aicode_tokens: Arc<Mutex<HashMap<(Arc<str>, String), (Instant, String)>>>,
+    local_kv: Option<crate::plugin::kv::KvService>,
+    aicode_tokens: Arc<Mutex<HashMap<String, (Instant, String)>>>,
     projects: Arc<Mutex<HashMap<(Arc<str>, u64), (String, String)>>>,
     replay: Arc<replay::Replay>,
     model_catalogs: Arc<Mutex<catalog::CatalogState>>,
     grounding_urls: Arc<Mutex<HashMap<(String, String), (Instant, String)>>>,
     envelopes: Arc<envelope::Envelopes>,
+    credits: Arc<credits::Credits>,
 }
 impl AntigravityProvider {
     pub fn new(
@@ -70,6 +78,23 @@ impl AntigravityProvider {
         config: Arc<Value>,
         catalogs: Arc<Catalogs>,
         home: Option<Arc<crate::home::HomeClient>>,
+    ) -> Self {
+        Self::new_with_signature_cache(
+            transport,
+            credentials,
+            config,
+            catalogs,
+            home,
+            Arc::new(crate::translate::common::signature::SignatureCache::default()),
+        )
+    }
+    pub fn new_with_signature_cache(
+        transport: Arc<Transport>,
+        credentials: Option<Arc<crate::runtime::credentials::Credentials>>,
+        config: Arc<Value>,
+        catalogs: Arc<Catalogs>,
+        home: Option<Arc<crate::home::HomeClient>>,
+        signatures: Arc<crate::translate::common::signature::SignatureCache>,
     ) -> Self {
         Self {
             transport,
@@ -80,14 +105,19 @@ impl AntigravityProvider {
             local_kv: None,
             aicode_tokens: Arc::new(Mutex::new(HashMap::new())),
             projects: Arc::new(Mutex::new(HashMap::new())),
-            replay: Arc::new(replay::Replay::default()),
+            replay: Arc::new(replay::Replay::with_signatures(signatures)),
             model_catalogs: Arc::new(Mutex::new(catalog::CatalogState::default())),
             grounding_urls: Arc::new(Mutex::new(HashMap::new())),
             envelopes: Arc::new(envelope::Envelopes::default()),
+            credits: Arc::new(credits::Credits::default()),
         }
     }
     pub fn with_local_kv(mut self, store: Arc<crate::runtime::kv::BoltStore>) -> Self {
-        self.local_kv = Some(store);
+        self.local_kv = Some(crate::plugin::kv::KvService::Local(store));
+        self
+    }
+    pub fn with_managed_kv(mut self, handle: crate::runtime::kv::KvStoreHandle) -> Self {
+        self.local_kv = Some(crate::plugin::kv::KvService::Managed(handle));
         self
     }
     fn require_local_authority(&self) -> Result<(), ExecutionError> {
@@ -114,9 +144,11 @@ impl AntigravityProvider {
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
+        self.check_tos_pause(&cancel).await?;
         if request.original_payload.is_empty() {
             request.original_payload = request.payload.clone();
         }
+        let compaction = compaction::prepare(&mut request)?;
         let source = request.source_format.as_ref();
         let count = request.operation.as_ref() == "count_tokens";
         let model = thinking::parse_suffix(&request.model).model.to_owned();
@@ -128,6 +160,13 @@ impl AntigravityProvider {
                 &cancel,
             )
             .await?;
+        self.check_short_cooldown(
+            &credential,
+            &selection.id,
+            context.antigravity_credits,
+            &cancel,
+        )
+        .await?;
         let model = selection.id.clone();
         let info = self.catalogs.lookup_in(&model, "antigravity");
         let translated = super::gemini::hooks::request(
@@ -168,6 +207,18 @@ impl AntigravityProvider {
             .and_then(Value::as_str)
             .is_some_and(|s| !s.trim().is_empty());
         if !continuation {
+            let summary = super::request_summary::request_summary(
+                &body,
+                &original,
+                if request.original_payload == request.payload {
+                    &[]
+                } else {
+                    &request.original_payload
+                },
+                source,
+                "antigravity",
+                info.as_deref(),
+            );
             thinking_pipeline::apply(
                 &mut body,
                 ThinkingInput {
@@ -177,7 +228,7 @@ impl AntigravityProvider {
                     provider: "antigravity",
                     model_info: info.as_deref(),
                     source: Some(&original),
-                    summary: summary::extract(&original, source, false),
+                    summary,
                     configuration_updates_changed: translated.configuration_updates_changed,
                 },
             )
@@ -185,31 +236,11 @@ impl AntigravityProvider {
         }
         // Translation refusal precedes credential grants and discovery.
         let credential = self.access_credential(credential, cancel.clone()).await?;
-        let mode = std::env::var("USE_AICODE")
-            .ok()
-            .and_then(|v| v.parse::<bool>().ok())
-            .map(|v| if v { "v1alpha" } else { "v1internal" }.to_owned())
-            .unwrap_or_else(|| {
-                self.config
-                    .pointer("/antigravity/aicode-endpoint-mode")
-                    .and_then(Value::as_str)
-                    .unwrap_or("v1internal")
-                    .to_owned()
-            });
-        let wanted = mode == "v1alpha"
-            || mode == "auto"
-                && [
-                    "use-aicode-jetski-endpoint",
-                    "enable-inference-traffic-migration",
-                    "use-aicode-preprod-endpoint",
-                ]
-                .iter()
-                .any(|flag| {
-                    selection.snapshot.as_ref().is_some_and(|snapshot| {
-                        snapshot.aicode_flags_loaded
-                            && snapshot.aicode_experiment_flags.get(*flag) == Some(&true)
-                    })
-                });
+        let observation = ExecutionObservation::default();
+        observation.observe_access_token_fingerprint(&credential);
+        let (_, wanted, preprod) =
+            auth::aicode::target(&self.config, selection.snapshot.as_deref());
+        let aicode_endpoint = auth::aicode::endpoint(&credential, preprod);
         let tier = selection
             .snapshot
             .as_ref()
@@ -221,7 +252,7 @@ impl AntigravityProvider {
         } else {
             tier
         };
-        let business = meta(&credential, "aicode_base_url").contains("businessaicode");
+        let business = aicode_endpoint.contains("businessaicode");
         let validated = body
             .pointer("/request/toolConfig/functionCallingConfig/mode")
             .and_then(Value::as_str)
@@ -249,16 +280,47 @@ impl AntigravityProvider {
             &project,
             &selection.model_enum,
         )?;
-        self.replay
-            .scrub(
+        let home_replay = if let Some(home) = self.home.as_deref() {
+            replay_home::prepare(
+                home,
                 &mut body,
                 &credential,
-                &model,
-                self.home.as_deref(),
-                &cancel,
                 &context,
+                &model,
+                compaction.is_some(),
+                &cancel,
             )
-            .await?;
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+        let local_replay = if compaction.is_some() {
+            self.replay
+                .scrub_compaction(
+                    &mut body,
+                    &credential,
+                    &model,
+                    self.home.as_deref(),
+                    &cancel,
+                    &context,
+                )
+                .await?;
+            None
+        } else {
+            self.replay
+                .scrub(
+                    &mut body,
+                    &credential,
+                    &model,
+                    self.home.as_deref(),
+                    &cancel,
+                    &context,
+                )
+                .await?
+        };
+        self.apply_credits(&mut body, &request, &context)?;
         if selection.max_output_tokens > 0 {
             if !body["request"]["generationConfig"].is_object() {
                 body["request"]["generationConfig"] = json!({});
@@ -307,8 +369,12 @@ impl AntigravityProvider {
         } else {
             codec::v1internal_request(&mut body, count);
         }
+        codec::stage_credit_types(&mut body, count);
         let baseline: Value = serde_json::from_slice(&baseline)
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
+        if compaction.is_some() {
+            compaction::disable_tools(&mut body);
+        }
         self.finalize(
             &mut body,
             &baseline,
@@ -318,6 +384,10 @@ impl AntigravityProvider {
             &context,
         );
         validate(&body)?;
+        if compaction.is_some() {
+            compaction::validate_tools(&codec::encode(&body))?;
+            compaction::validate_initial_continuation(&body)?;
+        }
         let canonical = body.clone();
         let upstream_model = body
             .get("model")
@@ -331,6 +401,7 @@ impl AntigravityProvider {
             .unwrap_or("")
             .to_owned();
         let bearer = if aicode {
+            auth::aicode::check_probe(&credential)?;
             self.aicode_token(&credential, &cancel).await?
         } else {
             token(&credential).to_owned()
@@ -344,24 +415,12 @@ impl AntigravityProvider {
             codec::v1internal_request(&mut body, count);
             (body, HeaderMap::new())
         };
+        if compaction.is_some() {
+            compaction::validate_tools(&codec::encode(&wire))?;
+            compaction::validate_initial_continuation(&wire)?;
+        }
         let base = if aicode {
-            std::env::var("AICODE_ENDPOINT_URL")
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .unwrap_or_else(|| {
-                    let configured = meta(&credential, "aicode_base_url");
-                    if configured.is_empty() {
-                        selection
-                            .snapshot
-                            .as_ref()
-                            .map(|snapshot| snapshot.aicode_endpoint.as_str())
-                            .filter(|base| !base.is_empty())
-                            .unwrap_or("https://aicode.googleapis.com")
-                            .into()
-                    } else {
-                        configured.into()
-                    }
-                })
+            aicode_endpoint
         } else {
             base_url(&credential).into()
         };
@@ -427,6 +486,9 @@ impl AntigravityProvider {
                 "gemini" | "antigravity"
             ),
             request: request.clone(),
+            home_replay,
+            local_replay,
+            compaction: compaction.clone(),
         };
         Ok(PreparedExecution {
             translated_payload: prepared_request.body.clone(),
@@ -440,9 +502,12 @@ impl AntigravityProvider {
             },
             source_format: request.response_format,
             target_format: "antigravity".into(),
-            stream: request.stream && !count,
+            stream: compaction
+                .as_ref()
+                .map_or(request.stream, |state| state.stream)
+                && !count,
             original_payload: request.original_payload,
-            observation: None,
+            observation: Some(observation),
             state: Some(crate::providers::PreparedState::Antigravity(Arc::new(
                 state,
             ))),
@@ -498,6 +563,7 @@ impl AntigravityProvider {
             &state.credential,
             context,
         );
+        codec::v1internal_request(&mut body, false);
         validate(&body)?;
         if body
             .pointer("/request/continuationToken")
@@ -528,6 +594,30 @@ impl AntigravityProvider {
         );
         Ok(request)
     }
+    async fn invalidate_replay(
+        &self,
+        state: &PreparedState,
+        status: StatusCode,
+        body: &[u8],
+        cancel: &CancellationToken,
+    ) {
+        if state.compaction.is_some()
+            || status != StatusCode::BAD_REQUEST
+            || !body
+                .windows(b"signature".len())
+                .any(|part| part.eq_ignore_ascii_case(b"signature"))
+        {
+            return;
+        }
+        if let Some(snapshot) = &state.local_replay {
+            self.replay.index.invalidate(snapshot, Instant::now());
+        }
+        if let (Some(snapshot), Some(home)) = (&state.home_replay, self.home.as_deref())
+            && snapshot.invalidate(home, cancel).await.is_err()
+        {
+            tracing::warn!("Antigravity reasoning replay invalidation failed");
+        }
+    }
     async fn send(
         &self,
         request: &PreparedRequest,
@@ -548,6 +638,7 @@ impl AntigravityProvider {
         credential: Arc<CredentialSnapshot>,
         cancel: CancellationToken,
     ) -> Result<ExecutionResponse, ExecutionError> {
+        self.check_tos_pause(&cancel).await?;
         let credential = self.access_credential(credential, cancel.clone()).await?;
         request.headers.insert(
             http::header::AUTHORIZATION,
@@ -627,12 +718,9 @@ async fn bounded(
     tokio::select! {biased; _ = cancel.cancelled() => Err(cancelled()), bytes = axum::body::to_bytes(body, limit) => bytes.map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))}
 }
 fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> ExecutionError {
-    let retry_after = headers
-        .get(http::header::RETRY_AFTER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok())
-        .map(Duration::from_secs);
-    let policy = policy::classify(&serde_json::from_slice(&body).unwrap_or(Value::Null));
+    let value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let retry_after = retry::delay(&headers, &value);
+    let policy = policy::classify(&value);
     ExecutionError {
         status,
         message: String::from_utf8_lossy(&body).into_owned().into(),
@@ -645,6 +733,8 @@ fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> Execut
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn rpc_error(value: &Value, headers: &HeaderMap) -> Option<ExecutionError> {

@@ -5,6 +5,71 @@ use crate::registry::ModelInfo;
 use bytes::Bytes;
 use serde_json::{Value, json};
 
+pub(super) struct ToolIdentity {
+    name: String,
+    namespace: String,
+    pub custom: bool,
+}
+
+pub(super) fn tool_identities(
+    original: &[u8],
+    model: &str,
+) -> std::collections::BTreeMap<String, ToolIdentity> {
+    let Ok(request) = serde_json::from_slice::<Value>(original) else {
+        return Default::default();
+    };
+    gemini::response_tool_identities(&request)
+        .into_iter()
+        .map(|(name, (local, namespace, custom))| {
+            (
+                super::antigravity_tool_name(model, &name, true),
+                ToolIdentity {
+                    name: local.into(),
+                    namespace: namespace.into(),
+                    custom,
+                },
+            )
+        })
+        .collect()
+}
+
+pub(super) fn custom_input(arguments: &str) -> String {
+    serde_json::from_str::<Value>(arguments)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("input")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| arguments.into())
+}
+
+pub(super) fn restore_item(
+    item: &mut Value,
+    model: &str,
+    tools: &std::collections::BTreeMap<String, ToolIdentity>,
+) {
+    if item["type"] != "function_call" {
+        return;
+    }
+    let raw_name = text(&item["name"]);
+    if let Some(identity) = tools.get(raw_name) {
+        item["name"] = json!(identity.name);
+        if !identity.namespace.is_empty() {
+            item["namespace"] = json!(identity.namespace);
+        }
+        if identity.custom {
+            item["type"] = json!("custom_tool_call");
+            let input = custom_input(text(&item["arguments"]));
+            item.as_object_mut().unwrap().remove("arguments");
+            item["input"] = json!(input);
+        }
+    } else {
+        item["name"] = json!(super::antigravity_tool_name(model, raw_name, false));
+    }
+}
+
 pub(super) fn usage(root: &Value) -> &Value {
     [
         "/interaction/usage",
@@ -406,8 +471,8 @@ pub(super) fn gemini_chunk(
 pub fn translate_nonstream(
     source: &str,
     model: &str,
-    _original: Bytes,
-    _translated: Bytes,
+    original: Bytes,
+    translated: Bytes,
     raw: Bytes,
     _context: &RequestContext,
     _info: Option<&ModelInfo>,
@@ -417,7 +482,21 @@ pub fn translate_nonstream(
     }
     let root: Value = serde_json::from_slice(&raw).map_err(|e| gemini::error(e.to_string()))?;
     let interaction = root.get("interaction").unwrap_or(&root);
-    render(source, model, interaction, usage(&root)).map(|v| encode(&v))
+    let mut output = render(source, model, interaction, usage(&root))?;
+    if matches!(source, "openai-response" | "openai-responses" | "codex") {
+        let request = if original.is_empty() {
+            &translated
+        } else {
+            &original
+        };
+        let identities = tool_identities(request, model);
+        if let Some(items) = output.get_mut("output").and_then(Value::as_array_mut) {
+            for item in items {
+                restore_item(item, model, &identities);
+            }
+        }
+    }
+    Ok(encode(&output))
 }
 pub(super) fn render(
     source: &str,
@@ -459,7 +538,7 @@ pub(super) fn render(
                 message["reasoning_content"] = json!(reasoning);
             }
             if has_tool {
-                message["tool_calls"]=json!(steps.iter().filter(|s|s["type"]=="function_call").map(|s|json!({"id":if tool_id(s).is_empty(){"call_0"}else{tool_id(s)},"type":"function","function":{"name":s["name"],"arguments":args(s)}})).collect::<Vec<_>>());
+                message["tool_calls"]=json!(steps.iter().filter(|s|s["type"]=="function_call").map(|s|json!({"id":if tool_id(s).is_empty(){"call_0"}else{tool_id(s)},"type":"function","function":{"name":super::antigravity_tool_name(model, text(&s["name"]), false),"arguments":args(s)}})).collect::<Vec<_>>());
             }
             let mut out = json!({"id":id,"object":"chat.completion","created":chrono::Utc::now().timestamp(),"model":model,"choices":[{"index":0,"message":message,"finish_reason":if finish(interaction)=="stop" && has_tool{"tool_calls"}else{finish(interaction)}}]});
             if let Some(usage) = chat_usage(usage) {

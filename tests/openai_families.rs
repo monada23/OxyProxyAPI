@@ -1,4 +1,4 @@
-use axum::{Router, body::Body, routing::post};
+use axum::{Router, routing::post};
 use bytes::Bytes;
 use http::{HeaderMap, Method, StatusCode};
 use http_body_util::BodyExt;
@@ -28,6 +28,9 @@ fn context(source: &str) -> Arc<RequestContext> {
         execution_session_id: None,
         caller_scope: Arc::from(""),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
         translation_hooks: None,
     })
@@ -974,6 +977,7 @@ async fn pinned_go_responses_tool_declarations_choices_and_compact_fallbacks() {
             case["model"].as_str().unwrap(),
             Bytes::from(case["input"].to_string()),
             case["stream"].as_bool().unwrap(),
+            false,
             &context("interactions"),
             CancellationToken::new(),
         )
@@ -1216,6 +1220,7 @@ async fn pinned_go_responses_reverse_interactions_lifecycle() {
             "m",
             input.clone(),
             case["stream"].as_bool().unwrap(),
+            false,
             &context("interactions"),
             CancellationToken::new(),
         )
@@ -1279,4 +1284,65 @@ async fn pinned_go_responses_reverse_interactions_lifecycle() {
         serde_json::from_slice::<Value>(&count).unwrap(),
         fixture["count"]
     );
+}
+
+#[tokio::test]
+async fn compatible_chat_eof_retains_native_and_any_choice_completion_policies() {
+    for response_format in ["openai", "claude"] {
+        let mut choices =
+            vec![json!({"index":0,"delta":{"content":"partial"},"finish_reason":null})];
+        if response_format == "claude" {
+            choices.push(json!({"index":1,"delta":{},"finish_reason":"stop"}));
+        }
+        let chunk = json!({"id":"chatcmpl-compat","object":"chat.completion.chunk","model":"m","choices":choices});
+        let raw = format!("data: {chunk}\n\n");
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                let raw = raw.clone();
+                async move { ([("content-type", "text/event-stream")], raw) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let provider = OpenAiCompatProvider::new(
+            Arc::from("named"),
+            Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+            None,
+            Arc::new(json!({})),
+            Arc::new(Catalogs::embedded().unwrap()),
+            None,
+        );
+        let auth = Arc::new(CredentialSnapshot {
+            id: Arc::from("compat-eof"),
+            provider: Arc::from("named"),
+            attributes: BTreeMap::from([("base_url".into(), format!("http://{addr}/v1"))]),
+            ..Default::default()
+        });
+        let ctx = context("openai");
+        let mut req = request(
+            "openai",
+            Bytes::from_static(br#"{"messages":[{"role":"user","content":"hi"}]}"#),
+            true,
+        );
+        req.response_format = Arc::from(response_format);
+        let prepared = provider
+            .prepare(req, auth.clone(), ctx.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        let response = provider
+            .execute(prepared, auth, ctx, CancellationToken::new())
+            .await
+            .unwrap();
+        let body = response.body.collect().await.unwrap().to_bytes();
+        let body = std::str::from_utf8(&body).unwrap();
+        assert!(body.contains("partial"));
+        assert!(body.contains(if response_format == "claude" {
+            "event: message_stop"
+        } else {
+            "data: [DONE]"
+        }));
+        server.abort();
+    }
 }

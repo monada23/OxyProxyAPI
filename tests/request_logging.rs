@@ -360,6 +360,76 @@ fn cleanup_does_not_touch_spools_nonlogs_or_protected_main() {
 }
 
 #[tokio::test]
+async fn app_cleanup_protects_only_active_main_and_keeps_newer_errors_after_disable() {
+    use oxyproxy_api::logging::{AppLogger, HomeAppForwarder};
+    use std::{
+        fs::FileTimes,
+        sync::Arc,
+        time::{Duration, UNIX_EPOCH},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let log_directory = directory.path().join("logs");
+    let main = log_directory.join("main.log");
+    let error = log_directory.join("error-newer.log");
+    let forwarder = HomeAppForwarder::start(0);
+    let app = Arc::new(AppLogger::new(log_directory.clone(), true, 1, forwarder.clone()).unwrap());
+    let main_file = fs::OpenOptions::new().write(true).open(&main).unwrap();
+    main_file.set_len(10 << 20).unwrap();
+    main_file
+        .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+        .unwrap();
+    let displaced = directory.path().join("logs-away");
+    fs::rename(&log_directory, &displaced).unwrap();
+    fs::write(&log_directory, b"not a directory").unwrap();
+    let rotation = app.write_line(b"rotation must fail without changing the selected sink\n");
+    fs::remove_file(&log_directory).unwrap();
+    fs::rename(&displaced, &log_directory).unwrap();
+    assert!(rotation.is_err());
+    assert_eq!(app.cleanup().unwrap(), 0);
+    assert!(main.exists());
+
+    app.configure(log_directory.clone(), false, 1).unwrap();
+    fs::write(&error, b"retain newer diagnostic").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&error)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(2)))
+        .unwrap();
+    let logger = Arc::new(Logger::new(LoggingConfig {
+        request_log: false,
+        commercial_mode: false,
+        error_logs_max_files: 2,
+        logs_max_total_size_mb: 1,
+        directory: log_directory,
+        version: "fixture-version".into(),
+    }));
+    let stop = tokio_util::sync::CancellationToken::new();
+    let cleaner = logger.start_cleaner(app.clone(), stop.clone());
+    let cleaned = tokio::time::timeout(Duration::from_secs(2), async {
+        while tokio::fs::try_exists(&main).await.unwrap() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    stop.cancel();
+    cleaner.await.unwrap();
+    cleaned.expect("initial cleaner tick did not remove inactive main.log");
+    assert!(!main.exists());
+    assert_eq!(fs::read(&error).unwrap(), b"retain newer diagnostic");
+
+    let invalid_directory = directory.path().join("not-a-directory");
+    fs::write(&invalid_directory, b"leave intact").unwrap();
+    assert!(app.configure(invalid_directory.clone(), true, 1).is_err());
+    assert_eq!(fs::read(&invalid_directory).unwrap(), b"leave intact");
+    assert_eq!(app.cleanup().unwrap(), 0);
+    app.configure(invalid_directory, false, 1).unwrap();
+    assert!(app.cleanup().is_err());
+    forwarder.stop().await;
+}
+
+#[tokio::test]
 async fn go_upstream_request_and_error_summary_differential() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/compat/logging/helpers.json")).unwrap();

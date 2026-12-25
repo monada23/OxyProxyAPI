@@ -182,6 +182,7 @@ struct Config {
     connection_verbose: bool,
     pool_idle_timeout: Option<Duration>,
     pool_max_idle_per_host: usize,
+    pool_max_idle_total: usize,
     pool_max_size: Option<NonZeroUsize>,
     tcp_nodelay: bool,
     tcp_reuse_address: bool,
@@ -269,6 +270,7 @@ impl Client {
                 connection_verbose: false,
                 pool_idle_timeout: Some(Duration::from_secs(90)),
                 pool_max_idle_per_host: usize::MAX,
+                pool_max_idle_total: usize::MAX,
                 pool_max_size: None,
                 tcp_keepalive: Some(Duration::from_secs(15)),
                 tcp_keepalive_interval: Some(Duration::from_secs(15)),
@@ -581,6 +583,7 @@ impl ClientBuilder {
                 .pool_timer(config.timer.clone())
                 .pool_idle_timeout(config.pool_idle_timeout)
                 .pool_max_idle_per_host(config.pool_max_idle_per_host)
+                .pool_max_idle_total(config.pool_max_idle_total)
                 .pool_max_size(config.pool_max_size)
                 .build(connector)
         };
@@ -1067,6 +1070,12 @@ impl ClientBuilder {
     #[inline]
     pub fn pool_max_idle_per_host(mut self, max: usize) -> ClientBuilder {
         self.config.pool_max_idle_per_host = max;
+        self
+    }
+    /// Sets the maximum idle connections across all hosts, without limiting active requests.
+    #[inline]
+    pub fn pool_max_idle_total(mut self, max: usize) -> ClientBuilder {
+        self.config.pool_max_idle_total = max;
         self
     }
 

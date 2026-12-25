@@ -195,6 +195,68 @@ pub(crate) async fn prepare(
         metadata: BTreeMap::new(),
     })
 }
+
+pub(super) async fn image_observation_request(
+    request: &PreparedRequest,
+    cancel: &CancellationToken,
+) -> Result<Value, ExecutionError> {
+    if let Ok(value) = serde_json::from_slice(&request.body) {
+        return Ok(value);
+    }
+    let content_type = request
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    if !content_type.to_ascii_lowercase().starts_with("multipart/") {
+        return Ok(Value::Null);
+    }
+    let boundary = multer::parse_boundary(content_type)
+        .map_err(|error| failure(StatusCode::BAD_REQUEST, error.to_string()))?;
+    let body = request.body.clone();
+    let input = stream::once(async move { Ok::<Bytes, std::io::Error>(body) });
+    let mut multipart = multer::Multipart::new(input, boundary);
+    let mut value = serde_json::Map::new();
+    while let Some(field) = tokio::select! {
+        _ = cancel.cancelled() => return Err(failure(StatusCode::REQUEST_TIMEOUT, "request cancelled")),
+        field = multipart.next_field() => field.map_err(|error| failure(StatusCode::BAD_REQUEST, error.to_string()))?,
+    } {
+        let name = field.name().unwrap_or("");
+        if field.file_name().is_some()
+            || !matches!(
+                name,
+                "n" | "size"
+                    | "resolution"
+                    | "image_size"
+                    | "aspect_ratio"
+                    | "quality"
+                    | "background"
+                    | "output_format"
+                    | "response_format"
+                    | "input_fidelity"
+                    | "mime_type"
+            )
+        {
+            continue;
+        }
+        let name = name.to_owned();
+        let bytes = tokio::select! {
+            _ = cancel.cancelled() => return Err(failure(StatusCode::REQUEST_TIMEOUT, "request cancelled")),
+            bytes = field.bytes() => bytes.map_err(|error| failure(StatusCode::BAD_REQUEST, error.to_string()))?,
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let value_field = if name == "n" {
+            text.trim()
+                .parse::<u64>()
+                .map(Value::from)
+                .unwrap_or(Value::Null)
+        } else {
+            Value::String(text.into_owned())
+        };
+        value.insert(name, value_field);
+    }
+    Ok(Value::Object(value))
+}
 pub(crate) async fn apply_payload(
     prepared: &mut PreparedExecution,
     config: &Value,
@@ -336,4 +398,30 @@ async fn view(
         }
     }
     Ok((value, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn image_observation_reads_multipart_settings_without_file_contents() {
+        let body = Bytes::from_static(b"--image\r\nContent-Disposition: form-data; name=\"n\"\r\n\r\n2\r\n--image\r\nContent-Disposition: form-data; name=\"size\"\r\n\r\n1024x1024\r\n--image\r\nContent-Disposition: form-data; name=\"quality\"\r\n\r\nhigh\r\n--image\r\nContent-Disposition: form-data; name=\"image\"; filename=\"input.png\"\r\nContent-Type: image/png\r\n\r\nopaque-image-bytes\r\n--image--\r\n");
+        let request = PreparedRequest {
+            method: Method::POST,
+            url: url::Url::parse("http://localhost/v1/images/edits").unwrap(),
+            headers: HeaderMap::from_iter([(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("multipart/form-data; boundary=image"),
+            )]),
+            body,
+            proxy_override: None,
+        };
+        assert_eq!(
+            image_observation_request(&request, &CancellationToken::new())
+                .await
+                .unwrap(),
+            json!({"n":2,"size":"1024x1024","quality":"high"})
+        );
+    }
 }

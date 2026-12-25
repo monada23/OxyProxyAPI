@@ -46,8 +46,7 @@ impl Key {
         let session = if session.starts_with("execution:") {
             session
         } else {
-            let secret = caller_key(request)?;
-            let hash = Sha256::digest(secret.as_bytes());
+            let hash = context.client_key_hash?;
             format!(
                 "caller:{}:{session}",
                 hash[..8]
@@ -96,30 +95,6 @@ fn header<'a>(request: &'a ExecutionRequest, name: &str) -> Option<&'a str> {
         .headers
         .get(name)
         .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-fn caller_key(request: &ExecutionRequest) -> Option<&str> {
-    request
-        .metadata
-        .get("api_key")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            header(request, "authorization").and_then(|v| {
-                v.split_once(' ')
-                    .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-                    .map(|(_, key)| key)
-            })
-        })
-        .or_else(|| header(request, "x-goog-api-key"))
-        .or_else(|| header(request, "x-api-key"))
-        .or_else(|| {
-            request
-                .query
-                .iter()
-                .find(|(key, _)| matches!(key.as_str(), "key" | "auth_token"))
-                .map(|(_, value)| value.as_str())
-        })
         .map(str::trim)
         .filter(|s| !s.is_empty())
 }
@@ -692,6 +667,9 @@ mod source_fixtures {
             execution_session_id: None,
             parent_session_id: None,
             translation_hooks: None,
+            http_log: None,
+            plugin_nested_execution: None,
+            antigravity_credits: false,
             request_capture: None,
         }
     }
@@ -706,7 +684,7 @@ mod source_fixtures {
             let payload = Bytes::from(source.to_string());
             let mut metadata: BTreeMap<String, Value> =
                 serde_json::from_value(case["metadata"].clone()).unwrap_or_default();
-            metadata.insert("api_key".into(), case["caller"].clone());
+            metadata.insert("api_key".into(), json!("untrusted-request-key"));
             let mut headers = HeaderMap::new();
             if let Some(values) = case["headers"].as_object() {
                 for (name, values) in values {
@@ -731,7 +709,11 @@ mod source_fixtures {
                 metadata,
                 proxy_override: None,
             };
-            let context = context();
+            let mut context = context();
+            context.client_key_hash = case["caller"]
+                .as_str()
+                .filter(|caller| !caller.is_empty())
+                .map(|caller| Sha256::digest(caller.as_bytes()).into());
             let key = Key::from_request(&request, &context, &source);
             assert_eq!(
                 key.map(|key| key.session).unwrap_or_default(),

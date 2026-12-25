@@ -1,3 +1,5 @@
+#[path = "aicode.rs"]
+pub(super) mod aicode;
 use super::*;
 use sha2::{Digest, Sha256};
 
@@ -33,7 +35,7 @@ impl AntigravityProvider {
         credential: Arc<CredentialSnapshot>,
         cancel: CancellationToken,
     ) -> Result<Arc<CredentialSnapshot>, ExecutionError> {
-        let grant = self.exchange(&credential, false, cancel).await?;
+        let grant = exchange(&self.transport, &self.config, &credential, false, cancel).await?;
         let mut next = (*credential).clone();
         next.metadata
             .insert("access_token".into(), grant["access_token"].clone());
@@ -70,148 +72,52 @@ impl AntigravityProvider {
                 .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
                 .is_some_and(|until| until.timestamp() <= chrono::Utc::now().timestamp() + 300);
         if !stale {
+            self.maybe_refresh_credits(credential.clone(), &cancel)
+                .await;
             return Ok(credential);
         }
-        self.refresh(credential, cancel).await
-    }
-    async fn exchange(
-        &self,
-        credential: &CredentialSnapshot,
-        aicode: bool,
-        cancel: CancellationToken,
-    ) -> Result<Value, ExecutionError> {
-        let refresh = meta(credential, "refresh_token");
-        if refresh.is_empty() {
-            return Err(failure(
-                StatusCode::UNAUTHORIZED,
-                "antigravity: missing refresh token",
-            ));
-        }
-        let body = {
-            let mut form = url::form_urlencoded::Serializer::new(String::new());
-            form.append_pair("client_id", CLIENT_ID)
-                .append_pair("client_secret", CLIENT_SECRET)
-                .append_pair("grant_type", "refresh_token")
-                .append_pair("refresh_token", refresh);
-            if aicode {
-                form.append_pair("scope", AICODE_SCOPE);
-            }
-            Bytes::from(form.finish())
-        };
-        let request = PreparedRequest {
-            method: Method::POST,
-            url: url::Url::parse("https://oauth2.googleapis.com/token").expect("static OAuth URL"),
-            headers: HeaderMap::from_iter([(
-                http::header::CONTENT_TYPE,
-                HeaderValue::from_static("application/x-www-form-urlencoded"),
-            )]),
-            body,
-            proxy_override: None,
-        };
-        let response = self.send(&request, credential, &cancel).await?;
-        let status = response.status;
-        let headers = response.headers;
-        let body = bounded(response.body, &cancel, 1 << 20).await?;
-        if !status.is_success() {
-            let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            let reason = value.get("error").and_then(Value::as_str).unwrap_or("");
-            let message = match reason {
-                "invalid_grant" => "antigravity token refresh: invalid_grant",
-                "invalid_client" => "antigravity token refresh: invalid_client",
-                "access_denied" => "antigravity token refresh: access_denied",
-                _ => "antigravity token refresh failed",
-            };
-            let mut error = failure(status, message);
-            error.headers = headers;
-            return Err(error);
-        }
-        let value: Value = serde_json::from_slice(&body).map_err(|_| {
-            failure(
-                StatusCode::BAD_GATEWAY,
-                "antigravity token refresh returned malformed JSON",
-            )
-        })?;
-        if value["access_token"]
-            .as_str()
-            .is_none_or(|s| s.trim().is_empty())
-            || value["expires_in"].as_i64().is_none_or(|n| n <= 0)
-        {
-            return Err(failure(
-                StatusCode::BAD_GATEWAY,
-                "antigravity token refresh returned an invalid grant",
-            ));
-        }
-        if aicode && value["scope"].as_str() != Some(AICODE_SCOPE) {
-            return Err(failure(
-                StatusCode::FORBIDDEN,
-                "antigravity: credential missing auth/aicode scope",
-            ));
-        }
-        Ok(value)
+        let credential = self.refresh(credential, cancel.clone()).await?;
+        self.maybe_refresh_credits(credential.clone(), &cancel)
+            .await;
+        Ok(credential)
     }
     pub(super) async fn aicode_token(
         &self,
         credential: &CredentialSnapshot,
         cancel: &CancellationToken,
     ) -> Result<String, ExecutionError> {
-        let digest = format!("{:x}", Sha256::digest(token(credential).as_bytes()));
-        let key = (credential.id.clone(), digest.clone());
-        if let Some((until, token)) = self
-            .aicode_tokens
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(&key)
-            .filter(|(until, _)| *until > Instant::now() + Duration::from_secs(300))
-            .cloned()
-        {
-            let _ = until;
-            return Ok(token);
-        }
-        let grant = if let Some(home) = &self.home {
-            home.aicode_token(
-                &credential.auth_index,
-                meta(credential, "grant_scope"),
-                &digest,
-                None,
-                cancel,
+        aicode_token(
+            &self.transport,
+            &self.config,
+            self.home.as_deref(),
+            &self.aicode_tokens,
+            credential,
+            cancel,
+        )
+        .await
+    }
+
+    pub(super) fn aicode_probe_token(
+        &self,
+        credential: Arc<CredentialSnapshot>,
+        cancel: CancellationToken,
+    ) -> impl Future<Output = Result<String, ExecutionError>> + Send + 'static + use<> {
+        let transport = self.transport.clone();
+        let config = self.config.clone();
+        let home = self.home.clone();
+        let tokens = self.aicode_tokens.clone();
+        // A detached probe must not retain Credits, whose drop cancels its lifetime.
+        async move {
+            aicode_token(
+                &transport,
+                &config,
+                home.as_deref(),
+                &tokens,
+                &credential,
+                &cancel,
             )
             .await
-            .map_err(|e| failure(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))?
-        } else {
-            self.require_local_authority()?;
-            self.exchange(credential, true, cancel.clone()).await?
-        };
-        let token = grant["access_token"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| failure(StatusCode::BAD_GATEWAY, "antigravity: empty aicode token"))?
-            .to_owned();
-        let expires = grant["expires_in"]
-            .as_u64()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| {
-                failure(
-                    StatusCode::BAD_GATEWAY,
-                    "antigravity: invalid aicode expiry",
-                )
-            })?
-            .min(3600);
-        let mut cache = self.aicode_tokens.lock().unwrap_or_else(|p| p.into_inner());
-        cache.retain(|_, (until, _)| *until > Instant::now());
-        if cache.len() >= 8192 {
-            if let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, v)| v.0)
-                .map(|(k, _)| k.clone())
-            {
-                cache.remove(&oldest);
-            }
         }
-        cache.insert(
-            key,
-            (Instant::now() + Duration::from_secs(expires), token.clone()),
-        );
-        Ok(token)
     }
     pub(super) async fn project(
         &self,
@@ -386,12 +292,15 @@ impl AntigravityProvider {
         let status = response.status;
         let headers = response.headers;
         let bytes = bounded(response.body, cancel, 1 << 20).await?;
+        self.apply_tos_pause(status, &bytes, cancel).await;
         if !status.is_success() {
             return Err(upstream_error(status, headers, bytes));
         }
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?;
         if let Some(error) = rpc_error(&value, &headers) {
+            self.apply_tos_pause(error.status, &error.body, cancel)
+                .await;
             return Err(error);
         }
         Ok(value)
@@ -405,4 +314,171 @@ fn project_from(value: &Value) -> String {
         .unwrap_or("")
         .trim()
         .to_owned()
+}
+
+async fn exchange(
+    transport: &Transport,
+    config: &Value,
+    credential: &CredentialSnapshot,
+    aicode: bool,
+    cancel: CancellationToken,
+) -> Result<Value, ExecutionError> {
+    let refresh = meta(credential, "refresh_token");
+    if refresh.is_empty() {
+        return Err(failure(
+            StatusCode::UNAUTHORIZED,
+            "antigravity: missing refresh token",
+        ));
+    }
+    let body = {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("client_id", CLIENT_ID)
+            .append_pair("client_secret", CLIENT_SECRET)
+            .append_pair("grant_type", "refresh_token")
+            .append_pair("refresh_token", refresh);
+        if aicode {
+            form.append_pair("scope", AICODE_SCOPE);
+        }
+        Bytes::from(form.finish())
+    };
+    let request = PreparedRequest {
+        method: Method::POST,
+        url: url::Url::parse("https://oauth2.googleapis.com/token").expect("static OAuth URL"),
+        headers: HeaderMap::from_iter([(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        )]),
+        body,
+        proxy_override: None,
+    };
+    let mut wire = request_transport(&request, credential, config);
+    wire.tls = Some(crate::transport::TlsConfig {
+        alpn: Some(Arc::from([])),
+        ..Default::default()
+    });
+    wire.pool = crate::transport::ConnectionPool::Disabled;
+    let response = tokio::select! { biased;
+        _ = cancel.cancelled() => return Err(cancelled()),
+        response = transport.send(wire) => response.map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?,
+    };
+    let status = response.status;
+    let headers = response.headers;
+    let body = bounded(response.body, &cancel, 1 << 20).await?;
+    if !status.is_success() {
+        let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let message = match value.get("error").and_then(Value::as_str).unwrap_or("") {
+            "invalid_scope" if aicode => "antigravity: credential missing auth/aicode scope",
+            "invalid_grant" => "antigravity token refresh: invalid_grant",
+            "invalid_client" => "antigravity token refresh: invalid_client",
+            "access_denied" => "antigravity token refresh: access_denied",
+            _ => "antigravity token refresh failed",
+        };
+        if aicode && aicode::classify(status, &body) == aicode::Kind::Scope {
+            return Err(failure(
+                status,
+                "antigravity: credential missing auth/aicode scope",
+            ));
+        }
+        let mut error = failure(status, message);
+        error.headers = headers;
+        return Err(error);
+    }
+    let value: Value = serde_json::from_slice(&body).map_err(|_| {
+        failure(
+            StatusCode::BAD_GATEWAY,
+            "antigravity token refresh returned malformed JSON",
+        )
+    })?;
+    if value["access_token"]
+        .as_str()
+        .is_none_or(|s| s.trim().is_empty())
+        || value["expires_in"].as_i64().is_none_or(|n| n <= 0)
+    {
+        return Err(failure(
+            StatusCode::BAD_GATEWAY,
+            "antigravity token refresh returned an invalid grant",
+        ));
+    }
+    if aicode && value["scope"].as_str() != Some(AICODE_SCOPE) {
+        return Err(failure(
+            StatusCode::FORBIDDEN,
+            "antigravity: credential missing auth/aicode scope",
+        ));
+    }
+    Ok(value)
+}
+
+async fn aicode_token(
+    transport: &Transport,
+    config: &Value,
+    home: Option<&crate::home::HomeClient>,
+    tokens: &Mutex<HashMap<String, (Instant, String)>>,
+    credential: &CredentialSnapshot,
+    cancel: &CancellationToken,
+) -> Result<String, ExecutionError> {
+    let key = aicode::cache_key(credential);
+    if key.is_empty() {
+        return Err(failure(
+            StatusCode::UNAUTHORIZED,
+            "antigravity aicode-token missing credential binding",
+        ));
+    }
+    if let Some(token) = aicode::cached_token(&key, tokens)? {
+        return Ok(token);
+    }
+    let guard = aicode::begin_exchange(&key)?;
+    let requested = Instant::now();
+    let grant = if let Some(home) = home {
+        let digest = format!("{:x}", Sha256::digest(token(credential).trim().as_bytes()));
+        home.aicode_token(
+            &credential.auth_index,
+            meta(credential, "grant_scope"),
+            &digest,
+            None,
+            cancel,
+        )
+        .await
+        .map_err(|e| failure(StatusCode::SERVICE_UNAVAILABLE, e.to_string()))
+    } else {
+        if config.pointer("/home/enabled").and_then(Value::as_bool) == Some(true) {
+            return Err(failure(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Home refresh authority is unavailable",
+            ));
+        }
+        exchange(transport, config, credential, true, cancel.clone()).await
+    };
+    let grant = match grant {
+        Ok(grant) => grant,
+        Err(mut error) => {
+            if !cancel.is_cancelled()
+                && (aicode::classify(error.status, &error.body) == aicode::Kind::Scope
+                    || error.message.as_ref()
+                        == "antigravity: credential missing auth/aicode scope")
+            {
+                aicode::mark_scope(credential, tokens);
+                error.request_scoped = true;
+            }
+            return Err(error);
+        }
+    };
+    let token = grant["access_token"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| failure(StatusCode::BAD_GATEWAY, "antigravity: empty aicode token"))?
+        .to_owned();
+    let expires = grant["expires_in"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            failure(
+                StatusCode::BAD_GATEWAY,
+                "antigravity: invalid aicode expiry",
+            )
+        })?
+        .min(24 * 3600);
+    if cancel.is_cancelled() {
+        return Err(cancelled());
+    }
+    guard.commit(tokens, token, requested + Duration::from_secs(expires))
 }

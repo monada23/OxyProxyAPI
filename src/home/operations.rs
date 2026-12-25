@@ -20,7 +20,12 @@ impl HomeClient {
         ttl: Duration,
         cancel: &CancellationToken,
     ) -> Result<bool> {
-        let seconds = ttl.as_nanos().div_ceil(1_000_000_000).to_string();
+        let seconds = if ttl.is_zero() {
+            0
+        } else {
+            ttl.as_secs().max(1)
+        }
+        .to_string();
         Ok(self
             .command(&[b"EXPIRE", key.as_bytes(), seconds.as_bytes()], cancel)
             .await?
@@ -91,7 +96,9 @@ impl HomeClient {
         {
             None => Ok(Vec::new()),
             Some(bytes) if bytes.is_empty() => Ok(Vec::new()),
-            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Some(bytes) => {
+                Ok(serde_json::from_slice::<Option<Vec<Value>>>(&bytes)?.unwrap_or_default())
+            }
         }
     }
     pub async fn plugin_sync(&self, request: &Value, cancel: &CancellationToken) -> Result<Value> {
@@ -207,6 +214,8 @@ impl HomeClient {
             transient_rate_limit: false,
             accepted: false,
             replay: Default::default(),
+            home_request_retry: None,
+            home_scheduler_rejected: false,
         };
         if !self.heartbeat_ok()
             || self
@@ -297,19 +306,15 @@ impl HomeClient {
                             .map(|value| value.trim())
                             .unwrap_or("");
                         let mut seed = format!("{prefix}:{base}+{key}");
-                        if let Some(pool) = credential
-                            .metadata
-                            .get("connection_pool")
-                            .filter(|value| value.is_object())
-                        {
+                        if let Some(pool) = &credential.proxy_connection_pool {
                             seed.push_str("\0pool:");
-                            if let Some(enabled) = pool["enabled"].as_bool() {
+                            if let Some(enabled) = pool.enabled {
                                 seed.push_str(if enabled { "true" } else { "false" });
                             }
                             seed.push('\0');
-                            seed.push_str(pool["idle-conn-timeout"].as_str().unwrap_or("").trim());
+                            seed.push_str(pool.idle_conn_timeout.trim());
                             seed.push('\0');
-                            if let Some(max) = pool["max-idle-conns-per-host"].as_i64() {
+                            if let Some(max) = pool.max_idle_conns_per_host {
                                 seed.push_str(&max.to_string());
                             }
                         }

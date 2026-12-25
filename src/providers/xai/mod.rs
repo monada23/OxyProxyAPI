@@ -32,9 +32,15 @@ use tokio_util::sync::CancellationToken;
 pub const DEFAULT_API_BASE: &str = "https://api.x.ai/v1";
 pub const CLI_CHAT_BASE: &str = "https://cli-chat-proxy.grok.com/v1";
 pub const DEFAULT_CLIENT_VERSION: &str = "1.0.46";
-pub(crate) fn control_url(credential: &CredentialSnapshot, path: &str) -> Result<url::Url, ExecutionError> {
+pub(crate) fn control_url(
+    credential: &CredentialSnapshot,
+    path: &str,
+) -> Result<url::Url, ExecutionError> {
     if !path.starts_with('/') || path.starts_with("//") || path.contains(['?', '#']) {
-        return Err(error(StatusCode::BAD_REQUEST, "Invalid credential-relative control path"));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Invalid credential-relative control path",
+        ));
     }
     let base = prepare::chat_base(credential);
     url::Url::parse(&format!("{}{path}", base.trim_end_matches('/')))
@@ -140,10 +146,11 @@ impl XaiProvider {
             &prepared.request,
             TransportProfile::Standard,
             proxy(&prepared.request, &credential),
-            ConnectionPool::Shared,
+            ConnectionPool::for_credential(&credential),
             vec![],
         );
         let response = tokio::select! { biased; _=cancel.cancelled()=>return Err(cancelled()), result=self.transport.send_with_dispatch(request)=>result.map_err(|dispatch| { capture::error(capture.as_ref(), &dispatch.source.to_string()); let mut err = error(StatusCode::BAD_GATEWAY, dispatch.source.to_string()); if dispatch.dispatch == crate::transport::DispatchStatus::MayHaveDispatched { err.accepted = true; if let Some(observer) = &prepared.observation { observer.mark_accepted(); observer.mark_failed(); } } err })? };
+        prepared.observe_response_headers(&response.headers);
         let response = capture::response(capture, response);
         if !response.status.is_success() {
             let status = response.status;
@@ -164,7 +171,13 @@ impl XaiProvider {
         credential: Arc<CredentialSnapshot>,
         cancel: CancellationToken,
     ) -> Result<ExecutionResponse, ExecutionError> {
-        self.control_http_request(request, credential, cancel, crate::core::coordinator::ControlAuthorization::Credential).await
+        self.control_http_request(
+            request,
+            credential,
+            cancel,
+            crate::core::coordinator::ControlAuthorization::Credential,
+        )
+        .await
     }
     pub(crate) async fn control_http_request(
         &self,
@@ -175,9 +188,16 @@ impl XaiProvider {
     ) -> Result<ExecutionResponse, ExecutionError> {
         if authorization == crate::core::coordinator::ControlAuthorization::Credential {
             prepare::authorize(&mut request.headers, &credential)?;
-            let version = self.version.read().unwrap_or_else(|e| e.into_inner()).clone();
+            let version = self
+                .version
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             if !request.headers.contains_key(http::header::USER_AGENT) {
-                request.headers.insert(http::header::USER_AGENT, header(&format!("xai-grok-workspace/{version}"))?);
+                request.headers.insert(
+                    http::header::USER_AGENT,
+                    header(&format!("xai-grok-workspace/{version}"))?,
+                );
             }
             prepare::custom_headers(&mut request.headers, &credential, &HeaderMap::new())?;
         } else {
@@ -190,7 +210,7 @@ impl XaiProvider {
             &request,
             TransportProfile::Standard,
             proxy(&request, &credential),
-            ConnectionPool::Shared,
+            ConnectionPool::for_credential(&credential),
             vec![],
         );
         let response = tokio::select! {_=cancel.cancelled()=>return Err(cancelled()),r=self.transport.send(request)=>r.map_err(|e|error(StatusCode::BAD_GATEWAY,e.to_string()))?};
@@ -254,6 +274,8 @@ fn error(status: StatusCode, message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn cancelled() -> ExecutionError {

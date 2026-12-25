@@ -5,6 +5,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
+use futures_util::StreamExt;
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use oxyproxy_api::{
@@ -23,7 +24,11 @@ use oxyproxy_api::{
     },
     providers::{ProviderExecutor, openai::OpenAiCompatProvider},
     registry::{ModelInfo, ModelRegistry, catalog::Catalogs},
-    runtime::RuntimeTasks,
+    runtime::{
+        RuntimeTasks,
+        assembly::{Application, ApplicationOptions},
+        backends::BackendConfig,
+    },
     scheduler::{Scheduler, SchedulerConfig, Strategy},
     transport::Transport,
 };
@@ -66,6 +71,12 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_auth("public-text", "").await
+    }
+    async fn with_auth(id: &str, flags: &str) -> Self {
+        Self::with_auth_priority(id, flags, 0).await
+    }
+    async fn with_auth_priority(id: &str, flags: &str, priority: i64) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let library = directory.path().join(if cfg!(target_os = "macos") {
             "fixture.dylib"
@@ -78,6 +89,10 @@ impl Fixture {
             } else {
                 &["-shared", "-fPIC", "-pthread"][..]
             })
+            .arg(format!(
+                "-DAUTH_FLAGS={}",
+                serde_json::to_string(flags).unwrap()
+            ))
             .arg("tests/fixtures/compat/public_text/native.c")
             .arg("-o")
             .arg(&library)
@@ -103,10 +118,14 @@ impl Fixture {
                 Ok(br#"{"ok":true,"result":{}}"#.to_vec())
             });
         let bridge = StreamBridge::new(tokio::runtime::Handle::current(), callback);
-        let native = NativePlugin::load("public-text", &library, bridge.dispatcher()).unwrap();
-        let adapter = PluginAdapter::register(native, CancellationToken::new(), b"plugins: []")
-            .await
-            .unwrap();
+        let native = NativePlugin::load(id, &library, bridge.dispatcher()).unwrap();
+        let adapter = PluginAdapter::register(
+            native,
+            CancellationToken::new(),
+            format!("priority: {priority}").as_bytes(),
+        )
+        .await
+        .unwrap();
         let stream_library = directory.path().join(if cfg!(target_os = "macos") {
             "stream-interceptor.dylib"
         } else {
@@ -200,7 +219,8 @@ impl Fixture {
                 Arc::from(provider),
                 adapter.clone(),
                 bridge.clone(),
-                "openai".into(),
+                Arc::new(Catalogs::embedded().unwrap()),
+                Arc::from([]),
             );
         }
         coordinator.set_plugins(Arc::from([adapter.clone()]));
@@ -296,12 +316,593 @@ impl Fixture {
         .unwrap()
     }
 }
+
+#[tokio::test]
+async fn compressed_request_logs_apply_their_own_decoded_capture_limit() {
+    use std::io::Write;
+    let fixture = Fixture::new().await;
+    let raw = vec![b'x'; (32 << 20) + 1];
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(&raw).unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header("authorization", "Bearer config-secret")
+        .header("content-type", "application/json")
+        .header("content-encoding", "gzip")
+        .body(Body::from(gzip.finish().unwrap()))
+        .unwrap();
+    let public = oxyproxy_api::http::public::request::read_request(&fixture.state, request)
+        .await
+        .unwrap();
+    assert_eq!(public.body.as_ref(), raw.as_slice());
+    public.capture_response(StatusCode::OK, &HeaderMap::new(), b"ok");
+    public.finish_capture(&fixture.state).await;
+    let path = fixture
+        .state
+        .logger
+        .reader(false)
+        .request_log(&public.request_id.to_string())
+        .unwrap();
+    let log = std::fs::read_to_string(path).unwrap();
+    assert!(log.contains("[DECOMPRESSED REQUEST BODY TRUNCATED]"));
+    assert!(log.contains("Content-Encoding: gzip"));
+}
 async fn json_body(response: axum::response::Response) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap()
 }
 fn decoded(value: &Value, key: &str) -> Value {
     serde_json::from_slice(&STANDARD.decode(value[key].as_str().unwrap()).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn frontend_exclusive_selection_overrides_native_keys_by_priority_and_id() {
+    let flags = "\"frontend_auth_provider_exclusive\":true,";
+    let lower = Fixture::with_auth_priority("low", flags, 1).await;
+    let later = Fixture::with_auth_priority("z-last", flags, 2).await;
+    let mut selected = Fixture::with_auth_priority("a-first", flags, 2).await;
+    let ordinary = Fixture::with_auth_priority("ordinary", "", 100).await;
+    *selected.state.plugins.write().unwrap() = Arc::from([
+        lower.adapter.clone(),
+        later.adapter.clone(),
+        ordinary.adapter.clone(),
+        selected.adapter.clone(),
+    ]);
+    let public = oxyproxy_api::http::public::request::read_request(
+        &selected.state,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer config-secret")
+            .header("x-frontend-token", "front-secret")
+            .header("X-Frontend-Token", "second-front-token")
+            .body(Body::from(r#"{"model":"public"}"#))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        public.access.provider.as_ref(),
+        "plugin:a-first:public-text"
+    );
+    assert_eq!(public.access.principal.as_ref(), "frontend-user");
+    assert_eq!(public.access.metadata["tenant"], "fixture-tenant");
+    let event = selected.event("frontend").await;
+    assert_eq!(event.request["Path"], "/v1/chat/completions");
+    assert_eq!(event.request["Query"], Value::Null);
+    assert_eq!(
+        event.request["Headers"],
+        json!({
+            "Authorization": ["Bearer config-secret"],
+            "X-Frontend-Token": ["front-secret", "second-front-token"],
+        })
+    );
+    for plugin in [&selected.adapter, &later.adapter, &lower.adapter] {
+        plugin.native.shutdown();
+    }
+    let public = oxyproxy_api::http::public::request::read_request(
+        &selected.state,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer config-secret")
+            .body(Body::from("{}"))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(public.access.provider.as_ref(), "config-inline");
+    assert_eq!(public.access.principal.as_ref(), "config-secret");
+}
+
+#[tokio::test]
+async fn frontend_priority_plugins_and_native_keys_keep_their_own_identity() {
+    let lower = Fixture::with_auth_priority("low", "", 1).await;
+    let mut selected = Fixture::with_auth_priority("high", "", 2).await;
+    *selected.state.plugins.write().unwrap() =
+        Arc::from([lower.adapter.clone(), selected.adapter.clone()]);
+    for (token, provider, principal, metadata) in [
+        (
+            "config-secret",
+            "config-inline",
+            "config-secret",
+            ("source", "authorization"),
+        ),
+        (
+            "front-secret",
+            "plugin:high:public-text",
+            "frontend-user",
+            ("tenant", "fixture-tenant"),
+        ),
+    ] {
+        let public = oxyproxy_api::http::public::request::read_request(
+            &selected.state,
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(public.access.provider.as_ref(), provider);
+        assert_eq!(public.access.principal.as_ref(), principal);
+        assert_eq!(public.access.metadata[metadata.0], metadata.1);
+    }
+    assert_eq!(selected.event("frontend").await.request["Method"], "POST");
+}
+
+#[tokio::test]
+async fn frontend_auth_resolves_the_current_provider_identity() {
+    let fixture = Fixture::new().await;
+    let mut config = fixture.state.config.read().unwrap().as_ref().clone();
+    config.value["api-keys"] = json!([]);
+    *fixture.state.config.write().unwrap() = Arc::new(config);
+    for mode in ["empty", "error", "current"] {
+        fixture
+            .adapter
+            .native
+            .rpc::<Value>(
+                CancellationToken::new(),
+                "fixture.identifier_failure",
+                &json!({"mode":mode}),
+            )
+            .await
+            .unwrap();
+        let identifier = fixture
+            .adapter
+            .native
+            .rpc::<Value>(
+                CancellationToken::new(),
+                "frontend_auth.identifier",
+                &json!({}),
+            )
+            .await;
+        if mode == "empty" {
+            assert_eq!(identifier.unwrap(), json!({"identifier":""}));
+        } else if mode == "error" {
+            assert!(identifier.is_err());
+        } else {
+            assert_eq!(identifier.unwrap(), json!({"identifier":"current"}));
+        }
+        for authorized in [false, true] {
+            let mut request = Request::builder().uri("/v1/models");
+            if authorized {
+                request = request.header("authorization", "Bearer front-secret");
+            }
+            let result = oxyproxy_api::http::public::request::read_request(
+                &fixture.state,
+                request.body(Body::empty()).unwrap(),
+            )
+            .await;
+            if authorized && mode == "current" {
+                let public = result.unwrap();
+                assert_eq!(
+                    public.access.provider.as_ref(),
+                    "plugin:public-text:current"
+                );
+                assert_eq!(public.access.principal.as_ref(), "frontend-user");
+            } else {
+                let error = result.err().unwrap();
+                assert_eq!(error.status, StatusCode::UNAUTHORIZED);
+                assert_eq!(error.message, "Missing API key");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn config_auth_keeps_the_first_decoded_non_utf8_query_credential() {
+    let fixture = Fixture::new().await;
+    *fixture.state.plugins.write().unwrap() = Arc::from([]);
+    let mut config = fixture.state.config.read().unwrap().as_ref().clone();
+    config.value["api-keys"] = json!(["config-secret", "�"]);
+    *fixture.state.config.write().unwrap() = Arc::new(config);
+    for (query, principal) in [
+        ("key=%FF&key=config-secret", None),
+        ("key=%FF", None),
+        ("auth_token=%FF&auth_token=config-secret", None),
+        ("key=%GG&key=config-secret", Some("config-secret")),
+        ("key=%FF&auth_token=config-secret", Some("config-secret")),
+        ("key=%EF%BF%BD", Some("�")),
+    ] {
+        let result = oxyproxy_api::http::public::request::read_request(
+            &fixture.state,
+            Request::builder()
+                .uri(format!("/v1/models?{query}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        if let Some(principal) = principal {
+            assert_eq!(result.unwrap().access.principal.as_ref(), principal);
+        } else {
+            let error = result.err().unwrap();
+            assert_eq!(error.status, StatusCode::UNAUTHORIZED, "{query}");
+            assert_eq!(error.message, "Invalid API key", "{query}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn frontend_priority_reload_rejection_keeps_the_accepted_registration() {
+    let flags = "\"frontend_auth_provider_exclusive\":true,";
+    let high = Fixture::with_auth("high", flags).await;
+    let low = Fixture::with_auth("low", flags).await;
+    let root = tempfile::tempdir().unwrap();
+    let plugins = root.path().join("plugins");
+    std::fs::create_dir_all(&plugins).unwrap();
+    for (id, fixture) in [("high", &high), ("low", &low)] {
+        std::fs::copy(
+            fixture
+                ._directory
+                .path()
+                .join(format!("fixture.{}", std::env::consts::DLL_EXTENSION)),
+            plugins.join(format!("{id}-v1.0.0.{}", std::env::consts::DLL_EXTENSION)),
+        )
+        .unwrap();
+    }
+    let mut document = json!({
+        "port":0, "auth-dir":root.path().join("auth"),
+        "plugins":{"enabled":true,"dir":plugins,"configs":{
+            "high":{"enabled":true,"priority":10},
+            "low":{"enabled":true,"priority":5},
+        }},
+    });
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let path = root.path().join("config.yaml");
+    std::fs::write(&path, &bytes).unwrap();
+    let app = Application::open(
+        Config::parse_yaml(&bytes).unwrap(),
+        BackendConfig::Local {
+            auth_dir: root.path().join("auth"),
+            config_path: path.clone(),
+        },
+        ApplicationOptions {
+            local_model: true,
+            watch_interval: Duration::from_secs(3600),
+            log_directory: Some(root.path().join("logs")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let state = Arc::new(PublicState {
+        coordinator: app.coordinator.clone(),
+        logger: app.logger.clone(),
+        config: app.config.clone(),
+        catalogs: app.catalogs.clone(),
+        home: app.home.clone(),
+        plugins: app.plugins.clone(),
+    });
+    for reload in [false, true] {
+        if reload {
+            document["plugins"]["configs"]["low"]["priority"] = json!(20);
+            std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+            app.reload().await.unwrap();
+            assert_eq!(
+                app.config.read().unwrap().value["plugins"]["configs"]["low"]["priority"],
+                20
+            );
+        }
+        let public = oxyproxy_api::http::public::request::read_request(
+            &state,
+            Request::builder()
+                .uri("/v1/models")
+                .header("authorization", "Bearer front-secret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(public.access.provider.as_ref(), "plugin:high:public-text");
+    }
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn frontend_omit_body_authenticates_before_the_upload_finishes() {
+    for flag in [
+        "frontend_auth_provider_omit_body",
+        "frontend_auth_omit_body",
+    ] {
+        let mut fixture = Fixture::with_auth("omit", &format!("\"{flag}\":true,")).await;
+        let (sender, receiver) = mpsc::channel::<Result<Bytes, std::io::Error>>(1);
+        let stream = futures_util::stream::unfold(receiver, |mut receiver| async {
+            receiver.recv().await.map(|chunk| (chunk, receiver))
+        });
+        let state = fixture.state.clone();
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer front-secret")
+            .body(Body::from_stream(stream))
+            .unwrap();
+        let task = tokio::spawn(async move {
+            oxyproxy_api::http::public::request::read_request(&state, request)
+                .await
+                .unwrap()
+        });
+        let event = fixture.event("frontend").await;
+        assert_eq!(event.request["Body"], Value::Null);
+        assert_eq!(event.request["DecodedBody"], Value::Null);
+        sender.send(Ok(Bytes::from_static(b"{}"))).await.unwrap();
+        drop(sender);
+        let public = task.await.unwrap();
+        assert_eq!(public.body, "{}");
+        assert_eq!(public.access.principal.as_ref(), "frontend-user");
+    }
+}
+
+#[tokio::test]
+async fn frontend_decoded_body_matches_each_handlers_body_branch() {
+    let mut fixture = Fixture::new().await;
+    let raw = br#"{"model":"public"}"#;
+    let compressed = zstd::stream::encode_all(raw.as_slice(), 1).unwrap();
+    for (method, path, content_type, decodes) in [
+        ("POST", "/v1/chat/completions", "application/json", true),
+        (
+            "POST",
+            "/backend-api/codex/responses/compact",
+            "application/json",
+            true,
+        ),
+        (
+            "POST",
+            "/v1/images/edits",
+            "application/json; charset=utf-8",
+            true,
+        ),
+        ("POST", "/openai/v1/videos", "application/json", true),
+        ("GET", "/v1/responses", "application/json", false),
+        (
+            "POST",
+            "/v1beta/models/public:generateContent",
+            "application/json",
+            false,
+        ),
+        (
+            "POST",
+            "/v1/images/edits",
+            "multipart/form-data; boundary=fixture",
+            false,
+        ),
+        (
+            "POST",
+            "/openai/v1/videos",
+            "application/x-www-form-urlencoded",
+            false,
+        ),
+    ] {
+        let public = oxyproxy_api::http::public::request::read_request(
+            &fixture.state,
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", "Bearer front-secret")
+                .header("content-type", content_type)
+                .header("content-encoding", "zstd")
+                .body(Body::from(compressed.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let event = fixture.event("frontend").await;
+        assert_eq!(
+            STANDARD
+                .decode(event.request["Body"].as_str().unwrap())
+                .unwrap(),
+            compressed
+        );
+        if decodes {
+            assert_eq!(
+                STANDARD
+                    .decode(event.request["DecodedBody"].as_str().unwrap())
+                    .unwrap(),
+                raw
+            );
+            assert_eq!(public.body.as_ref(), raw);
+        } else {
+            assert_eq!(event.request["DecodedBody"], Value::Null);
+            assert_eq!(public.body.as_ref(), compressed.as_slice());
+        }
+    }
+}
+
+#[tokio::test]
+async fn frontend_auth_keeps_raw_fallback_and_raw_form_requests() {
+    let mut fixture = Fixture::new().await;
+    for (path, content_type, encoding, raw) in [
+        (
+            "/v1/chat/completions",
+            "application/json",
+            "gzip",
+            "{\"model\":\"public\"}",
+        ),
+        (
+            "/v1/chat/completions",
+            "application/json",
+            "unknown",
+            "{\"model\":\"public\"}",
+        ),
+        (
+            "/openai/v1/videos",
+            "application/x-www-form-urlencoded",
+            "gzip",
+            "model=public&prompt=hello",
+        ),
+        (
+            "/v1beta/models/public:generateContent",
+            "application/json",
+            "gzip",
+            "{\"contents\":[]}",
+        ),
+    ] {
+        let public = oxyproxy_api::http::public::request::read_request(
+            &fixture.state,
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("authorization", "Bearer front-secret")
+                .header("content-type", content_type)
+                .header("content-encoding", encoding)
+                .body(Body::from(raw))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let event = fixture.event("frontend").await;
+        assert_eq!(
+            STANDARD
+                .decode(event.request["Body"].as_str().unwrap())
+                .unwrap(),
+            raw.as_bytes()
+        );
+        assert_eq!(event.request["DecodedBody"], Value::Null);
+        assert_eq!(public.body, raw);
+        assert_eq!(public.access.principal.as_ref(), "frontend-user");
+    }
+    let mut config = fixture.state.config.read().unwrap().as_ref().clone();
+    config.value["disable-image-generation"] = json!("all");
+    *fixture.state.config.write().unwrap() = Arc::new(config);
+    let raw = "image handler never decodes this";
+    let public = oxyproxy_api::http::public::request::read_request(
+        &fixture.state,
+        Request::builder()
+            .method("POST")
+            .uri("/v1/images/generations")
+            .header("authorization", "Bearer front-secret")
+            .header("content-encoding", "gzip")
+            .body(Body::from(raw))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.event("frontend").await.request["DecodedBody"],
+        Value::Null
+    );
+    assert_eq!(public.body, raw);
+}
+
+#[tokio::test]
+async fn relay_frontend_auth_receives_original_handshake_body() {
+    use oxyproxy_api::http::legacy::{ManagementAuth, ManagementAuthConfig};
+    use oxyproxy_api::runtime::{
+        assembly::{Application, ApplicationOptions},
+        backends::BackendConfig,
+        redis_output::RedisOutput,
+        usage_output::UsageOutput,
+    };
+    for omit in [false, true] {
+        let flags = if omit {
+            "\"frontend_auth_provider_exclusive\":true,\"frontend_auth_provider_omit_body\":true,"
+        } else {
+            "\"frontend_auth_provider_exclusive\":true,"
+        };
+        let mut fixture = Fixture::with_auth("relay-exclusive", flags).await;
+        let root = fixture._directory.path();
+        let config_path = root.join("relay-config.yaml");
+        let auth_dir = root.join("auth");
+        let config = serde_json::to_vec(
+            &json!({"port":8317,"auth-dir":auth_dir,"ws-auth":true,"api-keys":["config-secret"]}),
+        )
+        .unwrap();
+        std::fs::write(&config_path, &config).unwrap();
+        let app = Application::open(
+            Config::parse_yaml(&config).unwrap(),
+            BackendConfig::Local {
+                auth_dir,
+                config_path,
+            },
+            ApplicationOptions {
+                local_model: true,
+                watch_interval: Duration::from_secs(3600),
+                log_directory: Some(root.join("logs")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        *app.plugins.write().unwrap() = Arc::from([fixture.adapter.clone()]);
+        let redis = Arc::new(RedisOutput::new(
+            app.config.clone(),
+            ManagementAuth::new(ManagementAuthConfig::default()),
+            UsageOutput::default(),
+        ));
+        let router = oxyproxy_api::runtime::http::router(app.clone(), redis, None, None)
+            .await
+            .unwrap();
+        let router = oxyproxy_api::runtime::http::finish_router(router, app.config.clone(), false);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = CancellationToken::new();
+        let server_stop = stop.clone();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(server_stop.cancelled_owned())
+            .await
+            .unwrap();
+        });
+        let raw = br#"{"handshake":"original"}"#;
+        let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+        socket.write_all(format!("GET /v1/ws?channel=body-fixture HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer config-secret\r\nX-Frontend-Token: front-secret\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nContent-Length: {}\r\n\r\n", raw.len() + if omit { 100 } else { 0 }).as_bytes()).await.unwrap();
+        socket.write_all(raw).await.unwrap();
+        use tokio::io::AsyncReadExt;
+        let response = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut headers = Vec::new();
+            while !headers.ends_with(b"\r\n\r\n") {
+                headers.push(socket.read_u8().await.unwrap());
+            }
+            String::from_utf8(headers).unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(response.starts_with("HTTP/1.1 101 "), "{response}");
+        let event = fixture.event("frontend").await;
+        if omit {
+            assert_eq!(event.request["Body"], Value::Null);
+            assert_eq!(event.request["DecodedBody"], Value::Null);
+        } else {
+            assert_eq!(
+                STANDARD
+                    .decode(event.request["Body"].as_str().unwrap())
+                    .unwrap(),
+                raw
+            );
+        }
+        assert_eq!(event.request["Method"], "GET");
+        assert_eq!(event.request["Query"]["channel"], json!(["body-fixture"]));
+        app.shutdown().await.unwrap();
+        drop(socket);
+        stop.cancel();
+        server.await.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -358,6 +959,7 @@ async fn global_models_details_and_claude_catalog_share_config_authentication() 
             .iter()
             .any(|model| model["id"] == "claude-fable-5-dd-cilbup")
     );
+    while fixture.events.try_recv().is_ok() {}
     let gemini = json_body(
         fixture
             .call_headers("/v1beta/models/public", Value::Null, &auth)
@@ -365,6 +967,34 @@ async fn global_models_details_and_claude_catalog_share_config_authentication() 
     )
     .await;
     assert_eq!(gemini["name"], "models/public");
+    let muse = oxyproxy_api::http::public::auxiliary::routes(
+        fixture.state.clone(),
+        oxyproxy_api::runtime::tunnel::Hub::new(),
+    )
+    .oneshot(
+        Request::builder()
+            .uri("/muse-code/models")
+            .header("authorization", "Bearer config-secret")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(muse.status(), StatusCode::OK);
+    assert!(json_body(muse).await.is_object());
+    for name in ["models", "complete"] {
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(3), fixture.events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if matches!(event.name.as_str(), "models" | "complete") {
+                assert_eq!(event.name, name);
+                assert_eq!(event.request["SourceFormat"], "openai");
+                break;
+            }
+        }
+    }
     let response = fixture
         .call_headers(
             "/v1/chat/completions",
@@ -447,7 +1077,8 @@ async fn completions_convert_before_execution_and_capture_original_identity() {
         "modified"
     );
     assert_eq!(event.request["Query"], json!({"safe":["yes"]}));
-    assert_eq!(event.context.unwrap().trace_id.as_ref(), "client-trace");
+    let context = event.context.unwrap();
+    assert_eq!(context.trace_id.as_ref(), context.request_id.to_string());
     let response = fixture
         .call_headers(
             "/v1/chat/completions",
@@ -464,10 +1095,16 @@ async fn completions_convert_before_execution_and_capture_original_identity() {
         decoded(&event.request, "Payload")["messages"][0]["role"],
         "system"
     );
+    let context = event.context.unwrap();
     assert_eq!(
-        event.context.unwrap().client_key_hash,
+        context.client_key_hash,
         Some(Sha256::digest(b"frontend-user").into())
     );
+    assert_eq!(
+        context.access.provider.as_ref(),
+        "plugin:public-text:public-text"
+    );
+    assert_eq!(context.access.metadata["tenant"], "fixture-tenant");
     fixture.state.coordinator.tasks.join().await.unwrap();
 }
 
@@ -619,6 +1256,25 @@ async fn protocol_streams_deliver_first_frame_before_upstream_completion() {
             "{path}: {}",
             String::from_utf8_lossy(&tail)
         );
+        if path == "/v1/chat/completions" || path == "/v1/completions" {
+            let wire = [first_frame.as_ref(), tail.as_ref()].concat();
+            let wire = std::str::from_utf8(&wire).unwrap();
+            assert!(!wire.contains("data: data:"), "{path}: {wire}");
+            assert_eq!(wire.matches("data: [DONE]").count(), 1, "{path}: {wire}");
+            let chunks: Vec<Value> = wire
+                .lines()
+                .filter_map(|line| line.strip_prefix("data: "))
+                .filter(|data| *data != "[DONE]")
+                .map(|data| serde_json::from_str(data).unwrap())
+                .collect();
+            assert_eq!(chunks.len(), 2, "{path}: {wire}");
+            if path == "/v1/completions" {
+                assert_eq!(chunks[0]["object"], "text_completion");
+                assert_eq!(chunks[0]["choices"][0]["text"], "first");
+            } else {
+                assert_eq!(chunks[0]["choices"][0]["delta"]["content"], "first");
+            }
+        }
         fixture.event("complete").await;
     }
     fixture.state.coordinator.tasks.join().await.unwrap();
@@ -626,11 +1282,18 @@ async fn protocol_streams_deliver_first_frame_before_upstream_completion() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn completions_use_real_loopback_provider_transport_and_wire_body() {
-    let fixture = Fixture::new().await;
+    use axum::response::IntoResponse;
+
+    let mut fixture = Fixture::new().await;
     let (sender, mut received) = mpsc::unbounded_channel();
     let upstream=Router::new().route("/chat/completions",post(move |headers:HeaderMap,axum::Json(body):axum::Json<Value>|{let sender=sender.clone();async move {
+        let streaming = body["stream"] == true;
         sender.send((headers,body)).unwrap();
-        axum::Json(json!({"id":"wire","model":"wire-model","choices":[{"index":0,"message":{"content":"wire-ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}))
+        if streaming {
+            ([("content-type", "text/event-stream")], "data: {\"id\":\"wire\",\"model\":\"wire-upstream\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"wire-ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n").into_response()
+        } else {
+            axum::Json(json!({"id":"wire","model":"wire-upstream","choices":[{"index":0,"message":{"content":"wire-ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})).into_response()
+        }
     }}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -643,6 +1306,10 @@ async fn completions_use_real_loopback_provider_transport_and_wire_body() {
         proxy_url: "direct".into(),
         status: "active".into(),
         models: Arc::from([Arc::from("wire-model")]),
+        metadata: BTreeMap::from([(
+            "models".into(),
+            json!([{"name":"wire-upstream","alias":"wire-model","force-mapping":true}]),
+        )]),
         attributes: BTreeMap::from([
             ("api_key".into(), "upstream-secret".into()),
             ("base_url".into(), base),
@@ -674,19 +1341,52 @@ async fn completions_use_real_loopback_provider_transport_and_wire_body() {
             None,
         ))),
     );
-    let response = json_body(
-        fixture
-            .call(
-                "/v1/completions",
-                json!({"model":"wire-model","prompt":"wire prompt","max_tokens":8}),
-            )
-            .await,
-    )
-    .await;
-    assert_eq!(response["choices"][0]["text"], "wire-ok");
+    let response = fixture
+        .call(
+            "/v1/completions",
+            json!({"model":"wire-model","prompt":"wire prompt","max_tokens":8}),
+        )
+        .await;
+    assert_eq!(
+        response
+            .headers()
+            .get_all("x-plugin-result")
+            .iter()
+            .collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    let response = json_body(response).await;
+    assert_eq!(response["choices"][0]["text"], "wire-intercepted");
     let (headers, body) = received.recv().await.unwrap();
     assert_eq!(headers["authorization"], "Bearer upstream-secret");
+    assert_eq!(body["model"], "wire-upstream");
     assert_eq!(body["messages"][0]["content"], "wire prompt");
+    let hook = fixture.event("wire_after").await;
+    assert_eq!(hook.request["Model"], "wire-model");
+    assert_eq!(hook.request["RequestedModel"], "wire-model");
+    let hook_body: Value = serde_json::from_slice(
+        &STANDARD
+            .decode(hook.request["Body"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(hook_body["model"], "wire-model");
+
+    let response = fixture.call(
+        "/v1/chat/completions",
+        json!({"model":"wire-model","messages":[{"role":"user","content":"wire prompt"}],"stream":true}),
+    ).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains(r#""model":"wire-model""#));
+    let (_, request) = received.recv().await.unwrap();
+    assert_eq!(request["model"], "wire-upstream");
+    let hook = fixture.event("wire_stream_after").await;
+    assert_eq!(hook.request["Model"], "wire-model");
+    let hook_body = STANDARD
+        .decode(hook.request["Body"].as_str().unwrap())
+        .unwrap();
+    assert!(String::from_utf8_lossy(&hook_body).contains(r#""model":"wire-model""#));
     fixture.state.coordinator.tasks.join().await.unwrap();
     server.abort();
 }
@@ -717,8 +1417,14 @@ async fn home_models_are_authoritative_and_preserve_inbound_access_arguments() {
                         b"GET"=>{
                             let body=if parts[1].as_ref()==b"config"{Bytes::from_static(b"home-scheduler-protocol: 2\n")}else{
                                 sender.send(serde_json::from_slice::<Value>(&parts[1]).unwrap()).unwrap();
-                                Bytes::from_static(br#"{"z-provider":[{"id":"home-model","display_name":"Home model","context_length":4096}],"a-provider":[]}"#)
+                                Bytes::from_static(br#"{"codex":[{"id":"home-model","name":"gpt-5.5","display_name":"Home model","context_length":4096,"max_context_length":128000,"supportedInputModalities":[],"thinking":null}],"a-provider":[]}"#)
                             };
+                            Bytes::from([format!("${}\r\n",body.len()).as_bytes(),body.as_ref(),b"\r\n"].concat())
+                        },
+                        b"RPOP"=>{
+                            let request: Value = serde_json::from_slice(&parts[1]).unwrap();
+                            sender.send(request).unwrap();
+                            let body = br#"{"error":{"type":"user_credits_insufficient","message":"insufficient user credits"}}"#;
                             Bytes::from([format!("${}\r\n",body.len()).as_bytes(),body.as_ref(),b"\r\n"].concat())
                         },
                         _=>Bytes::from_static(b":1\r\n"),
@@ -733,7 +1439,7 @@ async fn home_models_are_authoritative_and_preserve_inbound_access_arguments() {
         HomeConfig::new(authority),
         Arc::new(Transport::new(Default::default()).unwrap()),
     );
-    let runtime = Arc::new(HomeRuntime::new(client.clone(), Duration::from_secs(1)));
+    let runtime = Arc::new(HomeRuntime::new(client.clone()));
     let mut ready = runtime.subscribe();
     let cancel = CancellationToken::new();
     let running = tokio::spawn({
@@ -769,10 +1475,18 @@ async fn home_models_are_authoritative_and_preserve_inbound_access_arguments() {
         home: Some(runtime),
         plugins: fixture.state.plugins.clone(),
     });
-    let app = routes(state);
+    let config = Arc::new(Config::parse_yaml(b"api-keys: [config-secret]\noauth-settings:\n  codex:\n    - name: gpt-5.5\n      max-context-length: 600000\n" ).unwrap());
+    fixture.state.coordinator.set_config(config.clone());
+    *fixture.state.config.write().unwrap() = config;
+    let app = routes(state.clone()).merge(oxyproxy_api::http::public::auxiliary::routes(
+        state.clone(),
+        oxyproxy_api::runtime::tunnel::Hub::new(),
+    ));
     for path in [
-        "/v1/models?key=query-key&custom=kept",
-        "/v1beta/models/home-model?key=query-key&custom=kept",
+        "/v1/models?key=query-key&key=second&custom=kept",
+        "/v1beta/models/home-model?key=query-key&key=second&custom=kept",
+        "/v1/models?client_version=cpa&key=query-key&key=second&custom=kept",
+        "/muse-code/models?key=query-key&key=second&custom=kept",
     ] {
         let response = app
             .clone()
@@ -787,7 +1501,16 @@ async fn home_models_are_authoritative_and_preserve_inbound_access_arguments() {
             .await
             .unwrap();
         let value = json_body(response).await;
-        if path.starts_with("/v1/models") {
+        if path.contains("client_version") {
+            assert_eq!(value["models"][0]["slug"], "home-model");
+            assert_eq!(value["models"][0]["context_window"], 600000);
+        } else if path.starts_with("/muse-code/") {
+            assert_eq!(value["data"][0]["id"], "home-model");
+            let metadata = &value["data"][0]["metadata"]["muse-code"];
+            assert_eq!(metadata["limit"]["context"], 600000);
+            assert_eq!(metadata["attachment"], false);
+            assert_eq!(metadata["reasoning"], false);
+        } else if path.starts_with("/v1/models") {
             assert_eq!(value["data"], json!([{"id":"home-model","object":"model"}]))
         } else {
             assert_eq!(value["name"], "models/home-model");
@@ -795,9 +1518,137 @@ async fn home_models_are_authoritative_and_preserve_inbound_access_arguments() {
         let observed = requests.recv().await.unwrap();
         assert_eq!(observed["headers"]["authorization"], "Bearer home-secret");
         assert_eq!(observed["headers"]["x-original"], "preserved");
-        assert_eq!(observed["query"]["key"], "query-key");
+        assert_eq!(observed["query"]["key"], "query-key, second");
         assert_eq!(observed["query"]["custom"], "kept");
     }
+    for (query, headers, forwarded, secret) in [
+        (
+            "key=query-key",
+            vec![
+                ("authorization", "Bearer home-secret"),
+                ("x-goog-api-key", "google"),
+                ("x-api-key", "api"),
+            ],
+            json!({"authorization":"Bearer home-secret","x-goog-api-key":"google","x-api-key":"api"}),
+            "11:home-secret6:google3:api",
+        ),
+        (
+            "key=query-key",
+            vec![("authorization", "bEaReR   home-secret  ")],
+            json!({"authorization":"bEaReR   home-secret"}),
+            "11:home-secret",
+        ),
+        (
+            "key=query-key&key=second",
+            vec![],
+            json!({"x-goog-api-key":"query-key"}),
+            "9:query-key",
+        ),
+        (
+            "key=query-key",
+            vec![("x-api-key", ""), ("x-api-key", "second")],
+            json!({"x-api-key":", second", "x-goog-api-key":"query-key"}),
+            "9:query-key",
+        ),
+        (
+            "key=%20&auth_token=token-key",
+            vec![("authorization", "")],
+            json!({"authorization":"","x-goog-api-key":"token-key"}),
+            "9:token-key",
+        ),
+        (
+            "key=query-key",
+            vec![("authorization", "Basic opaque")],
+            json!({"authorization":"Basic opaque"}),
+            "12:Basic opaque",
+        ),
+        (
+            "key=query-key",
+            vec![("authorization", "   ")],
+            json!({"authorization":""}),
+            "",
+        ),
+        (
+            "",
+            vec![("x-api-key", "first"), ("x-api-key", "second")],
+            json!({"x-api-key":"first, second"}),
+            "5:first",
+        ),
+    ] {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/chat/completions?{query}"));
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let public = oxyproxy_api::http::public::request::read_request(
+            &state,
+            request.body(Body::from("{}")).unwrap(),
+        )
+        .await
+        .unwrap();
+        let expected = oxyproxy_api::scheduler::caller_scope(secret);
+        let context = public.context("home-model", "/v1/chat/completions", "openai", "openai");
+        assert_eq!(context.caller_scope.as_ref(), expected);
+        let execution = public.execution(
+            "home-model",
+            Bytes::from_static(b"{}"),
+            "openai",
+            "openai",
+            false,
+            "generate",
+        );
+        assert_eq!(execution.metadata["home_dispatch_headers"], forwarded);
+    }
+    for (source_format, user_agent, expected) in [
+        ("openai", "Codex Desktop/0.146", "Codex Desktop/0.146"),
+        ("openai-image", "fixture-client/1", "codex_cli_rs"),
+        (" OpenAI-Image ", "fixture-client/1", "codex_cli_rs"),
+        ("openai-image", "codex-tui/0.154", "codex-tui/0.154"),
+    ] {
+        let public = oxyproxy_api::http::public::request::read_request(
+            &state,
+            Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions")
+                .header("user-agent", user_agent)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let execution = public.execution(
+            "home-model",
+            Bytes::from_static(b"{}"),
+            source_format,
+            "openai",
+            false,
+            "generate",
+        );
+        assert_eq!(
+            execution.metadata["home_dispatch_headers"]["user-agent"],
+            expected
+        );
+    }
+    let response = app
+        .oneshot(
+            Request::post("/v1/chat/completions")
+                .header("authorization", "Bearer home-secret")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"model":"home-model","messages":[{"role":"user","content":"hello"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "user_credits_insufficient");
+    assert_eq!(body["error"]["message"], "insufficient user credits");
+    let dispatch = requests.recv().await.unwrap();
+    assert_eq!(dispatch["headers"]["authorization"], "Bearer home-secret");
     fixture.state.coordinator.clear_home();
     fixture.state.coordinator.tasks.shutdown().await.unwrap();
     cancel.cancel();
@@ -812,60 +1663,83 @@ async fn home_models_are_authoritative_and_preserve_inbound_access_arguments() {
 
 #[tokio::test]
 async fn configured_ticks_commit_before_native_headers_and_capture_terminal_projection_once() {
-    for (path, input, tick, terminal) in [
+    for (path, input, tick, terminal, encoding) in [
         (
             "/v1/chat/completions",
             json!({"model":"public","messages":[],"stream":true}),
             ": keep-alive\n\n",
             "\ndata: ",
+            "identity",
         ),
         (
             "/v1/completions",
             json!({"model":"public","prompt":"hi","stream":true}),
             ": keep-alive\n\n",
             "\ndata: ",
+            "identity",
         ),
         (
             "/v1/messages",
             json!({"model":"public","messages":[],"stream":true}),
             ": keep-alive\n\n",
             "event: error\ndata: ",
+            "identity",
         ),
         (
             "/v1beta/models/public:streamGenerateContent?alt=sse",
             json!({"contents":[]}),
             "\n\n",
             "{\"error\":{\"code\":502",
+            "identity",
         ),
         (
             "/v1beta/interactions",
             json!({"model":"public","input":"hi","stream":true}),
             "\n\n",
             "event: error\ndata: ",
+            "identity",
         ),
         (
             "/v1/chat/completions",
             json!({"model":"public","messages":[]}),
             "\n",
             "{\"error\":",
+            "identity",
         ),
         (
             "/v1/messages",
             json!({"model":"public","messages":[]}),
             "\n",
             "{\"type\":\"error\"",
+            "identity",
         ),
         (
             "/v1beta/models/public:generateContent",
             json!({"contents":[]}),
             "\n",
             "{\"error\":",
+            "identity",
         ),
         (
             "/v1beta/interactions",
             json!({"model":"public","input":"hi"}),
             "\n",
             "{\"error\":",
+            "identity",
+        ),
+        (
+            "/v1/chat/completions",
+            json!({"model":"public","messages":[]}),
+            "\n",
+            "{\"error\":",
+            "gzip",
+        ),
+        (
+            "/v1/chat/completions",
+            json!({"model":"public","messages":[]}),
+            "\n",
+            "{\"error\":",
+            "zstd",
         ),
     ] {
         let mut fixture = Fixture::new().await;
@@ -880,12 +1754,17 @@ async fn configured_ticks_commit_before_native_headers_and_capture_terminal_proj
             )
             .await
             .unwrap();
-        let app = routes(fixture.state.clone());
+        let app = oxyproxy_api::runtime::http::finish_router(
+            routes(fixture.state.clone()),
+            fixture.state.config.clone(),
+            false,
+        );
         let request = Request::builder()
             .method("POST")
             .uri(path)
             .header("authorization", "Bearer config-secret")
             .header("content-type", "application/json")
+            .header("accept-encoding", encoding)
             .body(Body::from(input.to_string()))
             .unwrap();
         let response = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
@@ -914,6 +1793,7 @@ async fn configured_ticks_commit_before_native_headers_and_capture_terminal_proj
                 "application/json"
             }
         );
+        assert_eq!(response.headers().get("content-encoding"), None);
         let mut body = response.into_body();
         assert_eq!(
             body.frame().await.unwrap().unwrap().into_data().unwrap(),
@@ -1331,7 +2211,7 @@ async fn catalog_reads_live_templates_and_global_native_executor_capabilities() 
         .find(|entry| entry["slug"] == "gpt-5.5")
         .unwrap()
         .clone();
-    template["slug"] = json!(model);
+    template["slug"] = json!(format!(" {model} "));
     template["display_name"] = json!("Published template");
     template["supports_search_tool"] = json!(true);
     templates.retain(|entry| entry["slug"] != model);
@@ -2201,6 +3081,8 @@ async fn native_stream_interceptors_drop_probe_chain_before_completion_presentat
                         [
                             ("content-type", "text/event-stream"),
                             ("x-raw-header", "private"),
+                            ("connection", "x-upstream-private"),
+                            ("x-upstream-private", "unchanged"),
                         ],
                         Body::from_stream(futures_util::stream::unfold(
                             receive,
@@ -2247,12 +3129,16 @@ async fn native_stream_interceptors_drop_probe_chain_before_completion_presentat
     let captured = decoded(&init.request, "RequestBody");
     assert_eq!(captured["messages"][0]["content"], "original-prompt");
     assert_eq!(
-        init.request["RequestHeaders"]["x-stream-request"],
+        init.request["RequestHeaders"]["X-Stream-Request"],
         json!(["snapshot"])
     );
     assert_eq!(
-        init.request["ResponseHeaders"]["x-raw-header"],
+        init.request["ResponseHeaders"]["X-Raw-Header"],
         json!(["private"])
+    );
+    assert_eq!(
+        init.request["ResponseHeaders"]["Connection"],
+        json!(["x-upstream-private"])
     );
     assert_eq!(
         json!(init.context.as_ref().unwrap().request_id.to_string()),
@@ -2281,8 +3167,12 @@ async fn native_stream_interceptors_drop_probe_chain_before_completion_presentat
         .contains("chain-middle")
     );
     assert_eq!(
-        next.request["ResponseHeaders"]["x-chain-step"],
+        next.request["ResponseHeaders"]["X-Chain-Step"],
         json!(["middle"])
+    );
+    assert_eq!(
+        next.request["ResponseHeaders"]["X-Upstream-Private"],
+        json!(["unchanged"])
     );
     assert_eq!(
         next.request["HistoryChunks"],
@@ -2307,6 +3197,7 @@ async fn native_stream_interceptors_drop_probe_chain_before_completion_presentat
         ["one", "two"]
     );
     assert!(!frozen.contains_key("x-raw-header"));
+    assert!(!frozen.contains_key("x-upstream-private"));
     assert!(!frozen.contains_key("x-stream-later"));
     for unsafe_header in ["x-hidden", "set-cookie", "content-length"] {
         assert!(!frozen.contains_key(unsafe_header));
@@ -2329,7 +3220,7 @@ async fn native_stream_interceptors_drop_probe_chain_before_completion_presentat
         let history = observed.request["HistoryChunks"].as_array().unwrap();
         assert_eq!(history.len(), (index as usize + 1).min(64));
         if index == 0 {
-            assert_eq!(history, &vec![json!(STANDARD.encode(&first))]);
+            assert_eq!(history, &[json!(STANDARD.encode(replacement))]);
         }
         let delivered = body.frame().await.unwrap().unwrap().into_data().unwrap();
         assert!(String::from_utf8_lossy(&delivered).contains(&format!("history-{index}")));
@@ -2377,7 +3268,7 @@ async fn native_stream_interceptors_drop_probe_chain_before_completion_presentat
 }
 
 #[tokio::test]
-async fn plugin_executor_stream_freezes_init_headers_and_excludes_itself() {
+async fn plugin_executor_stream_freezes_init_headers_and_runs_its_own_interceptor() {
     let mut fixture = Fixture::new().await;
     let replacement = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"plugin-rewritten\"},\"finish_reason\":null}]}\n\n";
     fixture
@@ -2404,6 +3295,10 @@ async fn plugin_executor_stream_freezes_init_headers_and_excludes_itself() {
         init.request["ChunkIndex"], -1,
         "direct plugin init runs before its held first payload"
     );
+    assert_eq!(
+        init.request["ResponseHeaders"]["X-Executor-Hook"],
+        json!(["init"])
+    );
     assert!(
         !task.is_finished(),
         "init body/drop must not supply a deliverable"
@@ -2426,11 +3321,12 @@ async fn plugin_executor_stream_freezes_init_headers_and_excludes_itself() {
     );
     assert_eq!(raw.request["HistoryChunks"], Value::Null);
     assert_eq!(
-        raw.request["ResponseHeaders"]["x-stream-stage"],
+        raw.request["ResponseHeaders"]["X-Stream-Stage"],
         json!(["init"])
     );
     let response = task.await.unwrap();
     assert_eq!(response.headers()["x-stream-init"], "init");
+    assert_eq!(response.headers()["x-executor-hook"], "init");
     assert_eq!(
         response.headers()["x-stream-stage"],
         "init",
@@ -2466,16 +3362,23 @@ async fn plugin_executor_stream_freezes_init_headers_and_excludes_itself() {
     assert_eq!(later.request["ChunkIndex"], 1);
     assert_eq!(
         later.request["HistoryChunks"],
-        json!([STANDARD.encode(&first)])
+        json!([STANDARD.encode(replacement)])
     );
     assert_eq!(
-        later.request["ResponseHeaders"]["x-stream-stage"],
+        later.request["ResponseHeaders"]["X-Chain-Step"],
+        json!(["middle"])
+    );
+    assert_eq!(
+        later.request["ResponseHeaders"]["X-Stream-Stage"],
         json!(["payload"]),
         "internal headers remain mutable after the downstream snapshot"
     );
     let tail = to_bytes(body, 1 << 20).await.unwrap();
     assert!(!String::from_utf8_lossy(&tail).contains("plugin-rewritten"));
-    assert!(String::from_utf8_lossy(&tail).contains("[DONE]"));
+    assert!(
+        String::from_utf8_lossy(&tail)
+            .contains("upstream stream closed before any chunk carried finish_reason")
+    );
     fixture.state.coordinator.tasks.join().await.unwrap();
     let record = fixture.publications.recv().await.unwrap();
     assert!(!record.failed);
@@ -2489,16 +3392,6 @@ async fn plugin_executor_stream_freezes_init_headers_and_excludes_itself() {
     assert_eq!(
         breakdown.total_tokens, 2,
         "presentation replacement cannot corrupt native accounting"
-    );
-    let own_calls: Value = fixture
-        .adapter
-        .native
-        .rpc(CancellationToken::new(), "fixture.stream_calls", &json!({}))
-        .await
-        .unwrap();
-    assert_eq!(
-        own_calls, 0,
-        "executor plugin cannot intercept itself, but other plugins still run"
     );
 }
 
@@ -2572,6 +3465,31 @@ async fn cancelling_native_stream_after_dropped_payload_stops_interception_witho
         );
     }
     drop(send);
+    server.abort();
+}
+
+#[tokio::test]
+async fn upstream_plain_text_error_matches_cpa_http_envelope() {
+    let fixture = Fixture::new().await;
+    let upstream = Router::new().route(
+        "/chat/completions",
+        post(|| async { (StatusCode::INTERNAL_SERVER_ERROR, " \tupstream failure\r\n") }),
+    );
+    let server = install_bootstrap_upstream(&fixture, upstream, None, Default::default()).await;
+    let response = fixture
+        .call(
+            "/v1/chat/completions",
+            json!({"model":"bootstrap-model","messages":[]}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({"error":{"message":"upstream failure","type":"server_error","code":"internal_server_error"}})
+    );
+    fixture.state.coordinator.tasks.join().await.unwrap();
     server.abort();
 }
 
@@ -2676,14 +3594,16 @@ async fn active_http_stream_delivers_replacement_interceptor_after_publication()
     assert!(String::from_utf8_lossy(&replaced).contains("published-replacement"));
     let observed = fixture.event("stream_intercept").await;
     assert_eq!(observed.request["ChunkIndex"], 1);
-    assert_eq!(
-        observed.request["HistoryChunks"],
-        json!([STANDARD.encode(&first)])
-    );
+    assert_eq!(observed.request["HistoryChunks"], Value::Null);
     send.send(Ok(Bytes::from_static(b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\ndata: [DONE]\n\n"))).await.unwrap();
     drop(send);
     let tail = to_bytes(body, 1 << 20).await.unwrap();
     assert!(String::from_utf8_lossy(&tail).contains("[DONE]"));
+    let observed = fixture.event("stream_intercept").await;
+    let history = observed.request["HistoryChunks"].as_array().unwrap();
+    assert_eq!(history.len(), 1);
+    let prior = STANDARD.decode(history[0].as_str().unwrap()).unwrap();
+    assert!(String::from_utf8_lossy(&prior).contains("published-replacement"));
     fixture.state.coordinator.tasks.join().await.unwrap();
     bootstrap_leases_released(&fixture);
     server.abort();
@@ -2691,7 +3611,7 @@ async fn active_http_stream_delivers_replacement_interceptor_after_publication()
 
 #[tokio::test]
 async fn responses_route_delivers_fragmented_sse_json_from_native_interception() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
     fixture.stream_interceptor.native.rpc::<Value>(
         CancellationToken::new(), "fixture.configure_stream", &json!({
             "enabled":true,
@@ -2734,6 +3654,15 @@ async fn responses_route_delivers_fragmented_sse_json_from_native_interception()
     assert_eq!(events[0]["delta"], "fragmented");
     assert_eq!(events[1]["type"], "response.completed");
     assert_eq!(events[1]["response"]["id"], "intercepted");
+    for index in [-1, 0, 1] {
+        let observed = fixture.event("stream_intercept").await;
+        assert_eq!(observed.request["ChunkIndex"], index);
+        assert_eq!(
+            observed.request["HistoryChunks"],
+            Value::Null,
+            "the partial JSON was still buffered when the next chunk arrived"
+        );
+    }
     fixture.state.coordinator.tasks.join().await.unwrap();
     bootstrap_leases_released(&fixture);
     server.abort();
@@ -2790,4 +3719,64 @@ async fn authenticated_request_captures_peer_metadata_without_forwarding_secrets
     );
     assert_ne!(context.caller_scope.as_ref(), "config-secret");
     public.finish_capture(&fixture.state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_chat_and_completions_frame_fragmented_payloads_once_with_or_without_done() {
+    let mut fixture = Fixture::new().await;
+    for path in ["/v1/chat/completions", "/v1/completions"] {
+        for omit_done in [false, true] {
+            let _: Value = fixture
+                .adapter
+                .native
+                .rpc(
+                    CancellationToken::new(),
+                    "fixture.fragment",
+                    &json!({"omit_done":omit_done}),
+                )
+                .await
+                .unwrap();
+            let input = if path == "/v1/completions" {
+                json!({"model":"public","prompt":"hi","stream":true})
+            } else {
+                json!({"model":"public","messages":[],"stream":true})
+            };
+            let response = fixture.call(path, input).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut body = response.into_body().into_data_stream();
+            let first = body.next().await.unwrap().unwrap();
+            assert!(String::from_utf8_lossy(&first).contains("first"));
+            let _: Value = fixture
+                .adapter
+                .native
+                .rpc(CancellationToken::new(), "fixture.release", &json!({}))
+                .await
+                .unwrap();
+            let mut wire = first.to_vec();
+            while let Some(chunk) = body.next().await {
+                wire.extend_from_slice(&chunk.unwrap());
+            }
+            let wire = String::from_utf8(wire).unwrap();
+            assert!(!wire.contains("data: data:"), "{path}: {wire}");
+            assert!(
+                !wire.contains("keepalive") && !wire.contains("post-done"),
+                "{path}: {wire}"
+            );
+            assert_eq!(wire.matches("data: [DONE]").count(), 1, "{path}: {wire}");
+            let chunks: Vec<Value> = wire
+                .lines()
+                .filter_map(|line| line.strip_prefix("data: "))
+                .filter(|payload| *payload != "[DONE]")
+                .map(|payload| serde_json::from_str(payload).unwrap())
+                .collect();
+            assert_eq!(chunks.len(), 2);
+            if path == "/v1/completions" {
+                assert_eq!(chunks[0]["choices"][0]["text"], "first");
+            } else {
+                assert_eq!(chunks[0]["choices"][0]["delta"]["content"], "first");
+            }
+            fixture.event("complete").await;
+            fixture.state.coordinator.tasks.join().await.unwrap();
+        }
+    }
 }

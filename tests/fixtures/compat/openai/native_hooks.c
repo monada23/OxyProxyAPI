@@ -10,7 +10,7 @@ static int reply(buffer*out,const char*s){out->len=strlen(s);out->ptr=malloc(out
 static void release(void*p,size_t n){(void)n;free(p);}
 static void stop(void){}
 static int call(const char*method,const uint8_t*request,size_t len,buffer*out){
- if(!strcmp(method,"plugin.register"))return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"openai-native-hooks\"},\"capabilities\":{\"request_normalizer\":true,\"request_translator\":true,\"response_before_translator\":true,\"response_translator\":true,\"response_after_translator\":true}}}");
+ if(!strcmp(method,"plugin.register"))return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"openai-native-hooks\",\"version\":\"fixture\",\"author\":\"fixture\",\"githubrepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"request_normalizer\":true,\"request_translator\":true,\"response_before_translator\":true,\"response_translator\":true,\"response_after_translator\":true}}}");
  buffer observed={0};host->call(host->ctx,method,request,len,&observed);if(observed.ptr)host->free_buffer(observed.ptr,observed.len);
  if(!strcmp(method,"request.translate"))return reply(out,"{\"ok\":true,\"result\":{\"Body\":\"eyJtb2RlbCI6Im0iLCJtZXNzYWdlcyI6W3sicm9sZSI6InVzZXIiLCJjb250ZW50IjoicGx1Z2luIn1dfQ==\"}}");
  if(!strcmp(method,"response.translate"))return reply(out,"{\"ok\":true,\"result\":{\"Body\":\"eyJwbHVnaW4iOnRydWV9\"}}");

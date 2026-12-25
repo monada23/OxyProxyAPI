@@ -49,7 +49,7 @@ pub(super) const HARD: &[&str] = &[
 fn reasons(value: &Value) -> impl Iterator<Item = &str> {
     policy::details(value).filter_map(|detail| detail["reason"].as_str())
 }
-fn delay(headers: &HeaderMap, value: &Value) -> Option<Duration> {
+pub(super) fn delay(headers: &HeaderMap, value: &Value) -> Option<Duration> {
     let mut delay = headers
         .get(http::header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
@@ -203,11 +203,21 @@ impl AntigravityProvider {
     pub(super) async fn send_leg(
         &self,
         request: &PreparedRequest,
-        credential: &Arc<CredentialSnapshot>,
+        state: &PreparedState,
         context: &RequestContext,
+        observation: Option<&ExecutionObservation>,
         cancel: &CancellationToken,
         continuation: bool,
     ) -> Result<TransportResponse, ExecutionError> {
+        let credential = &state.credential;
+        self.check_tos_pause(cancel).await?;
+        let aicode_request = request.url.path().starts_with("/v1alpha");
+        let location_generation = if aicode_request {
+            auth::aicode::check_probe(credential)?;
+            auth::aicode::location_generation(credential)
+        } else {
+            0
+        };
         let mut request = request.clone();
         let mut credential = credential.clone();
         let mut refreshed = false;
@@ -221,6 +231,9 @@ impl AntigravityProvider {
                 crate::providers::gemini::capture::begin(context, &request, &credential, false);
             let response = match self.send(&request, &credential, cancel).await {
                 Ok(mut response) => {
+                    if let Some(observation) = observation {
+                        observation.observe_response_headers(&response.headers);
+                    }
                     response.body = crate::providers::gemini::capture::response(
                         capture.clone(),
                         response.status,
@@ -258,6 +271,9 @@ impl AntigravityProvider {
                 (response, None)
             };
             if streaming && first_error.is_none() {
+                if aicode_request {
+                    auth::aicode::clear_location(&credential, location_generation);
+                }
                 return Ok(response);
             }
             let status = response.status;
@@ -275,6 +291,21 @@ impl AntigravityProvider {
             } else {
                 status
             };
+            self.invalidate_replay(state, effective, &body, cancel)
+                .await;
+            self.apply_tos_pause(effective, &body, cancel).await;
+            if aicode_request {
+                if effective.is_success() {
+                    auth::aicode::clear_location(&credential, location_generation);
+                } else {
+                    auth::aicode::observe_error(
+                        &credential,
+                        auth::aicode::classify(effective, &body),
+                        false,
+                        &self.aicode_tokens,
+                    );
+                }
+            }
             let action = error_policy.action(effective.as_u16(), &String::from_utf8_lossy(&body));
             if effective == StatusCode::UNAUTHORIZED
                 && !refreshed
@@ -303,6 +334,9 @@ impl AntigravityProvider {
                     match self.refresh(credential.clone(), cancel.clone()).await {
                         Ok(next) => {
                             credential = next;
+                            if let Some(observation) = observation {
+                                observation.observe_access_token_fingerprint(&credential);
+                            }
                             Ok(token(&credential).to_owned())
                         }
                         Err(error) => Err(error),
@@ -341,6 +375,18 @@ impl AntigravityProvider {
                     attempt += 1;
                     continue;
                 }
+            }
+            if !effective.is_success() && !request.url.path().ends_with(":countTokens") {
+                self.credits_response(
+                    &credential,
+                    &context.requested_model,
+                    context.antigravity_credits,
+                    effective,
+                    &headers,
+                    &body,
+                    cancel,
+                )
+                .await?;
             }
             return Ok(TransportResponse {
                 status: if effective.is_success() {

@@ -334,6 +334,8 @@ pub(super) fn sanitize(root: &mut Value) {
                 ("header-value-env", "header_value_env"),
                 ("allow-insecure", "allow_insecure"),
             ] {
+                // Only decoded YAML fields can supply the normalized JSON aliases.
+                fields.remove(json);
                 if let Some(value) = fields.remove(yaml)
                     && !value.is_null()
                     && value != ""

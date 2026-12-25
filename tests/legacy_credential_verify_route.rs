@@ -79,7 +79,10 @@ async fn runtime_credential_verify_route_probes_the_selected_local_account() {
     std::fs::write(&config_path, &config).unwrap();
     let app = Application::open(
         Config::parse_yaml(&config).unwrap(),
-        BackendConfig::Local { auth_dir, config_path },
+        BackendConfig::Local {
+            auth_dir,
+            config_path,
+        },
         ApplicationOptions {
             local_model: true,
             watch_interval: Duration::from_secs(3600),
@@ -121,13 +124,7 @@ async fn runtime_credential_verify_route_probes_the_selected_local_account() {
 
     let body: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["status"], "ok");
-    assert_eq!(body["verified"], true);
-    assert_eq!(body["inference_verified"], true);
-    assert_eq!(body["credential"]["id"], credential.id.as_ref());
-    assert_eq!(body["credential"]["auth_index"], credential.auth_index.as_ref());
-    assert_eq!(body["credential"]["inference_verified"], true);
-    assert_eq!(body["credential"]["recovery_stage"], "inference_verified");
+    assert_eq!(body, json!({"status":"ok","verified":true}));
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, "Bearer selected-account");

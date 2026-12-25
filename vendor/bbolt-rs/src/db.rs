@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::arch::size::MAX_MAP_SIZE;
 use crate::bucket::BucketRwIApi;
 use crate::common::bucket::BucketHeader;
@@ -18,9 +20,8 @@ use crate::tx::{
   TxCell, TxClosingState, TxIApi, TxImpl, TxRef, TxRwApi, TxRwImpl, TxRwRef, TxStats,
 };
 use crate::{Error, TxApi};
-use aligners::{alignment, AlignedBytes};
+use aligners::{AlignedBytes, alignment};
 use anyhow::anyhow;
-use fs4::fs_std::FileExt;
 use memmap2::{Advice, MmapOptions, MmapRaw};
 use monotonic_timer::{Guard, Timer};
 use parking_lot::{Mutex, MutexGuard, RwLock};
@@ -31,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{mpsc, Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock, Weak, mpsc};
 use std::time::Duration;
 #[cfg(feature = "try-begin")]
 use std::time::Instant;
@@ -81,7 +82,7 @@ where
   ///   Ok(())
   /// }
   /// ```
-  fn begin(&self) -> crate::Result<impl TxApi>;
+  fn begin(&self) -> crate::Result<impl TxApi<'_>>;
 
   #[cfg(feature = "try-begin")]
   fn try_begin(&self) -> crate::Result<Option<impl TxApi>>;
@@ -217,7 +218,7 @@ pub trait DbRwAPI: DbApi {
   ///   Ok(())
   /// }
   /// ```
-  fn begin_rw(&mut self) -> crate::Result<impl TxRwApi>;
+  fn begin_rw(&mut self) -> crate::Result<impl TxRwApi<'_>>;
 
   #[cfg(feature = "try-begin")]
   fn try_begin_rw(&self) -> crate::Result<Option<impl TxRwApi>>;
@@ -543,7 +544,7 @@ pub(crate) trait DBBackend: Send + Sync {
   fn fsync(&self) -> crate::Result<()>;
   fn write_all_at(&self, buffer: &[u8], offset: u64) -> crate::Result<usize>;
 
-  fn freelist(&self) -> MutexGuard<Freelist>;
+  fn freelist(&self) -> MutexGuard<'_, Freelist>;
 }
 
 struct ClosedBackend {}
@@ -585,7 +586,7 @@ impl DBBackend for ClosedBackend {
     unreachable!()
   }
 
-  fn freelist(&self) -> MutexGuard<Freelist> {
+  fn freelist(&self) -> MutexGuard<'_, Freelist> {
     unreachable!()
   }
 }
@@ -667,7 +668,7 @@ impl DBBackend for MemBackend {
     Ok(written)
   }
 
-  fn freelist(&self) -> MutexGuard<Freelist> {
+  fn freelist(&self) -> MutexGuard<'_, Freelist> {
     self
       .freelist
       .get_or_init(|| {
@@ -964,7 +965,7 @@ impl DBBackend for FileBackend {
       .map(|_| buffer.len())
   }
 
-  fn freelist(&self) -> MutexGuard<Freelist> {
+  fn freelist(&self) -> MutexGuard<'_, Freelist> {
     self
       .freelist
       .get_or_init(|| {
@@ -1679,17 +1680,28 @@ impl Bolt {
 
   fn lock_file(file: &fs::File, shared: bool, timeout: Option<Duration>) -> std::io::Result<()> {
     let Some(timeout) = timeout.filter(|value| !value.is_zero()) else {
-      return if shared { fs4::fs_std::FileExt::lock_shared(file) } else { fs4::fs_std::FileExt::lock_exclusive(file) };
+      return if shared {
+        fs4::fs_std::FileExt::lock_shared(file)
+      } else {
+        fs4::fs_std::FileExt::lock_exclusive(file)
+      };
     };
     let started = std::time::Instant::now();
     loop {
-      let result = if shared { fs4::fs_std::FileExt::try_lock_shared(file) } else { fs4::fs_std::FileExt::try_lock_exclusive(file) };
+      let result = if shared {
+        fs4::fs_std::FileExt::try_lock_shared(file)
+      } else {
+        fs4::fs_std::FileExt::try_lock_exclusive(file)
+      };
       match result {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
           let remaining = timeout.saturating_sub(started.elapsed());
           if remaining.is_zero() {
-            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "database file lock timeout"));
+            return Err(std::io::Error::new(
+              std::io::ErrorKind::TimedOut,
+              "database file lock timeout",
+            ));
           }
           std::thread::sleep(remaining.min(Duration::from_millis(10)));
         }
@@ -1912,7 +1924,7 @@ impl Bolt {
     Ok(())
   }
 
-  pub(crate) fn begin_tx(&self) -> crate::Result<TxImpl> {
+  pub(crate) fn begin_tx(&self) -> crate::Result<TxImpl<'_>> {
     let mut state = self.inner.db_state.lock();
     Bolt::require_open(&state)?;
     let lock = self.inner.db.read();
@@ -1953,7 +1965,7 @@ impl Bolt {
     }
   }
 
-  pub(crate) fn begin_rw_tx(&mut self) -> crate::Result<TxRwImpl> {
+  pub(crate) fn begin_rw_tx(&mut self) -> crate::Result<TxRwImpl<'_>> {
     let lock = self.inner.db.upgradable_read();
     let mut state = self.inner.db_state.lock();
     Bolt::require_open(&state)?;
@@ -1988,7 +2000,7 @@ impl Bolt {
 }
 
 impl DbApi for Bolt {
-  fn begin(&self) -> crate::Result<impl TxApi> {
+  fn begin(&self) -> crate::Result<impl TxApi<'_>> {
     self.begin_tx()
   }
 
@@ -2047,7 +2059,7 @@ impl DbApi for Bolt {
 }
 
 impl DbRwAPI for Bolt {
-  fn begin_rw(&mut self) -> crate::Result<impl TxRwApi> {
+  fn begin_rw(&mut self) -> crate::Result<impl TxRwApi<'_>> {
     self.begin_rw_tx()
   }
 
@@ -2101,15 +2113,15 @@ mod test {
   use crate::common::defaults::DEFAULT_PAGE_SIZE;
   use crate::common::page::meta::MappedMetaPage;
   use crate::db::DbStats;
-  use crate::test_support::{temp_file, TestDb};
+  use crate::test_support::{TestDb, temp_file};
   use crate::{
     Bolt, BoltOptions, BucketApi, BucketRwApi, DbApi, DbPath, DbRwAPI, Error, PgId, TxApi, TxCheck,
     TxRwApi, TxRwRefApi,
   };
-  use aligners::{alignment, AlignedBytes};
+  use aligners::{AlignedBytes, alignment};
   use std::io::{Read, Seek, SeekFrom, Write};
-  use std::sync::mpsc::channel;
   use std::sync::Arc;
+  use std::sync::mpsc::channel;
   use std::thread;
 
   #[test]

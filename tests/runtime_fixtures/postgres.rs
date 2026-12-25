@@ -183,3 +183,235 @@ async fn postgres_roundtrip_native_schema() {
     drop(client);
     driver.await.unwrap();
 }
+
+#[tokio::test]
+async fn postgres_raw_upload_and_config_publication_recovery_are_independent_of_mirror_install() {
+    let dsn = std::env::var("OXY_TEST_PG_DSN")
+        .expect("set OXY_TEST_PG_DSN to a disposable PostgreSQL 18 instance");
+    let transport = Arc::new(Transport::new(TransportConfig::default()).unwrap());
+    let config: tokio_postgres::Config = dsn.parse().unwrap();
+    let connector = || oxyproxy_api::runtime::backends::postgres::tls::Connector {
+        transport: transport.clone(),
+        config: TlsConfig::default(),
+    };
+    let (writer, connection) = config.connect(connector()).await.unwrap();
+    let writer_driver = tokio::spawn(async move {
+        connection.await.unwrap();
+    });
+    let writer_pid: i32 = writer
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let (mut peer, connection) = config.connect(connector()).await.unwrap();
+    let peer_driver = tokio::spawn(async move {
+        connection.await.unwrap();
+    });
+    let version: i32 = peer
+        .query_one("SELECT current_setting('server_version_num')::int", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        version >= 180000,
+        "PostgreSQL 18 is required for this integration regression"
+    );
+    let schema = format!("oxy_mirror_{}", uuid::Uuid::new_v4().simple());
+    let root = tempfile::tempdir().unwrap();
+    let store =
+        PostgresStore::from_plain_client(writer, schema.clone(), root.path().join("mirror"))
+            .await
+            .unwrap();
+    store.bootstrap(Some(SEED_CONFIG)).await.unwrap();
+    let authority = oxyproxy_api::runtime::backends::Authority::Postgres(store.clone());
+    let raw = b"{\n  \"type\": \"codex\", \"access_token\": \"raw\", \"number\": 1.00\n}\n";
+    authority.save_auth_bytes("raw.json", raw).await.unwrap();
+    assert_eq!(
+        std::fs::read(store.mirror.auth_dir.join("raw.json")).unwrap(),
+        raw
+    );
+    let remote: Value = peer
+        .query_one(
+            &format!(
+                "SELECT content FROM {} WHERE id='raw.json'",
+                store.table("auth_store")
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(remote["access_token"], "raw");
+    // Hold the row until SQL is demonstrably waiting, then edit the mirror in flight.
+    let tx = peer.transaction().await.unwrap();
+    tx.query_one(
+        &format!(
+            "SELECT content FROM {} WHERE id='config' FOR UPDATE",
+            store.table("config_store")
+        ),
+        &[],
+    )
+    .await
+    .unwrap();
+    let saving_store = store.clone();
+    let saving = tokio::spawn(async move { saving_store.save_config(UPDATED_CONFIG).await });
+    let mut waiting = false;
+    for _ in 0..100 {
+        waiting = tx
+            .query_one(
+                "SELECT cardinality(pg_blocking_pids($1)) > 0",
+                &[&writer_pid],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        if waiting {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        waiting,
+        "configuration writer never reached the blocked SQL update"
+    );
+    let concurrent = b"port: 8319\nserver: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n";
+    std::fs::write(&store.mirror.config_path, concurrent).unwrap();
+    tx.commit().await.unwrap();
+    assert!(saving.await.unwrap().is_err());
+    assert_eq!(
+        std::fs::read(&store.mirror.config_path).unwrap(),
+        concurrent
+    );
+    store.save_config(concurrent).await.unwrap();
+    let remote: String = peer
+        .query_one(
+            &format!(
+                "SELECT content FROM {} WHERE id='config'",
+                store.table("config_store")
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(remote.as_bytes(), concurrent);
+    // A nondeterministic column collation must not weaken the byte-exact config CAS.
+    peer.batch_execute(&format!("CREATE COLLATION \"{schema}\".casefold (provider=icu,locale='und-u-ks-level2',deterministic=false); ALTER TABLE {} ALTER COLUMN content TYPE TEXT COLLATE \"{schema}\".casefold", store.table("config_store"))).await.unwrap();
+    let lower = b"port: 8317\napi-keys: [sk-a]\nserver: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n";
+    store.save_config(lower).await.unwrap();
+    let upper = std::str::from_utf8(lower).unwrap().replace("sk-a", "sk-A");
+    peer.execute(
+        &format!(
+            "UPDATE {} SET content=$1 WHERE id='config'",
+            store.table("config_store")
+        ),
+        &[&upper],
+    )
+    .await
+    .unwrap();
+    assert!(store.save_config(SEED_CONFIG).await.is_err());
+    assert_eq!(std::fs::read(&store.mirror.config_path).unwrap(), lower);
+    let winner: String = peer
+        .query_one(
+            &format!(
+                "SELECT content FROM {} WHERE id='config'",
+                store.table("config_store")
+            ),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(winner, upper);
+    drop(authority);
+    drop(store);
+    writer_driver.await.unwrap();
+    peer.batch_execute(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
+        .await
+        .unwrap();
+    drop(peer);
+    peer_driver.await.unwrap();
+}
+
+#[tokio::test]
+async fn postgres_watched_configuration_applies_and_shutdown_finishes_during_publication() {
+    use oxyproxy_api::{
+        config::Config,
+        runtime::{
+            assembly::{Application, ApplicationOptions},
+            backends::BackendConfig,
+        },
+    };
+    use std::time::Duration;
+
+    let dsn = std::env::var("OXY_TEST_PG_DSN")
+        .expect("set OXY_TEST_PG_DSN to a disposable PostgreSQL 18 instance");
+    let root = tempfile::tempdir().unwrap();
+    let schema = format!("oxy_reload_{}", uuid::Uuid::new_v4().simple());
+    let app = Application::open(
+        Config::parse_yaml(SEED_CONFIG).unwrap(),
+        BackendConfig::Postgres {
+            dsn: dsn.clone(),
+            schema: schema.clone(),
+            local_path: root.path().join("mirror"),
+        },
+        ApplicationOptions {
+            seed: Some(SEED_CONFIG.to_vec()),
+            local_model: true,
+            log_directory: Some(root.path().join("logs")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let transport = Arc::new(Transport::new(TransportConfig::default()).unwrap());
+    let config: tokio_postgres::Config = dsn.parse().unwrap();
+    let (mut peer, connection) = config
+        .connect(oxyproxy_api::runtime::backends::postgres::tls::Connector {
+            transport,
+            config: TlsConfig::default(),
+        })
+        .await
+        .unwrap();
+    let driver = tokio::spawn(async move {
+        connection.await.unwrap();
+    });
+    let tx = peer.transaction().await.unwrap();
+    tx.query_one(
+        &format!("SELECT content FROM \"{schema}\".config_store WHERE id='config' FOR UPDATE"),
+        &[],
+    )
+    .await
+    .unwrap();
+    std::fs::write(
+        app.authority.as_ref().unwrap().config_path(),
+        UPDATED_CONFIG,
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), app.reload())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(app.config.read().unwrap().value["port"], 8318);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let waiting: bool = tx.query_one(
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0 AND position($1 in query) > 0)",
+                &[&schema],
+            ).await.unwrap().get(0);
+            if waiting { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), app.shutdown())
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(app);
+    peer.batch_execute(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
+        .await
+        .unwrap();
+    drop(peer);
+    driver.await.unwrap();
+}

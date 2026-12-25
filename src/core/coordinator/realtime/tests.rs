@@ -20,6 +20,9 @@ async fn terminal_delivery_retains_logical_execution_until_delivery_or_drop() {
         let coordinator = Coordinator::new(Arc::new(Config::parse_yaml(b"port: 0\n").unwrap()), scheduler, registry, Arc::new(crate::runtime::RuntimeTasks::default()));
         coordinator.register_executor("codex".into(), Arc::new(ProviderExecutor::Codex(CodexProvider::new(Arc::new(Transport::new(Default::default()).unwrap()), None, None, Arc::new(json!({})), Arc::new(Catalogs::embedded().unwrap()), None))));
         let context = Arc::new(RequestContext {
+            http_log: None,
+            plugin_nested_execution: None,
+            antigravity_credits: false,
             request_id: Uuid::new_v4(), trace_id: "delivery".into(), access: Default::default(), client_metadata: Default::default(), scope: Default::default(), requested_model: "gpt-live-1-codex".into(), route: "/v1/realtime".into(), source_format: "realtime".into(), target_format: "codex".into(), session_id: None, parent_session_id: None, execution_session_id: None, translation_hooks: None, caller_scope: "delivery".into(), client_key_hash: None, request_capture: None,
         });
         let request = ExecutionRequest {

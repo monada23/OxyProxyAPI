@@ -113,12 +113,12 @@ async fn native_nested_execution_preserves_parent_candidate_restrictions() {
                     provider.into(), transport.clone(), None, Arc::new(json!({})), catalogs.clone(), None,
                 ))));
             }
-            let services = HostServices::new(None, registry, catalogs, scheduler,
+            let services = HostServices::new(None, registry, catalogs.clone(), scheduler,
                 KvService::Local(Arc::new(BoltStore::open(&case.join("kv.db")).unwrap())),
                 ConfigService::home(Arc::new(json!({}))), coordinator.clone(), transport, tokio::runtime::Handle::current());
             let (native, bridge) = services.load_plugin("nested-scope", &instance_library).unwrap();
             let adapter = PluginAdapter::register(native.clone(), CancellationToken::new(), b"{}").await.unwrap();
-            coordinator.register_plugin_executor("nested".into(), adapter.clone(), bridge, "codex".into());
+            coordinator.register_plugin_executor("nested".into(), adapter.clone(), bridge, catalogs, Arc::from([]));
             coordinator.set_plugins(Arc::from([adapter]));
             let child_payload = json!({"model":"public","messages":[{"role":"user","content":"nested hello"}]}).to_string();
             let parent_payload = json!({"id":"parent-response","object":"response",
@@ -137,6 +137,9 @@ async fn native_nested_execution_preserves_parent_candidate_restrictions() {
                     request_id: Uuid::new_v4(), trace_id: "native-nested".into(), access: Default::default(), client_metadata: Default::default(), scope,
                     requested_model: "parent-model".into(), route: "/v1/responses".into(), source_format: "codex".into(), target_format: "codex".into(),
                     session_id: None, parent_session_id: None, execution_session_id: None, translation_hooks: None,
+                    http_log: None,
+                    plugin_nested_execution: None,
+                    antigravity_credits: false,
                     caller_scope: "client".into(), client_key_hash: None, request_capture: None,
                 });
                 parents.push(context.request_id);
@@ -180,6 +183,51 @@ async fn native_nested_execution_preserves_parent_candidate_restrictions() {
             assert_eq!(inspection["executions"], 2);
             assert_eq!(inspection["completed"], 2);
             assert!(inspection["freed"].as_u64().unwrap() >= 5);
+            let context = Arc::new(RequestContext {
+                request_id: Uuid::new_v4(), trace_id: "nested-stream".into(), access: Default::default(), client_metadata: Default::default(),
+                scope: ScopeSnapshot::default(), requested_model: "parent-model".into(), route: "/v1/chat/completions".into(),
+                source_format: "openai".into(), target_format: "openai".into(), session_id: None, parent_session_id: None,
+                plugin_nested_execution: None,
+                execution_session_id: None, translation_hooks: None, http_log: None, antigravity_credits: false,
+                caller_scope: "client".into(), client_key_hash: None, request_capture: None,
+            });
+            let caller = services.bind_caller(&native, context);
+            for close_early in [false, true] {
+                let opening_parent = CancellationToken::new();
+                let opening_scope = native.open_callback(opening_parent.clone()).unwrap();
+                let cancel = CancellationToken::new();
+                let callback = native.open_callback(cancel.clone()).unwrap();
+                let opened: Value = native.rpc_with_scope(&opening_scope, "fixture.host_call", &json!({
+                    "host_method":"host.model.execute_stream", "stream":true, "caller_scope":caller.id(), "model":"parent-model",
+                    "entry_protocol":"openai", "exit_protocol":"openai", "forced_provider":"nested", "path":"/v1/chat/completions",
+                    "body":STANDARD.encode(r#"{"model":"parent-model","messages":[],"stream":true}"#),
+                })).await.unwrap();
+                opening_parent.cancel();
+                let id = opened["stream_id"].as_str().unwrap();
+                if close_early {
+                    let _: Value = native.rpc_with_scope(&callback, "fixture.host_call", &json!({
+                        "host_method":"host.model.stream_close", "stream_id":id,
+                    })).await.unwrap();
+                } else {
+                    let mut chunks = Vec::new();
+                    loop {
+                        let chunk: Value = native.rpc_with_scope(&callback, "fixture.host_call", &json!({
+                            "host_method":"host.model.stream_read", "stream_id":id,
+                        })).await.unwrap();
+                        if chunk["done"] == true { break; }
+                        let bytes = STANDARD.decode(chunk["payload"].as_str().unwrap()).unwrap();
+                        assert!(!bytes.starts_with(b"data:"), "nested execution must receive adapter payloads, not public SSE");
+                        chunks.push(serde_json::from_slice::<Value>(&bytes).unwrap());
+                    }
+                    assert_eq!(chunks.len(), 2);
+                    assert_eq!(chunks[0]["choices"][0]["delta"]["content"], "nested-stream");
+                    assert_eq!(chunks[1]["choices"][0]["finish_reason"], "stop");
+                }
+                tasks.join().await.unwrap();
+                assert_eq!(coordinator.in_flight_snapshot().0, 0);
+                assert!(!cancel.is_cancelled());
+            }
+            drop(caller);
             services.close_instance(&native);
             native.shutdown();
             assert!(native.is_closed());

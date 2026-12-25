@@ -55,8 +55,7 @@ impl SseDecoder {
 pub fn event_data(frame: &[u8]) -> Vec<u8> {
     let mut data = Vec::new();
     let mut first = true;
-    for line in frame.split(|b| *b == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
+    for line in frame.split(|b| matches!(b, b'\r' | b'\n')) {
         if let Some(value) = line.strip_prefix(b"data:") {
             if !first {
                 data.push(b'\n');

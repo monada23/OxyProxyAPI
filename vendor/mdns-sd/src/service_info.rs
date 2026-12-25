@@ -1525,6 +1525,17 @@ pub(crate) fn is_unicast_link_local(addr: &Ipv6Addr) -> bool {
     (addr.segments()[0] & 0xffc0) == 0xfe80
 }
 
+/// A current service snapshot resolved entirely on its receiving interface.
+#[derive(Clone, Debug)]
+pub struct ScopedService {
+    /// The interface on which every contributing record was received.
+    pub interface: crate::InterfaceId,
+    /// Original length-prefixed TXT character strings, before key deduplication.
+    pub raw_txt: Vec<u8>,
+    /// Resolved service metadata and addresses from this interface only.
+    pub service: ResolvedService,
+}
+
 /// Represents a resolved service as a plain data struct.
 /// This is from a client (i.e. querier) point of view.
 #[derive(Clone, Debug)]

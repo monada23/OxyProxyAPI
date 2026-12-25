@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use crate::config::Config;
-use crate::prefix::{prefix_symbols, PrefixCallback};
+use crate::prefix::{PrefixCallback, prefix_symbols};
 
 mod config;
 mod prefix;
@@ -428,7 +428,9 @@ fn get_extra_clang_args_for_bindgen(config: &Config) -> Vec<String> {
                     params.push(android_sysroot.into_os_string().into_string().unwrap());
                 }
                 Err(e) => {
-                    println!("cargo:warning=failed to find prebuilt Android NDK toolchain for bindgen: {e}");
+                    println!(
+                        "cargo:warning=failed to find prebuilt Android NDK toolchain for bindgen: {e}"
+                    );
                     // Uh... let's try anyway, I guess?
                 }
             }
@@ -467,21 +469,16 @@ fn ensure_patches_applied(config: &Config) -> io::Result<()> {
         run_command(Command::new("git").arg("init").current_dir(src_path))?;
     }
 
-    println!("cargo:warning=applying post quantum crypto patch to boringssl");
     apply_patch(config, "boring-pq.patch")?;
 
-    println!("cargo:warning=applying patch to boringssl");
     apply_patch(config, "boringssl.patch")?;
     apply_patch(config, "oxy-native.patch")?;
 
-    println!("cargo:warning=applying loongarch patch to boringssl");
     apply_patch(config, "boringssl-loongarch.patch")?;
 
-    println!("cargo:warning=applying windows cross compile patch to boringssl");
     apply_patch(config, "boringssl-windows.patch")?;
 
     if config.features.underscore_wildcards {
-        println!("cargo:warning=applying underscore wildcards patch to boringssl");
         apply_patch(config, "underscore-wildcards.patch")?;
     }
 
@@ -589,11 +586,7 @@ fn build_boringssl_or_get_prebuilt(config: &Config) -> &Path {
         cfg.build_target("ssl").build();
         let path = cfg.build_target("crypto").build();
         let build_dir = path.join("build");
-        if build_dir.exists() {
-            build_dir
-        } else {
-            path
-        }
+        if build_dir.exists() { build_dir } else { path }
     })
 }
 
@@ -792,9 +785,12 @@ fn generate_bindings(config: &Config) -> Result<PathBuf, Box<dyn std::error::Err
 
     if config.features.prefix_symbols && !config.env.docs_rs {
         let symbols = fs::read_to_string(config.out_dir.join("prefix_include/symbols.txt"))?
-            .lines().map(str::to_owned).collect();
+            .lines()
+            .map(str::to_owned)
+            .collect();
         builder = builder.parse_callbacks(Box::new(PrefixCallback {
-            symbols, apple: matches!(config.target_os.as_str(), "macos" | "ios"),
+            symbols,
+            apple: matches!(config.target_os.as_str(), "macos" | "ios"),
         }));
     }
 
@@ -840,7 +836,10 @@ fn generate_bindings(config: &Config) -> Result<PathBuf, Box<dyn std::error::Err
         if header_path.exists() {
             builder = builder.header(header_path.to_str().unwrap());
         } else {
-            let err = format!("'openssl/{header}' is missing from '{}'. The include path may be incorrect or contain an outdated version of OpenSSL/BoringSSL", include_path.display());
+            let err = format!(
+                "'openssl/{header}' is missing from '{}'. The include path may be incorrect or contain an outdated version of OpenSSL/BoringSSL",
+                include_path.display()
+            );
             if i < must_have_headers.len() {
                 return Err(err.into());
             }

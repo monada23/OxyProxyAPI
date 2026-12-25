@@ -4,6 +4,7 @@ pub struct WebsocketInput {
     pub request: ExecutionRequest,
     pub context: Arc<RequestContext>,
     pub(crate) retry: Option<Box<session_turn::WebsocketRetry>>,
+    pub(crate) same_socket: bool,
 }
 impl std::fmt::Debug for WebsocketInput {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -20,6 +21,7 @@ impl WebsocketInput {
             request,
             context,
             retry: None,
+            same_socket: false,
         }
     }
 }
@@ -150,10 +152,19 @@ impl Coordinator {
         let ProviderExecutor::Codex(provider) = executor.as_ref() else {
             return Err(no_socket());
         };
-        provider
+        let runtime = provider
+            .execution_session_authority(id)
+            .ok_or_else(no_socket)?;
+        if !runtime.duplex {
+            return Err(no_socket());
+        }
+        match provider
             .send_websocket_input(id, request, context, cancel)
-            .await
-            .map(|_| ())
+            .await?
+        {
+            WebsocketInputDisposition::Forwarded => Ok(()),
+            WebsocketInputDisposition::Handoff(_) => Err(no_socket()),
+        }
     }
     pub async fn websocket_input(
         &self,
@@ -218,7 +229,7 @@ impl Coordinator {
         runtime.retirement.cancel();
         Ok(())
     }
-    fn codex_session(
+    pub(super) fn codex_session(
         &self,
         id: &str,
         context: &RequestContext,

@@ -50,15 +50,18 @@ pub(super) fn status_error(
         headers,
         retry_after,
         credential_scoped: false,
-        request_scoped: (speech && status == StatusCode::NOT_FOUND && !model_unavailable)
-            || matches!(
-                status,
-                StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
-            ),
+        request_scoped: !model_unavailable
+            && ((speech && status == StatusCode::NOT_FOUND)
+                || matches!(
+                    status,
+                    StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+                )),
         stream_truncated: false,
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 pub(super) fn terminal_error(value: &Value) -> Option<ExecutionError> {
@@ -258,6 +261,121 @@ pub(super) struct Events {
     saw_data: bool,
     dispatchers: super::dispatcher::Dispatchers,
     failure: Option<Value>,
+    model_final: bool,
+}
+
+// CPA accepts adjacent complete JSON data lines as well as ordinary multiline SSE.
+#[derive(Default)]
+struct SseDecoder {
+    buffer: bytes::BytesMut,
+}
+
+impl SseDecoder {
+    fn push(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    fn next_frame(&mut self) -> Option<Bytes> {
+        let mut offset = 0;
+        let mut data = false;
+        while offset < self.buffer.len() {
+            let end = self.buffer[offset..]
+                .iter()
+                .position(|byte| *byte == b'\n')?
+                + offset;
+            let line = &self.buffer[offset..end];
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if line.is_empty() {
+                return Some(self.buffer.split_to(end + 1).freeze());
+            }
+            if let Some(payload) = line.strip_prefix(b"data:") {
+                let joined;
+                let payload = if data {
+                    joined = codex::event_data(&self.buffer[..=end]);
+                    joined.as_slice()
+                } else {
+                    payload
+                };
+                if payload.trim_ascii() == b"[DONE]"
+                    || serde_json::from_slice::<serde::de::IgnoredAny>(payload).is_ok()
+                {
+                    return Some(self.buffer.split_to(end + 1).freeze());
+                }
+                data = true;
+            }
+            offset = end + 1;
+        }
+        None
+    }
+
+    fn finish(&mut self) -> Option<Bytes> {
+        (!self.buffer.is_empty()).then(|| self.buffer.split().freeze())
+    }
+}
+
+fn observe_response_model(observer: &crate::core::ExecutionObservation, value: &Value) -> bool {
+    let selected = [
+        "/response/model",
+        "/interaction/model",
+        "/modelVersion",
+        "/response/modelVersion",
+        "/message/model",
+        "/model",
+    ]
+    .into_iter()
+    .find_map(|path| {
+        value
+            .pointer(path)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| s.len() <= 128)
+            .map(|model| (path, model))
+    });
+    if let Some((_, model)) = selected {
+        observer.observe_response_model(model);
+    }
+    let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
+    match selected.map(|(path, _)| path) {
+        Some("/response/model") => matches!(
+            ty,
+            "response.completed" | "response.done" | "response.incomplete"
+        ),
+        Some("/modelVersion") => value
+            .pointer("/candidates/0/finishReason")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty()),
+        Some("/response/modelVersion") => value
+            .pointer("/response/candidates/0/finishReason")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty()),
+        Some("/message/model") => false,
+        Some("/model") => {
+            value.get("object").and_then(Value::as_str) == Some("chat.completion")
+                || value
+                    .pointer("/choices/0/finish_reason")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+                || matches!(
+                    value.get("status").and_then(Value::as_str),
+                    Some("completed" | "incomplete")
+                )
+        }
+        _ => {
+            matches!(
+                value
+                    .get("event_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or(ty),
+                "interaction.completed"
+                    | "interaction.done"
+                    | "interaction.failed"
+                    | "interaction.cancelled"
+            ) || matches!(
+                value.pointer("/interaction/status").and_then(Value::as_str),
+                Some("completed" | "incomplete" | "cancelled" | "failed")
+            ) || selected.is_none() && ty == "message_stop"
+        }
+    }
 }
 impl Events {
     fn finish(&mut self) -> Result<(), ExecutionError> {
@@ -280,6 +398,7 @@ impl Events {
         state: &PreparedState,
         cancel: &CancellationToken,
     ) -> Result<Vec<Value>, ExecutionError> {
+        let first_event = !self.saw_data;
         self.saw_data = true;
         let raw_ty = value.get("type").and_then(Value::as_str).unwrap_or("");
         if raw_ty == "response.done"
@@ -310,6 +429,9 @@ impl Events {
         }
         // Observe upstream snapshots before filtering internal tools or changing response IDs.
         if let Some(observer) = prepared.observation.as_ref() {
+            if !self.model_final {
+                self.model_final = observe_response_model(observer, &value);
+            }
             let items: Vec<Value> = self
                 .items
                 .values()
@@ -320,20 +442,25 @@ impl Events {
                 observer.replace_primary_detail(detail);
             }
         }
-        if state.websocket_request.is_some() {
-            if let Some(mut err) = websocket_error(&value) {
-                self.terminal = true;
-                err.accepted = true;
-                return Err(err);
+        let rejection = if state.websocket_request.is_some() {
+            websocket_error(&value)
+        } else {
+            terminal_error(&value)
+        };
+        if let Some(mut err) = rejection {
+            self.terminal = true;
+            err.accepted = true;
+            if first_event {
+                err.replay = crate::core::ReplayDisposition::StructuredRejection;
             }
-        }
-        if state.websocket_request.is_none() {
-            if let Some(mut err) = terminal_error(&value) {
-                self.terminal = true;
-                err.accepted = true;
-                return Err(err);
+            if let Some(observer) = prepared.observation.as_ref() {
+                observer.mark_terminal();
             }
-        } else if ty == "response.failed" && !state.patch_names.is_empty() {
+            return Err(err);
+        } else if state.websocket_request.is_some()
+            && ty == "response.failed"
+            && !state.patch_names.is_empty()
+        {
             self.terminal = true;
         }
         if matches!(
@@ -875,9 +1002,24 @@ pub(super) async fn http(
         state.kind,
         RequestKind::Images | RequestKind::Video | RequestKind::Speech | RequestKind::Compact
     ) {
-        let body = collect(response.body, &cancel).await?;
+        use http_body_util::BodyExt;
+        let body = response.body.map_frame(|frame| {
+            if frame.data_ref().is_some_and(|bytes| !bytes.is_empty()) {
+                if let Some(observer) = prepared.observation.as_ref() {
+                    observer.observe_first_byte();
+                }
+            }
+            frame
+        });
+        let body = tokio::select! {
+            _ = cancel.cancelled() => return Err(cancelled()),
+            result = body.collect() => result
+                .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+                .to_bytes(),
+        };
         if let Ok(value) = serde_json::from_slice::<Value>(&body) {
             if let Some(observer) = prepared.observation.as_ref() {
+                observe_response_model(observer, &value);
                 let request: Value =
                     serde_json::from_slice(&prepared.translated_payload).unwrap_or(Value::Null);
                 let detail = match state.kind {
@@ -914,12 +1056,23 @@ pub(super) async fn http(
                         bytes.extend_from_slice(&frame);
                     }
                 }
+                let mut headers = response.headers;
+                headers.remove(http::header::CONTENT_LENGTH);
+                headers.remove(http::header::CONTENT_ENCODING);
+                headers.insert(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/event-stream"),
+                );
                 return Ok(ExecutionResponse {
                     status: response.status,
-                    headers: response.headers,
+                    headers,
                     body: Body::from(bytes),
                     incomplete: false,
-                    metadata: BTreeMap::new(),
+                    metadata: if state.reservation.is_some() {
+                        BTreeMap::from([("upstream_websocket".into(), Value::Bool(true))])
+                    } else {
+                        BTreeMap::new()
+                    },
                 });
             }
         }
@@ -945,7 +1098,7 @@ pub(super) async fn http(
     let output = stream::unfold(
         (
             response.body.into_data_stream(),
-            codex::SseDecoder::default(),
+            SseDecoder::default(),
             Events::default(),
             StreamState::default(),
             VecDeque::<Result<Bytes, std::io::Error>>::new(),
@@ -1070,7 +1223,14 @@ pub(super) async fn http(
                 }
                 let next = tokio::select! {biased;_=cancel.cancelled()=>return None,next=input.next()=>next};
                 match next {
-                    Some(Ok(bytes)) => decoder.push(&bytes),
+                    Some(Ok(bytes)) => {
+                        if !bytes.is_empty() {
+                            if let Some(observer) = prepared.observation.as_ref() {
+                                observer.observe_first_byte();
+                            }
+                        }
+                        decoder.push(&bytes);
+                    }
                     Some(Err(err)) => {
                         let patch_error = events.finish().err();
                         if let Some(value) = events.failure.take() {
@@ -1113,7 +1273,7 @@ async fn nonstream(
     cancel: CancellationToken,
 ) -> Result<ExecutionResponse, ExecutionError> {
     let mut input = response.body.into_data_stream();
-    let mut decoder = codex::SseDecoder::default();
+    let mut decoder = SseDecoder::default();
     let mut events = Events::default();
     let mut eof = false;
     loop {
@@ -1174,7 +1334,14 @@ async fn nonstream(
         }
         match tokio::select! {_=cancel.cancelled()=>return Err(cancelled()),next=input.next()=>next}
         {
-            Some(Ok(bytes)) => decoder.push(&bytes),
+            Some(Ok(bytes)) => {
+                if !bytes.is_empty() {
+                    if let Some(observer) = prepared.observation.as_ref() {
+                        observer.observe_first_byte();
+                    }
+                }
+                decoder.push(&bytes);
+            }
             Some(Err(err)) => {
                 let mut err = error(StatusCode::BAD_GATEWAY, err.to_string());
                 err.accepted = true;
@@ -1595,5 +1762,38 @@ mod websocket_error_fixtures {
                 assert!(err.headers.is_empty());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sse_line_compatibility {
+    use super::*;
+
+    #[test]
+    fn complete_data_is_ready_without_blank_line_or_upstream_eof() {
+        let mut decoder = SseDecoder::default();
+        decoder.push(b"event: response.created\r\ndata: {\"type\":\"response.created\"}\r\n");
+        let frame = decoder.next_frame().unwrap();
+        assert_eq!(codex::event_data(&frame), br#"{"type":"response.created"}"#);
+        assert!(frame.starts_with(b"event: response.created"));
+        assert!(decoder.next_frame().is_none());
+        decoder.push(b"data: {\"type\":\"response.completed\"}\n");
+        assert_eq!(
+            codex::event_data(&decoder.next_frame().unwrap()),
+            br#"{"type":"response.completed"}"#
+        );
+    }
+
+    #[test]
+    fn multiline_json_waits_for_its_remaining_data_lines() {
+        let mut decoder = SseDecoder::default();
+        decoder.push(b"data: {\"type\":\"response.completed\",\n");
+        assert!(decoder.next_frame().is_none());
+        decoder.push(b"data: \"response\":{\"id\":\"r\"}}\n");
+        let payload = codex::event_data(&decoder.next_frame().unwrap());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&payload).unwrap(),
+            json!({"type":"response.completed","response":{"id":"r"}})
+        );
     }
 }

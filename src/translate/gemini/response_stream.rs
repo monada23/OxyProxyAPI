@@ -75,6 +75,9 @@ pub struct ResponseState {
     next_call: HashMap<i64, usize>,
     last_signature_target: String,
     incomplete_call: bool,
+    saw_response: bool,
+    has_response_id: bool,
+    has_model_version: bool,
     pub(crate) claude_web_search_requests: u64,
     pub(crate) claude_web_search_mode: bool,
 }
@@ -103,6 +106,80 @@ impl ResponseState {
             claude_web_search_requests: 0,
             claude_web_search_mode: false,
             incomplete_call: false,
+            saw_response: false,
+            has_response_id: false,
+            has_model_version: false,
+        }
+    }
+    pub(crate) fn observe(&mut self, root: &Value) {
+        if let Some(update) = response::usage(root).as_object() {
+            if let Some(usage) = self.usage.as_object_mut() {
+                usage.extend(update.clone());
+            }
+        }
+        for candidate in values(&root["candidates"]) {
+            if let Some(reason) = candidate
+                .get("finishReason")
+                .and_then(Value::as_str)
+                .filter(|reason| !reason.is_empty())
+            {
+                self.finish = reason.to_owned();
+                self.terminal = reason != "CONTINUATION" || self.source.as_ref() != "gemini";
+            }
+        }
+        if !self.antigravity {
+            return;
+        }
+        self.saw_response |= values(&root["candidates"]).iter().any(|candidate| {
+            !text(&candidate["finishReason"]).trim().is_empty()
+                || candidate
+                    .pointer("/groundingMetadata/groundingChunks")
+                    .and_then(Value::as_array)
+                    .is_some_and(|chunks| !chunks.is_empty())
+                || values(&candidate["content"]["parts"]).iter().any(|part| {
+                    !text(&part["text"]).is_empty()
+                        || [
+                            "functionCall",
+                            "function_call",
+                            "fileData",
+                            "file_data",
+                            "executableCode",
+                            "executable_code",
+                            "codeExecutionResult",
+                            "code_execution_result",
+                        ]
+                        .iter()
+                        .any(|key| part.get(key).is_some())
+                        || (part["thought"] != true
+                            && (!text(&part["inlineData"]["data"]).is_empty()
+                                || !text(&part["inline_data"]["data"]).is_empty()))
+                })
+        }) || response::n(&self.usage, "candidatesTokenCount") > 0
+            || response::n(&self.usage, "thoughtsTokenCount") > 0;
+        if let Some(id) = root
+            .get("responseId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.id = id.into();
+            self.has_response_id = true;
+        }
+        if let Some(model) = root
+            .get("modelVersion")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            self.model = model.into();
+            self.has_model_version = true;
+        }
+        if root.get("createTime").is_some()
+            && (!self.started
+                || !matches!(
+                    self.source.as_ref(),
+                    "openai-response" | "openai-responses" | "codex"
+                ))
+        {
+            self.created = response::created(root);
         }
     }
     pub(crate) fn reserve_claude_blocks(&mut self, count: usize) -> usize {
@@ -549,7 +626,21 @@ impl ResponseState {
         {
             self.model = model.into();
         }
-        self.created = chrono::Utc::now().timestamp();
+        self.created = if matches!(
+            self.source.as_ref(),
+            "openai-response" | "openai-responses" | "codex"
+        ) {
+            let created = response::created(root);
+            if created == 0 {
+                chrono::Utc::now().timestamp()
+            } else {
+                created
+            }
+        } else if self.antigravity {
+            response::created(root)
+        } else {
+            chrono::Utc::now().timestamp()
+        };
         match self.source.as_ref() {
             "claude" => {
                 let mut initial_usage = json!({"input_tokens":0,"output_tokens":0});
@@ -672,6 +763,66 @@ pub fn translate_response(
     let data = super::event_data(&frame);
     let mut out = Vec::new();
     if data == b"[DONE]" {
+        if state.antigravity
+            && source == "openai"
+            && state.saw_response
+            && state.finish.is_empty()
+            && !state.incomplete_call
+        {
+            while let Some(candidate) = state.calls.keys().next().copied() {
+                if let Some(call) = state.tool(candidate, &json!({}), "", &mut out)? {
+                    out.push(encode(&json!({"id":state.id,"object":"chat.completion.chunk","created":state.created,"model":state.model,"choices":[{"index":candidate,"delta":{"role":null,"content":null,"reasoning_content":null,"tool_calls":[call]},"finish_reason":null,"native_finish_reason":null}]})));
+                }
+            }
+        }
+        if state.antigravity
+            && state.saw_response
+            && state.finish.is_empty()
+            && state.calls.is_empty()
+            && !state.incomplete_call
+            && matches!(
+                source,
+                "gemini" | "openai" | "openai-response" | "openai-responses" | "codex"
+            )
+        {
+            state.finish = "STOP".into();
+            state.terminal = true;
+            if source == "gemini" {
+                state.completed = true;
+                let mut chunk = json!({"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP"}]});
+                if state.has_response_id {
+                    chunk["responseId"] = json!(state.id);
+                }
+                if state.has_model_version {
+                    chunk["modelVersion"] = json!(state.model);
+                }
+                if state
+                    .usage
+                    .as_object()
+                    .is_some_and(|usage| !usage.is_empty())
+                {
+                    chunk["usageMetadata"] = state.usage.clone();
+                }
+                return Ok(vec![encode(&chunk)]);
+            }
+            if source == "openai" {
+                state.completed = true;
+                let reason = response::finish(
+                    "STOP",
+                    state.blocks.iter().any(|block| block.kind == "tool"),
+                );
+                let mut chunk = json!({"id":state.id,"object":"chat.completion.chunk","created":state.created,"model":state.model,"choices":[{"index":0,"delta":{},"finish_reason":reason,"native_finish_reason":"stop"}]});
+                if state
+                    .usage
+                    .as_object()
+                    .is_some_and(|usage| !usage.is_empty())
+                {
+                    chunk["usage"] = response::chat_usage(&state.usage);
+                }
+                out.push(encode(&chunk));
+                return Ok(out);
+            }
+        }
         if source == "claude" && state.started && state.calls.is_empty() && !state.incomplete_call {
             state.terminal = true;
             if state.blocks.is_empty() {
@@ -697,21 +848,7 @@ pub fn translate_response(
         .get("response")
         .filter(|v| v.is_object())
         .unwrap_or(&value);
-    if let Some(update) = response::usage(root).as_object() {
-        if let Some(usage) = state.usage.as_object_mut() {
-            usage.extend(update.clone());
-        }
-    }
-    for candidate in values(&root["candidates"]) {
-        if let Some(reason) = candidate
-            .get("finishReason")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            state.finish = reason.to_owned();
-            state.terminal = true;
-        }
-    }
+    state.observe(root);
     if source == "gemini" {
         return Ok(vec![encode(root)]);
     }
@@ -759,7 +896,7 @@ pub fn translate_response(
                 delta = json!({});
             }
             if delta != json!({}) {
-                out.push(encode(&json!({"id":state.id,"object":"chat.completion.chunk","created":response::created(root),"model":state.model,"choices":[{"index":candidate.get("index").cloned().unwrap_or(json!(index)),"delta":delta,"finish_reason":null,"native_finish_reason":null}]})));
+                out.push(encode(&json!({"id":state.id,"object":"chat.completion.chunk","created":if state.antigravity {state.created} else {response::created(root)},"model":state.model,"choices":[{"index":candidate.get("index").cloned().unwrap_or(json!(index)),"delta":delta,"finish_reason":null,"native_finish_reason":null}]})));
             }
             if candidate
                 .get("finishReason")

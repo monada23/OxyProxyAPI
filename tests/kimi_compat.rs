@@ -56,6 +56,9 @@ fn context(source: &str, caller: &str) -> Arc<RequestContext> {
         execution_session_id: None,
         caller_scope: Arc::from(""),
         client_key_hash: (!caller.is_empty()).then(|| Sha256::digest(caller.as_bytes()).into()),
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
         translation_hooks: None,
     })
@@ -733,4 +736,341 @@ async fn cancelling_before_queued_source_terminal_does_not_deliver_completion() 
     cancel.cancel();
     assert!(body.next().await.is_none());
     server.abort();
+}
+
+#[tokio::test]
+async fn chat_eof_requires_a_primary_finish_reason_for_native_and_claude_clients() {
+    for response_format in ["openai", "claude"] {
+        for (primary, secondary, done, truncated) in [
+            (Value::Null, false, false, true),
+            (Value::Null, true, false, true),
+            (json!(""), false, false, true),
+            (json!(" \t"), false, false, true),
+            (json!("stop"), false, false, false),
+            (Value::Null, false, true, false),
+        ] {
+            let mut choices = vec![
+                json!({"index":0,"delta":{"role":"assistant","content":"partial"},"finish_reason":primary}),
+            ];
+            if secondary {
+                choices.push(json!({"index":1,"delta":{},"finish_reason":"stop"}));
+            }
+            let chunk = json!({"id":"chatcmpl-trunc","object":"chat.completion.chunk","model":"kimi-k2.5","choices":choices,"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}});
+            let raw = format!(
+                "data: {chunk}\n\n{}",
+                if done { "data: [DONE]\n\n" } else { "" }
+            );
+            let (credential, server) = response_server(raw, StatusCode::OK).await;
+            let directory = tempfile::tempdir().unwrap();
+            let p = provider(ClaudeState::Local(Arc::new(
+                BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+            )));
+            let ctx = context("openai", "");
+            let mut req = request(
+                "openai",
+                "kimi-k2.5",
+                &json!({"messages":[{"role":"user","content":"hi"}]}),
+                true,
+            );
+            req.response_format = Arc::from(response_format);
+            let mut prepared = p
+                .prepare(
+                    req,
+                    credential.clone(),
+                    ctx.clone(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let observation = ExecutionObservation::default();
+            prepared.observation = Some(observation.clone());
+            let response = p
+                .execute(prepared, credential, ctx, CancellationToken::new())
+                .await
+                .unwrap();
+            let mut body = response.body.into_data_stream();
+            let mut output = Vec::new();
+            let mut errors = Vec::new();
+            while let Some(chunk) = body.next().await {
+                match chunk {
+                    Ok(chunk) => output.extend_from_slice(&chunk),
+                    Err(error) => errors.push(error),
+                }
+            }
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains("partial"));
+            if truncated {
+                assert_eq!(errors.len(), 1, "{response_format}: {output}");
+                let error = errors.pop().unwrap().into_inner();
+                let error: &(dyn std::error::Error + 'static) = error.as_ref();
+                let failure = std::iter::successors(Some(error), |error| error.source())
+                    .find_map(|error| {
+                        error.downcast_ref::<ExecutionError>().or_else(|| {
+                            error
+                                .downcast_ref::<std::io::Error>()
+                                .and_then(std::io::Error::get_ref)
+                                .and_then(|error| error.downcast_ref::<ExecutionError>())
+                        })
+                    })
+                    .expect("truncation must preserve the structured execution error");
+                assert_eq!(failure.status, StatusCode::BAD_GATEWAY);
+                assert!(failure.accepted && failure.stream_truncated);
+                assert_eq!(
+                    failure.message.as_ref(),
+                    "upstream stream closed before [DONE]"
+                );
+                assert!(!output.contains("[DONE]") && !output.contains("event: message_stop"));
+            } else {
+                assert!(errors.is_empty(), "{errors:?}");
+                assert!(output.contains(if response_format == "claude" {
+                    "event: message_stop"
+                } else {
+                    "data: [DONE]"
+                }));
+            }
+            let observed = observation.take();
+            assert_eq!(observed.primary_detail.unwrap()["input_tokens"], 10);
+            assert_eq!(observed.failed, truncated);
+            assert_eq!(observed.terminal, !truncated);
+            server.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn delegated_claude_keeps_kimi_model_capabilities_until_outbound_normalization() {
+    let raw = json!({"id":"msg_test","type":"message","role":"assistant","model":"k2.5","content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}});
+    let (credential, server) = response_server(raw.to_string(), StatusCode::OK).await;
+    let directory = tempfile::tempdir().unwrap();
+    let p = provider(ClaudeState::Local(Arc::new(
+        BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+    )));
+    let model = "kimi-k2.5(max)";
+    let mut ctx = context("claude", "");
+    Arc::make_mut(&mut ctx).requested_model = Arc::from(model);
+    let prepared = p.prepare(
+        request("claude", model, &json!({"model":model,"max_tokens":32,"messages":[{"role":"user","content":"hello"}]}), false),
+        credential.clone(), ctx.clone(), CancellationToken::new(),
+    ).await.unwrap();
+    let body: Value = serde_json::from_slice(&prepared.request.body).unwrap();
+    assert_eq!(body["model"], "k2.5");
+    assert_eq!(body["output_config"]["effort"], "high");
+    assert_eq!(prepared.upstream_model.as_ref(), "k2.5");
+    let response = p
+        .execute(prepared, credential, ctx, CancellationToken::new())
+        .await
+        .unwrap();
+    let body = response.body.collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["model"],
+        model
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn upstream_token_counting_prepares_cloaking_before_freezing_the_body() {
+    let (mut credential, server) =
+        response_server(json!({"input_tokens":76543}).to_string(), StatusCode::OK).await;
+    Arc::make_mut(&mut credential).attributes.extend([
+        ("cloak_mode".into(), "always".into()),
+        ("cloak_sensitive_words".into(), "secret".into()),
+    ]);
+    let directory = tempfile::tempdir().unwrap();
+    let p = provider(ClaudeState::Local(Arc::new(
+        BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+    )));
+    let ctx = context("claude", "");
+    let mut req = request(
+        "claude",
+        "kimi-k2.5",
+        &json!({"system":"keep secret","messages":[{"role":"user","content":[{"type":"text","text":"secret question"}]}],"tools":[{"name":"lookup","description":"secret tool","input_schema":{"type":"object","properties":{}}}]}),
+        false,
+    );
+    req.operation = Arc::from("count_tokens");
+    let prepared = p
+        .prepare(
+            req,
+            credential.clone(),
+            ctx.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        prepared
+            .request
+            .url
+            .path()
+            .ends_with("/messages/count_tokens")
+    );
+    let body: Value = serde_json::from_slice(&prepared.request.body).unwrap();
+    assert!(body.get("system").is_none());
+    assert_eq!(
+        body["messages"][0]["content"][0]["text"],
+        "s\u{200b}e\u{200b}c\u{200b}r\u{200b}e\u{200b}t question"
+    );
+    assert_eq!(
+        body["messages"][1],
+        json!({"role":"system","content":[{"type":"text","text":"keep s\u{200b}e\u{200b}c\u{200b}r\u{200b}e\u{200b}t"}]})
+    );
+    assert_eq!(
+        body["tools"][0]["description"],
+        "s\u{200b}e\u{200b}c\u{200b}r\u{200b}e\u{200b}t tool"
+    );
+    assert_eq!(prepared.translated_payload, prepared.request.body);
+    let response = p
+        .execute(prepared, credential, ctx, CancellationToken::new())
+        .await
+        .unwrap();
+    let bytes = response.body.collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["input_tokens"],
+        76543
+    );
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_responses_skip_translation_hooks_but_keep_patch_and_cross_format_consumers() {
+    use oxyproxy_api::plugin::{NativePlugin, TranslationHooks, adapters::PluginAdapter};
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path().join(if cfg!(target_os = "macos") {
+        "hooks.dylib"
+    } else if cfg!(windows) {
+        "hooks.dll"
+    } else {
+        "hooks.so"
+    });
+    let compiled =
+        std::process::Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args(if cfg!(target_os = "macos") {
+                &["-dynamiclib", "-fPIC"][..]
+            } else {
+                &["-shared", "-fPIC"][..]
+            })
+            .arg("tests/fixtures/compat/openai/native_hooks.c")
+            .arg("-o")
+            .arg(&library)
+            .output()
+            .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let observed = calls.clone();
+    let native = NativePlugin::load(
+        "kimi-hooks",
+        &library,
+        Arc::new(move |_, method, _| {
+            observed.lock().unwrap().push(method.to_owned());
+            Ok(b"{}".to_vec())
+        }),
+    )
+    .unwrap();
+    let adapter = PluginAdapter::register(native, CancellationToken::new(), b"{}")
+        .await
+        .unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/compat/kimi/patch.json")).unwrap();
+    let p = provider(ClaudeState::Local(Arc::new(
+        BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+    )));
+    for stream in [false, true] {
+        for (response_format, compact) in [
+            ("openai-response", false),
+            ("openai-response", true),
+            ("claude", false),
+            ("plugin-format", false),
+        ] {
+            calls.lock().unwrap().clear();
+            let patch = response_format == "openai-response" && !compact;
+            let response = if patch {
+                fixture["nonstream"].clone()
+            } else {
+                json!({"id":"resp_text","object":"response","status":"completed","model":"k3","output":[{"id":"msg_text","type":"message","role":"assistant","content":[{"type":"output_text","text":"answer","annotations":[]}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}})
+            };
+            let raw = if stream && !compact {
+                format!(
+                    "event: response.completed\ndata: {}\n\n",
+                    json!({"type":"response.completed","response":response})
+                )
+            } else {
+                response.to_string()
+            };
+            let (credential, server) = response_server(raw, StatusCode::OK).await;
+            let input = if patch {
+                fixture["request"].clone()
+            } else if compact {
+                json!({"input":[{"role":"user","content":"hi"},{"type":"compaction_trigger"}]})
+            } else {
+                json!({"input":"hi"})
+            };
+            let mut req = request("openai-response", "kimi-k3", &input, stream);
+            req.response_format = Arc::from(response_format);
+            let mut ctx = context("openai-response", "");
+            Arc::make_mut(&mut ctx).translation_hooks = Some(Arc::new(TranslationHooks::new(
+                Arc::from([adapter.clone()]),
+            )));
+            let prepared = p
+                .prepare(
+                    req,
+                    credential.clone(),
+                    ctx.clone(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert!(
+                calls.lock().unwrap().is_empty(),
+                "native requests must not enter translation hooks"
+            );
+            let wire: Value = serde_json::from_slice(&prepared.request.body).unwrap();
+            assert_eq!(wire["model"], "k3");
+            assert_eq!(prepared.translated_payload, prepared.request.body);
+            if patch {
+                assert_eq!(wire["tools"][0]["tools"][0]["type"], "function");
+                assert_eq!(wire["input"][0]["type"], "function_call");
+            }
+            let response = p
+                .execute(prepared, credential, ctx, CancellationToken::new())
+                .await
+                .unwrap();
+            let bytes = response.body.collect().await.unwrap().to_bytes();
+            assert!(!bytes.is_empty());
+            let calls = calls.lock().unwrap();
+            if response_format == "openai-response" {
+                assert!(
+                    calls.is_empty(),
+                    "native responses must not enter translation hooks: {calls:?}"
+                );
+                if patch {
+                    let output = if stream {
+                        events(&bytes).last().unwrap()["response"].clone()
+                    } else {
+                        serde_json::from_slice::<Value>(&bytes).unwrap()
+                    };
+                    assert_eq!(output["output"][0], fixture["item"]);
+                }
+            } else {
+                assert!(
+                    calls
+                        .iter()
+                        .any(|method| method == "response.normalize_before")
+                );
+                assert!(
+                    calls
+                        .iter()
+                        .any(|method| method == "response.normalize_after")
+                );
+                assert_eq!(
+                    calls.iter().any(|method| method == "response.translate"),
+                    response_format == "plugin-format"
+                );
+            }
+            server.abort();
+        }
+    }
 }

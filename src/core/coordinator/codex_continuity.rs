@@ -57,9 +57,8 @@ impl Coordinator {
         &self,
         request: &'a ExecutionRequest,
         context: &RequestContext,
-        config: &Config,
     ) -> Result<(&'a str, ScopeSnapshot, Vec<ProviderId>), ExecutionError> {
-        let mut model = request
+        let model = request
             .metadata
             .get("auth_selection_model")
             .and_then(Value::as_str)
@@ -76,31 +75,6 @@ impl Coordinator {
                             && crate::providers::codex::alpha_search_allowed(credential)
                     })
                     .map(|credential| credential.id.clone())
-                    .collect(),
-            ));
-        }
-        let credentials =
-            if model.contains('/') || config.value["force-model-prefix"].as_bool() == Some(true) {
-                self.scheduler.credentials()
-            } else {
-                Vec::new()
-            };
-        if let Some((prefix, rest)) = model.split_once('/') {
-            let members: HashSet<_> = credentials
-                .iter()
-                .filter(|c| c.prefix.as_ref() == prefix && allows(&scope, c))
-                .map(|c| c.id.clone())
-                .collect();
-            if !members.is_empty() {
-                scope.credentials = Some(Arc::new(members));
-                model = rest;
-            }
-        } else if config.value["force-model-prefix"].as_bool() == Some(true) {
-            scope.credentials = Some(Arc::new(
-                credentials
-                    .iter()
-                    .filter(|c| c.prefix.is_empty() && allows(&scope, c))
-                    .map(|c| c.id.clone())
                     .collect(),
             ));
         }
@@ -319,7 +293,8 @@ impl Coordinator {
             let selected = home.dispatch(&probe, cancel).await?;
             let eligible = allows(&context.scope, &selected.credential)
                 && !rejected.contains(&selected.credential.id);
-            selected.grant.complete();
+            self.release_home_before_redispatch(&selected.grant, cancel)
+                .await?;
             return Ok(eligible && !committed.load(Ordering::SeqCst) && !state.expired());
         }
         if quota
@@ -347,23 +322,15 @@ impl Coordinator {
             return Ok(false);
         }
 
-        let config = self
-            .config
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone();
-        let (model, scope, providers) = self.local_route(request, context, &config)?;
-        for provider in providers {
-            let selection = SelectionRequest {
-                provider,
-                model: Arc::from(model),
-                scope: scope.clone(),
-                excluded: rejected.clone(),
-                ..Default::default()
-            };
+        let (_, selections) = self.local_selections(request, context, session, rejected)?;
+        for selection in selections {
             if self
                 .scheduler
-                .observe_plugin_candidates(&selection, &SessionInfo::default(), Instant::now())
+                .observe_plugin_candidates(
+                    &selection,
+                    session,
+                    tokio::time::Instant::now().into_std(),
+                )
                 .is_ok_and(|(_, candidates)| {
                     candidates
                         .iter()
@@ -380,7 +347,7 @@ impl Coordinator {
         &self,
         request: &ExecutionRequest,
         context: &mut RequestContext,
-        ceiling: Option<&ScopeSnapshot>,
+        _ceiling: Option<&ScopeSnapshot>,
         session: &SessionInfo,
         rejected: &HashSet<CredentialId>,
         state: &mut ContinuitySession,
@@ -406,15 +373,10 @@ impl Coordinator {
                 return Ok(Gate::Disabled);
             }
 
-            let config = self
-                .config
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            let (model, scope, providers) = self.local_route(request, context, &config)?;
-            if !providers
+            let (model, selections) = self.local_selections(request, context, session, rejected)?;
+            if !selections
                 .iter()
-                .any(|provider| provider.as_ref() == "codex")
+                .any(|selection| selection.provider.as_ref() == "codex")
             {
                 if poll > 0 || phase == "pre_output_429" {
                     state.terminated = true;
@@ -422,32 +384,15 @@ impl Coordinator {
                 }
                 return Ok(Gate::Unavailable);
             }
-            let plugin = request
-                .metadata
-                .get("executor_plugin_id")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let executor = self.executor("codex", plugin)?;
-            let selection = SelectionRequest {
-                provider: Arc::from("codex"),
-                model: Arc::from(model),
-                scope,
-                pinned: request
-                    .metadata
-                    .get("auth_id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(Arc::from)
-                    .or_else(|| executor.continuation(request, context)),
-                excluded: rejected.clone(),
-                session_id: session.session_id.clone(),
-                transport: request
-                    .metadata
-                    .get("transport")
-                    .and_then(Value::as_str)
-                    .map(Arc::from),
-            };
-            let now = Instant::now();
+            let providers: Vec<_> = selections
+                .iter()
+                .map(|selection| selection.provider.clone())
+                .collect();
+            let selection = selections
+                .into_iter()
+                .find(|selection| selection.provider.as_ref() == "codex")
+                .unwrap();
+            let now = tokio::time::Instant::now().into_std();
             let mut candidates = self.scheduler.observe_codex_continuity(
                 &selection,
                 ContinuityObservationOptions::default(),

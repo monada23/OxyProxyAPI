@@ -9,9 +9,11 @@ use axum::{
     response::Response,
     routing::post,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::BodyExt;
+use oxyproxy_api::plugin::{NativePlugin, TranslationHooks, adapters::PluginAdapter};
 use oxyproxy_api::{
     core::{
         CredentialSnapshot, ExecutionObservation, ExecutionRequest, RequestContext, ScopeSnapshot,
@@ -21,12 +23,112 @@ use oxyproxy_api::{
     transport::{Transport, TransportConfig},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    process::Command,
     sync::{Arc, Mutex},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+#[tokio::test]
+async fn native_normalizer_configuration_updates_drive_xai_thinking() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = r#"
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+typedef struct {void *ptr;size_t len;} buffer;
+typedef struct {uint32_t abi;void *ctx;int(*call)(void*,const char*,const uint8_t*,size_t,buffer*);void(*free_buffer)(void*,size_t);} host_api;
+typedef struct {uint32_t abi;int(*call)(const char*,const uint8_t*,size_t,buffer*);void(*free_buffer)(void*,size_t);void(*shutdown)(void);} plugin_api;
+static const host_api *host;
+static int reply(buffer*out,const char*s){out->len=strlen(s);out->ptr=malloc(out->len);memcpy(out->ptr,s,out->len);return 0;}
+static void release(void*p,size_t n){(void)n;free(p);}
+static void stop(void){}
+static int call(const char*method,const uint8_t*request,size_t len,buffer*out){
+ (void)request;(void)len;
+ if(!strcmp(method,"plugin.register"))return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"xai-normalizer\",\"version\":\"fixture\",\"author\":\"fixture\",\"githubrepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"request_normalizer\":true}}}");
+ if(!strcmp(method,"request.normalize"))return reply(out,"{\"ok\":true,\"result\":{\"Body\":\"NORMALIZED_BODY\"}}");
+ return reply(out,"{\"ok\":true,\"result\":null}");
+}
+int cliproxy_plugin_init(const host_api*api,plugin_api*out){host=api;out->abi=1;out->call=call;out->free_buffer=release;out->shutdown=stop;return 0;}
+"#;
+    for (normalized_input, expected) in [
+        (
+            json!([{"type":"message","role":"user","content":"hello"}]),
+            "medium",
+        ),
+        (
+            json!([{"type":"configuration_update","reasoning":{"effort":"high"}},{"type":"message","role":"user","content":"hello"}]),
+            "high",
+        ),
+    ] {
+        let normalized_body = json!({"reasoning":{"effort":"medium"},"input":normalized_input});
+        let source = source.replace(
+            "NORMALIZED_BODY",
+            &STANDARD.encode(normalized_body.to_string()),
+        );
+        let fixture = directory.path().join("xai_normalizer.c");
+        let library = directory.path().join(if cfg!(target_os = "macos") {
+            "xai_normalizer.dylib"
+        } else {
+            "xai_normalizer.so"
+        });
+        std::fs::write(&fixture, source).unwrap();
+        let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args(if cfg!(target_os = "macos") {
+                &["-dynamiclib", "-fPIC"][..]
+            } else {
+                &["-shared", "-fPIC"][..]
+            })
+            .arg(&fixture)
+            .arg("-o")
+            .arg(&library)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let native = NativePlugin::load(
+            "xai-normalizer",
+            &library,
+            Arc::new(|_, _, _| Ok(b"{}".to_vec())),
+        )
+        .unwrap();
+        let adapter = PluginAdapter::register(native, CancellationToken::new(), b"{}")
+            .await
+            .unwrap();
+        let mut ctx = (*context(None)).clone();
+        ctx.requested_model = "grok-4.5".into();
+        ctx.translation_hooks = Some(Arc::new(TranslationHooks::new(Arc::from([adapter]))));
+        let prepared = provider()
+            .prepare(
+                {
+                    let mut request = request(
+                        "openai-response",
+                        json!({
+                            "reasoning":{"effort":"medium"},
+                            "input":[
+                                {"type":"configuration_update","reasoning":{"effort":"low"}},
+                                {"type":"message","role":"user","content":"hello"}
+                            ]
+                        }),
+                        false,
+                    );
+                    request.model = "grok-4.5".into();
+                    request
+                },
+                credential(DEFAULT_API_BASE),
+                Arc::new(ctx),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(prepared.metadata["reasoning_effort"], expected);
+    }
+}
 fn provider() -> Arc<XaiProvider> {
     Arc::new(XaiProvider::new(
         Arc::new(Transport::new(TransportConfig::default()).unwrap()),
@@ -52,6 +154,9 @@ fn context(session: Option<&str>) -> Arc<RequestContext> {
         execution_session_id: session.map(Arc::from),
         parent_session_id: None,
         translation_hooks: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -209,6 +314,11 @@ async fn http_nonstream_and_stream_have_one_exact_primary_cost() {
         let observed = observer.take();
         assert!(observed.accepted && observed.terminal);
         assert!(observed.additional.is_empty());
+        assert!(observed.first_byte.is_some());
+        assert_eq!(
+            observed.primary_detail.as_ref().unwrap()["response_model"],
+            "grok-4.6"
+        );
         let detail = observed.primary_detail.unwrap();
         assert_eq!(detail["cost_in_usd_ticks"], 101);
         provider.update_config(Arc::new(json!({})));
@@ -377,7 +487,7 @@ async fn native_websocket_retains_connection_and_maps_reused_ids() {
     let (base, task) = server(router).await;
     let provider = provider();
     let mut auth = (*credential(&base)).clone();
-    auth.attributes.insert("websockets".into(), "true".into());
+    auth.metadata.insert("websockets".into(), json!("true"));
     let auth = Arc::new(auth);
     for previous in [None, Some("reused")] {
         let mut body = json!({"input":[{"type":"message","role":"user","content":"hello"}]});
@@ -403,7 +513,9 @@ async fn native_websocket_retains_connection_and_maps_reused_ids() {
         if previous.is_some() {
             assert!(output.contains("reused-xai-1"));
         }
-        assert!(observer.take().terminal);
+        let usage = observer.take();
+        assert!(usage.terminal && usage.first_byte.is_some());
+        assert_eq!(usage.primary_detail.unwrap()["response_model"], "grok-4.6");
     }
     let captured = captured.lock().unwrap();
     assert_eq!(captured.len(), 2);
@@ -535,6 +647,10 @@ async fn compaction_trigger_uses_compact_endpoint_with_six_events() {
         )
         .await
         .unwrap();
+    assert_eq!(
+        response.headers[http::header::CONTENT_TYPE],
+        "text/event-stream"
+    );
     let bytes = response.body.collect().await.unwrap().to_bytes();
     let output = String::from_utf8_lossy(&bytes);
     assert_eq!(output.matches("data: ").count(), 6);
@@ -652,6 +768,11 @@ async fn actual_go_warmup_compaction_and_followup_replay() {
             .execute(prepared, auth.clone(), ctx, CancellationToken::new())
             .await
             .unwrap();
+        assert_eq!(
+            response.metadata.get("upstream_websocket"),
+            Some(&json!(true)),
+            "turn {index}"
+        );
         let body = response.body.collect().await.unwrap().to_bytes();
         let expected: Vec<Value> = fixture["turns"][index]
             .as_array()
@@ -767,14 +888,14 @@ async fn actual_go_replay_is_caller_isolated_and_reuses_terminal_only() {
     for case in fixture["cases"].as_array().unwrap() {
         let mut req = request("openai-response", case["input"].clone(), false);
         req.metadata
-            .insert("api_key".into(), case["caller"].clone());
+            .insert("api_key".into(), json!("untrusted-request-key"));
+        let mut ctx = context(None);
+        Arc::get_mut(&mut ctx).unwrap().client_key_hash = case["caller"]
+            .as_str()
+            .filter(|caller| !caller.is_empty())
+            .map(|caller| Sha256::digest(caller.as_bytes()).into());
         let prepared = provider
-            .prepare(
-                req,
-                credential(&base),
-                context(None),
-                CancellationToken::new(),
-            )
+            .prepare(req, credential(&base), ctx, CancellationToken::new())
             .await
             .unwrap();
         let response = provider
@@ -1111,5 +1232,483 @@ async fn go_dispatcher_stream_edges() {
         );
         assert_eq!(failure, case["error"].as_str().unwrap(), "{}", case["name"]);
         server.abort();
+    }
+}
+
+#[tokio::test]
+async fn adjacent_json_and_multiline_sse_reach_responses_and_chat_consumers() {
+    for multiline in [false, true] {
+        let created =
+            json!({"type":"response.created","response":{"id":"r","model":"grok-served"}});
+        let delta = json!({"type":"response.output_text.delta","delta":"ok","response_id":"r","output_index":0,"content_index":0});
+        let mut terminal = completed("r");
+        terminal["response"]
+            .as_object_mut()
+            .unwrap()
+            .remove("model");
+        let terminal = terminal.to_string();
+        let terminal = if multiline {
+            terminal.replacen(",\"type\":", ",\ndata: \"type\":", 1)
+        } else {
+            terminal
+        };
+        let wire = format!("data: {created}\ndata: {delta}\ndata: {terminal}\n\n");
+        let router = Router::new().route(
+            "/v1/responses",
+            post(move || {
+                let wire = wire.clone();
+                async move {
+                    let bytes = Bytes::from(wire);
+                    let split = bytes.len() / 2;
+                    Response::builder()
+                        .header(http::header::CONTENT_TYPE, "text/event-stream")
+                        .body(Body::from_stream(futures_util::stream::iter([
+                            Ok::<_, std::io::Error>(bytes.slice(..split)),
+                            Ok(bytes.slice(split..)),
+                        ])))
+                        .unwrap()
+                }
+            }),
+        );
+        let (base, task) = server(router).await;
+        let provider = provider();
+        for format in ["openai-response", "openai"] {
+            for stream in [false, true] {
+                let input = if format == "openai" {
+                    json!({"messages":[{"role":"user","content":"hello"}]})
+                } else {
+                    json!({"input":"hello"})
+                };
+                let observer = ExecutionObservation::default();
+                let mut prepared = provider
+                    .prepare(
+                        request(format, input, stream),
+                        credential(&base),
+                        context(None),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                prepared.observation = Some(observer.clone());
+                let response = provider
+                    .execute(
+                        prepared,
+                        credential(&base),
+                        context(None),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                let bytes = response.body.collect().await.unwrap().to_bytes();
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains("ok"),
+                    "{format} stream={stream} multiline={multiline}"
+                );
+                if !stream {
+                    serde_json::from_slice::<Value>(&bytes).unwrap();
+                }
+                let observed = observer.take();
+                assert!(observed.accepted && observed.terminal && observed.first_byte.is_some());
+                let detail = observed.primary_detail.unwrap();
+                assert_eq!(detail["cost_in_usd_ticks"], 101);
+                assert_eq!(detail["response_model"], "grok-served");
+            }
+        }
+        task.abort();
+    }
+}
+
+#[tokio::test]
+async fn first_sse_rejection_keeps_bootstrap_replay_permission_and_terminal_observation() {
+    use oxyproxy_api::core::{ReplayDisposition, stream_preparation::AttemptStreamPreparation};
+
+    for event in [
+        json!({"type":"error","status":429,"error":{"code":"rate_limit_exceeded","message":"busy"}}),
+        json!({"type":"response.failed","response":{"error":{"type":"rate_limit_error","message":"busy"}}}),
+    ] {
+        let router = Router::new().route(
+            "/v1/responses",
+            post(move || {
+                let event = event.clone();
+                async move {
+                    (
+                        [(http::header::CONTENT_TYPE, "text/event-stream")],
+                        format!("data: {event}\n\n"),
+                    )
+                }
+            }),
+        );
+        let (base, task) = server(router).await;
+        let provider = provider();
+        for stream in [false, true] {
+            let observer = ExecutionObservation::default();
+            let mut prepared = provider
+                .prepare(
+                    request("openai-response", json!({"input":"hello"}), stream),
+                    credential(&base),
+                    context(None),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            prepared.observation = Some(observer.clone());
+            let response = provider
+                .execute(
+                    prepared,
+                    credential(&base),
+                    context(None),
+                    CancellationToken::new(),
+                )
+                .await;
+            let error = if stream {
+                AttemptStreamPreparation::untracked(response.unwrap())
+                    .bootstrap()
+                    .await
+                    .err()
+                    .unwrap()
+                    .error
+            } else {
+                response.err().unwrap()
+            };
+            assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
+            assert!(error.accepted && !error.stream_truncated && !error.request_scoped);
+            assert_eq!(error.replay, ReplayDisposition::StructuredRejection);
+            let observed = observer.take();
+            assert!(observed.accepted && observed.terminal && observed.first_byte.is_some());
+        }
+        task.abort();
+    }
+}
+
+#[tokio::test]
+async fn trigger_compaction_is_stream_only_and_explicit_compact_remains_json() {
+    let router = Router::new()
+        .route("/v1/responses", post(|| async {
+            ([(http::header::CONTENT_TYPE, "text/event-stream")], format!("data: {}\n\n", completed("r")))
+        }))
+        .route("/v1/responses/compact", post(|| async {
+            axum::Json(json!({"id":"cmp_fixed","output":[{"type":"compaction","encrypted_content":"opaque"}]}))
+        }));
+    let (base, task) = server(router).await;
+    let provider = provider();
+    for (stream, explicit, compact) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let mut req = request(
+            "openai-response",
+            json!({"input":[{"type":"compaction_trigger"}]}),
+            stream,
+        );
+        if explicit {
+            req.path = "/v1/responses/compact".into();
+        }
+        let prepared = provider
+            .prepare(
+                req,
+                credential(&base),
+                context(None),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            prepared.request.url.path(),
+            if compact {
+                "/v1/responses/compact"
+            } else {
+                "/v1/responses"
+            }
+        );
+        let response = provider
+            .execute(
+                prepared,
+                credential(&base),
+                context(None),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let bytes = response.body.collect().await.unwrap().to_bytes();
+        if stream {
+            assert_eq!(sse_values(&bytes).len(), 6);
+        } else {
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["id"], if explicit { "cmp_fixed" } else { "r" });
+        }
+    }
+    let mut req = request(
+        "openai-response",
+        json!({"input":[{"type":"compaction_trigger"}]}),
+        true,
+    );
+    req.path = "/v1/responses/compact".into();
+    let error = provider
+        .prepare(
+            req,
+            credential(&base),
+            context(None),
+            CancellationToken::new(),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    task.abort();
+}
+
+#[tokio::test]
+async fn final_payload_override_drives_reasoning_effort_usage_metadata() {
+    let provider = provider();
+    provider.update_config(Arc::new(json!({"payload":{"override":[{"models":[{"name":"*"}],"params":{"reasoning.effort":"low","service_tier":"priority"}}]}})));
+    let mut req = request(
+        "openai-response",
+        json!({"input":"hello","reasoning":{"effort":"high"}}),
+        false,
+    );
+    req.metadata
+        .insert("reasoning_effort".into(), json!("stale"));
+    let prepared = provider
+        .prepare(
+            req,
+            credential(DEFAULT_API_BASE),
+            context(None),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&prepared.translated_payload).unwrap();
+    assert_eq!(body["reasoning"]["effort"], "low");
+    assert_eq!(prepared.metadata["reasoning_effort"], "low");
+    assert_eq!(prepared.service_tier.as_ref(), "priority");
+}
+
+#[tokio::test]
+async fn home_websocket_string_metadata_respects_attribute_precedence() {
+    let provider = provider();
+    for (metadata, attribute, websocket) in [
+        ("true", None, true),
+        ("false", None, false),
+        ("true", Some("false"), false),
+        ("false", Some("true"), true),
+    ] {
+        let mut auth = (*credential(DEFAULT_API_BASE)).clone();
+        auth.metadata.insert("websockets".into(), json!(metadata));
+        if let Some(attribute) = attribute {
+            auth.attributes
+                .insert("websockets".into(), attribute.into());
+        }
+        let mut req = request("openai-response", json!({"input":"hello"}), true);
+        req.metadata
+            .insert("downstream_websocket".into(), json!(true));
+        let prepared = provider
+            .prepare(req, Arc::new(auth), context(None), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            prepared.request.url.scheme(),
+            if websocket { "wss" } else { "https" }
+        );
+    }
+}
+
+#[tokio::test]
+async fn model_support_errors_fall_back_but_invalid_input_stops_before_second_credential() {
+    use oxyproxy_api::{
+        config::Config,
+        core::coordinator::Coordinator,
+        providers::ProviderExecutor,
+        registry::{ModelInfo, ModelRegistry},
+        runtime::RuntimeTasks,
+        scheduler::{Scheduler, SchedulerConfig, Strategy},
+    };
+
+    for status in [StatusCode::BAD_REQUEST, StatusCode::UNPROCESSABLE_ENTITY] {
+        for (code, fallback) in [("model_not_supported", true), ("invalid_input", false)] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let captured = calls.clone();
+            let router = Router::new().route(
+                "/v1/responses",
+                post(move |headers: HeaderMap| {
+                    let captured = captured.clone();
+                    async move {
+                        let key = headers[http::header::AUTHORIZATION]
+                            .to_str()
+                            .unwrap()
+                            .to_owned();
+                        captured.lock().unwrap().push(key.clone());
+                        if key == "Bearer a" {
+                            Response::builder()
+                                .status(status)
+                                .header(http::header::CONTENT_TYPE, "application/json")
+                                .body(Body::from(
+                                    json!({"error":{"code":code,"message":code}}).to_string(),
+                                ))
+                                .unwrap()
+                        } else {
+                            Response::builder()
+                                .header(http::header::CONTENT_TYPE, "text/event-stream")
+                                .body(Body::from(format!("data: {}\n\n", completed("fallback"))))
+                                .unwrap()
+                        }
+                    }
+                }),
+            );
+            let (base, task) = server(router).await;
+            let scheduler = Arc::new(Scheduler::new(SchedulerConfig {
+                strategy: Strategy::FillFirst,
+                ..Default::default()
+            }));
+            let registry = Arc::new(ModelRegistry::default());
+            for id in ["a", "b"] {
+                let mut auth = (*credential(&base)).clone();
+                auth.id = id.into();
+                auth.status = "active".into();
+                auth.capacity = 1;
+                auth.models = Arc::from([Arc::from("grok-4.6")]);
+                auth.attributes.insert("api_key".into(), id.into());
+                registry.register(
+                    auth.id.clone(),
+                    auth.provider.clone(),
+                    Arc::from([Arc::new(ModelInfo {
+                        id: "grok-4.6".into(),
+                        ..Default::default()
+                    })]),
+                );
+                scheduler.register(Arc::new(auth)).unwrap();
+            }
+            let coordinator = Coordinator::new(
+                Arc::new(Config::parse_yaml(b"port: 0\n").unwrap()),
+                scheduler.clone(),
+                registry,
+                Arc::new(RuntimeTasks::default()),
+            );
+            coordinator.register_executor(
+                "xai".into(),
+                Arc::new(ProviderExecutor::Xai(Arc::new(XaiProvider::new(
+                    Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+                    Arc::new(json!({})),
+                    Arc::new(Catalogs::embedded().unwrap()),
+                    None,
+                )))),
+            );
+            let result = coordinator
+                .execute(
+                    request("openai-response", json!({"input":"hello"}), false),
+                    context(None),
+                    CancellationToken::new(),
+                )
+                .await;
+            if fallback {
+                let body = result.unwrap().body.collect().await.unwrap().to_bytes();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap()["id"],
+                    "fallback"
+                );
+                assert_eq!(*calls.lock().unwrap(), ["Bearer a", "Bearer b"]);
+                assert!(
+                    scheduler
+                        .cooldown_state(std::time::Instant::now(), chrono::Utc::now())
+                        .iter()
+                        .any(|record| record["auth_id"] == "a" && record["model"] == "grok-4.6")
+                );
+            } else {
+                let error = result.err().unwrap();
+                assert_eq!(error.status, status);
+                assert!(error.request_scoped);
+                assert_eq!(*calls.lock().unwrap(), ["Bearer a"]);
+                assert!(
+                    scheduler
+                        .cooldown_state(std::time::Instant::now(), chrono::Utc::now())
+                        .is_empty()
+                );
+            }
+            task.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn rejection_after_generation_started_does_not_grant_replay_permission() {
+    use oxyproxy_api::core::ReplayDisposition;
+
+    let router = Router::new().route("/v1/responses", post(|| async {
+        ([(http::header::CONTENT_TYPE, "text/event-stream")],
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\ndata: {\"type\":\"error\",\"status\":429,\"error\":{\"code\":\"rate_limit_exceeded\"}}\n\n")
+    }));
+    let (base, task) = server(router).await;
+    let provider = provider();
+    let observer = ExecutionObservation::default();
+    let mut prepared = provider
+        .prepare(
+            request("openai-response", json!({"input":"hello"}), false),
+            credential(&base),
+            context(None),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    prepared.observation = Some(observer.clone());
+    let error = provider
+        .execute(
+            prepared,
+            credential(&base),
+            context(None),
+            CancellationToken::new(),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert!(error.accepted);
+    assert_ne!(error.replay, ReplayDisposition::StructuredRejection);
+    assert!(observer.take().terminal);
+    task.abort();
+}
+
+#[tokio::test]
+async fn upstream_model_observation_rejects_nonstring_and_oversized_names() {
+    for model in [json!(123), json!("x".repeat(129))] {
+        let mut terminal = completed("r");
+        terminal["response"]["model"] = model;
+        let router = Router::new().route(
+            "/v1/responses",
+            post(move || {
+                let terminal = terminal.clone();
+                async move {
+                    (
+                        [(http::header::CONTENT_TYPE, "text/event-stream")],
+                        format!("data: {terminal}\n\n"),
+                    )
+                }
+            }),
+        );
+        let (base, task) = server(router).await;
+        let provider = provider();
+        let observer = ExecutionObservation::default();
+        let mut prepared = provider
+            .prepare(
+                request("openai-response", json!({"input":"hello"}), false),
+                credential(&base),
+                context(None),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        prepared.observation = Some(observer.clone());
+        let response = provider
+            .execute(
+                prepared,
+                credential(&base),
+                context(None),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let _ = response.body.collect().await.unwrap();
+        let detail = observer.take().primary_detail.unwrap();
+        assert!(detail.get("response_model").is_none());
+        assert_eq!(detail["cost_in_usd_ticks"], 101);
+        task.abort();
     }
 }

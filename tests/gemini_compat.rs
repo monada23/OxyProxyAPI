@@ -30,6 +30,9 @@ fn context(source: &str, target: &str) -> RequestContext {
         client_metadata: Default::default(),
         caller_scope: "fixture".into(),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
         scope: ScopeSnapshot::default(),
         requested_model: MODEL.into(),
@@ -268,6 +271,107 @@ fn registered_requests_responses_streams_and_counts_match_pinned_go() {
 }
 
 #[test]
+fn responses_creation_time_uses_provider_time_and_stays_stable_across_stream_frames() {
+    for target in ["gemini", "antigravity"] {
+        for source in ["openai-response", "openai-responses", "codex"] {
+            for timestamp in [Some("2024-01-01T00:00:00Z"), None] {
+                let ctx = context(source, target);
+                let request = bytes(&json!({"model":MODEL,"input":"hello"}));
+                let mut root = json!({"responseId":"time-proof","candidates":[{"content":{"parts":[{"text":"hello"}]}}]});
+                if let Some(timestamp) = timestamp {
+                    root["createTime"] = json!(timestamp);
+                }
+                let wrap = |root: &Value| {
+                    bytes(&if target == "antigravity" {
+                        json!({"response":root})
+                    } else {
+                        root.clone()
+                    })
+                };
+                let before = chrono::Utc::now().timestamp();
+                let nonstream = if target == "gemini" {
+                    gemini::translate_nonstream(
+                        source,
+                        MODEL,
+                        request.clone(),
+                        request.clone(),
+                        wrap(&root),
+                        &ctx,
+                        None,
+                    )
+                } else {
+                    antigravity::translate_nonstream(
+                        source,
+                        MODEL,
+                        request.clone(),
+                        request.clone(),
+                        wrap(&root),
+                        &ctx,
+                        None,
+                    )
+                }
+                .unwrap();
+                let value: Value = serde_json::from_slice(&nonstream).unwrap();
+                let created = value["created_at"].as_i64().unwrap();
+                if timestamp.is_some() {
+                    assert_eq!(created, 1704067200);
+                } else {
+                    assert!((before..=chrono::Utc::now().timestamp()).contains(&created));
+                }
+                let mut gemini_state = gemini::ResponseState::new(source, MODEL);
+                let mut antigravity_state = antigravity::ResponseState::new(source, MODEL);
+                let mut output = Vec::new();
+                for frame in 0..2 {
+                    if frame == 1 {
+                        root["createTime"] = json!("2025-01-01T00:00:00Z");
+                        root["candidates"][0]["finishReason"] = json!("STOP");
+                        root["usageMetadata"] = json!({"promptTokenCount":1,"candidatesTokenCount":2,"totalTokenCount":3});
+                    }
+                    output.extend(
+                        if target == "gemini" {
+                            gemini::translate_response(
+                                source,
+                                MODEL,
+                                request.clone(),
+                                request.clone(),
+                                wrap(&root),
+                                &mut gemini_state,
+                                &ctx,
+                                None,
+                            )
+                        } else {
+                            antigravity::translate_response(
+                                source,
+                                MODEL,
+                                request.clone(),
+                                request.clone(),
+                                wrap(&root),
+                                &mut antigravity_state,
+                                &ctx,
+                                None,
+                            )
+                        }
+                        .unwrap(),
+                    );
+                }
+                let timestamps: Vec<_> = events(output)
+                    .into_iter()
+                    .filter_map(|(_, event)| event["response"]["created_at"].as_i64())
+                    .collect();
+                assert!(timestamps.len() >= 3);
+                let initial = timestamps[0];
+                if timestamp.is_some() {
+                    assert_eq!(initial, 1704067200);
+                } else {
+                    assert!((before..=chrono::Utc::now().timestamp()).contains(&initial));
+                }
+                assert!(timestamps.iter().all(|time| *time == initial));
+            }
+        }
+    }
+}
+
+#[test]
 fn interactions_responses_created_model_uses_request_precedence_only() {
     let cases = [
         (r#"{"model":"alias"}"#, r#"{"model":"translated"}"#, "alias"),
@@ -394,6 +498,9 @@ async fn start_peer(stream: bool, error: bool) -> (String, Peer, tokio::task::Jo
         stream,
         error,
     };
+    start_response_peer(state).await
+}
+async fn start_response_peer(state: Peer) -> (String, Peer, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let router = Router::new()
@@ -546,7 +653,63 @@ async fn fragmented_stream_observes_raw_usage_and_terminal_without_collecting() 
 }
 
 #[tokio::test]
-async fn upstream_error_retains_explicit_zero_retry_after_and_body() {
+async fn streamed_token_snapshots_retain_modality_and_tier_observations() {
+    for final_image_count in [None, Some(0)] {
+        let mut last = json!({"candidates":[{"content":{"parts":[{"text":"done"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}});
+        if let Some(count) = final_image_count {
+            last["usageMetadata"]["promptTokensDetails"] =
+                json!([{"modality":"IMAGE","tokenCount":count}]);
+        }
+        let (base, _, server) = start_response_peer(Peer {
+            calls: Default::default(),
+            response: json!([
+                {"candidates":[{"content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":1,"totalTokenCount":11,"trafficType":"ON_DEMAND","promptTokensDetails":[{"modality":"IMAGE","tokenCount":10}]}},
+                last
+            ]),
+            stream: true,
+            error: false,
+        }).await;
+        let credential = Arc::new(CredentialSnapshot {
+            provider: "gemini".into(),
+            attributes: BTreeMap::from([("base_url".into(), base)]),
+            ..Default::default()
+        });
+        let provider = provider();
+        let ctx = Arc::new(context("gemini", "gemini"));
+        let mut prepared = provider
+            .prepare(
+                request(
+                    "gemini",
+                    json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}]}),
+                    true,
+                    "generate",
+                ),
+                credential.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let observation = ExecutionObservation::default();
+        prepared.observation = Some(observation.clone());
+        let response = provider
+            .execute(prepared, credential, ctx, CancellationToken::new())
+            .await
+            .unwrap();
+        to_bytes(response.body, 1024 * 1024).await.unwrap();
+        let detail = observation.take().primary_detail.unwrap();
+        assert_eq!(detail["total_tokens"], 12);
+        assert_eq!(
+            detail["image_input_tokens"],
+            final_image_count.unwrap_or(10)
+        );
+        assert_eq!(detail["upstream_service_tier"], "ON_DEMAND");
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn upstream_error_ignores_explicit_zero_retry_after_and_retains_body() {
     let (base, _state, task) = start_peer(false, true).await;
     let provider = provider();
     let credential = Arc::new(CredentialSnapshot {
@@ -578,7 +741,7 @@ async fn upstream_error_retains_explicit_zero_retry_after_and_body() {
         Err(error) => error,
     };
     assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(error.retry_after, Some(std::time::Duration::ZERO));
+    assert_eq!(error.retry_after, None);
     assert_eq!(
         error.body,
         Bytes::from_static(b"{\"error\":{\"message\":\"quota\"}}")
@@ -687,7 +850,7 @@ async fn antigravity_native_generation_and_count_match_go() {
 
 #[tokio::test]
 async fn aistudio_real_websocket_relay_generation_count_and_stream() {
-    use futures_util::{SinkExt, StreamExt};
+    use futures_util::StreamExt;
     use oxyproxy_api::{
         runtime::wsrelay::{Manager, Options},
         transport::{
@@ -1361,4 +1524,745 @@ async fn vertex_native_stream_consumers_match_pinned_tool_events() {
         assert_eq!(state.calls.lock().await.len(), 2);
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn gemini_semantic_failures_preserve_usage_without_emitting_shell_success() {
+    use futures_util::StreamExt;
+    let usage = json!({"promptTokenCount":3,"totalTokenCount":3});
+    for source in ["gemini", "openai", "claude"] {
+        for streaming in [false, true] {
+            for (upstream, message) in [
+                (
+                    json!({"promptFeedback":{"blockReason":"SAFETY","blockReasonMessage":"blocked"},"usageMetadata":usage}),
+                    "upstream blocked the prompt: SAFETY - blocked",
+                ),
+                (
+                    json!({"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"MALFORMED_FUNCTION_CALL"}],"usageMetadata":usage}),
+                    if source == "claude" {
+                        "Gemini response finished with MALFORMED_FUNCTION_CALL"
+                    } else {
+                        "upstream returned zero output with finishReason MALFORMED_FUNCTION_CALL"
+                    },
+                ),
+            ] {
+                let response = if streaming {
+                    json!([{"candidates":[{"content":{"role":"model","parts":[]}}]},upstream])
+                } else {
+                    upstream
+                };
+                let (base, _, server) = start_response_peer(Peer {
+                    calls: Default::default(),
+                    response,
+                    stream: streaming,
+                    error: false,
+                })
+                .await;
+                let credential = Arc::new(CredentialSnapshot {
+                    provider: "gemini".into(),
+                    attributes: BTreeMap::from([("base_url".into(), base)]),
+                    ..Default::default()
+                });
+                let provider = provider();
+                let ctx = Arc::new(context("gemini", "gemini"));
+                let mut req = request(
+                    "gemini",
+                    json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}]}),
+                    streaming,
+                    "generate",
+                );
+                req.response_format = source.into();
+                let mut prepared = provider
+                    .prepare(
+                        req,
+                        credential.clone(),
+                        ctx.clone(),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                let observation = ExecutionObservation::default();
+                prepared.observation = Some(observation.clone());
+                let result = provider
+                    .execute(prepared, credential, ctx, CancellationToken::new())
+                    .await;
+                if streaming {
+                    let mut body = result.unwrap().body.into_data_stream();
+                    let error = body
+                        .next()
+                        .await
+                        .expect("semantic failure")
+                        .expect_err("no role-only success frame");
+                    assert!(error.to_string().contains(message), "{source}: {error}");
+                    assert!(body.next().await.is_none());
+                } else {
+                    let error = match result {
+                        Ok(_) => panic!("semantic error returned success"),
+                        Err(error) => error,
+                    };
+                    assert_eq!(error.status, StatusCode::BAD_GATEWAY);
+                    assert!(!error.request_scoped);
+                    assert!(error.message.contains(message));
+                }
+                let observed = observation.take();
+                assert_eq!(observed.primary_detail.unwrap()["input_tokens"], 3);
+                assert!(!observed.terminal);
+                server.abort();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn gemini_stream_zero_output_waits_for_trailing_usage_and_rejects_shell_eof() {
+    use futures_util::StreamExt;
+    for frames in [
+        json!([{"candidates":[{"content":{"role":"model","parts":[]}}]}]),
+        json!([{"candidates":[{"finishReason":"MALFORMED_RESPONSE"}]},{"usageMetadata":{"promptTokenCount":7,"totalTokenCount":7}}]),
+    ] {
+        let trailing_usage = frames.as_array().unwrap().len() == 2;
+        let (base, _, server) = start_response_peer(Peer {
+            calls: Default::default(),
+            response: frames,
+            stream: true,
+            error: false,
+        })
+        .await;
+        let credential = Arc::new(CredentialSnapshot {
+            provider: "gemini".into(),
+            attributes: BTreeMap::from([("base_url".into(), base)]),
+            ..Default::default()
+        });
+        let provider = provider();
+        let ctx = Arc::new(context("gemini", "gemini"));
+        let mut prepared = provider
+            .prepare(
+                request(
+                    "gemini",
+                    json!({"contents":[{"parts":[{"text":"hello"}]}]}),
+                    true,
+                    "generate",
+                ),
+                credential.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let observation = ExecutionObservation::default();
+        prepared.observation = Some(observation.clone());
+        let response = provider
+            .execute(prepared, credential, ctx, CancellationToken::new())
+            .await
+            .unwrap();
+        let mut body = response.body.into_data_stream();
+        let error = body
+            .next()
+            .await
+            .unwrap()
+            .expect_err("shell-only stream must not succeed");
+        assert!(error.to_string().contains(if trailing_usage {
+            "MALFORMED_RESPONSE"
+        } else {
+            "zero output"
+        }));
+        if trailing_usage {
+            assert_eq!(
+                observation.take().primary_detail.unwrap()["input_tokens"],
+                7
+            );
+        }
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn gemini_visible_tool_media_grounding_and_thought_postcommit_semantics() {
+    use futures_util::StreamExt;
+    let visible = [
+        json!({"text":"answer"}),
+        json!({"functionCall":{"name":"run","args":{}}}),
+        json!({"function_call":{"partial_args":[{}]}}),
+        json!({"inlineData":{"data":"AA=="}}),
+        json!({"file_data":{"file_uri":"gs://image"}}),
+        json!({"executable_code":{"code":"print(1)"}}),
+        json!({"codeExecutionResult":{"outcome":"OK"}}),
+        json!({"audioTranscription":{"text":"voice"}}),
+    ];
+    for parts in visible
+        .into_iter()
+        .map(|part| json!([part]))
+        .chain(std::iter::once(json!([])))
+    {
+        let mut candidate =
+            json!({"content":{"parts":parts},"finishReason":"UNEXPECTED_TOOL_CALL"});
+        if parts.as_array().unwrap().is_empty() {
+            candidate["groundingMetadata"] =
+                json!({"groundingChunks":[{"web":{"uri":"https://example.test"}}]});
+        }
+        for streaming in [false, true] {
+            let response = json!({"candidates":[candidate],"usageMetadata":{"promptTokenCount":1,"totalTokenCount":1}});
+            let (base, _, server) = start_response_peer(Peer {
+                calls: Default::default(),
+                response,
+                stream: streaming,
+                error: false,
+            })
+            .await;
+            let credential = Arc::new(CredentialSnapshot {
+                provider: "gemini".into(),
+                attributes: BTreeMap::from([("base_url".into(), base)]),
+                ..Default::default()
+            });
+            let provider = provider();
+            let ctx = Arc::new(context("gemini", "gemini"));
+            let prepared = provider
+                .prepare(
+                    request("gemini", json!({"contents":[]}), streaming, "generate"),
+                    credential.clone(),
+                    ctx.clone(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let response = provider
+                .execute(prepared, credential, ctx, CancellationToken::new())
+                .await
+                .unwrap();
+            to_bytes(response.body, 1024 * 1024).await.unwrap();
+            server.abort();
+        }
+    }
+    let response = json!([
+        {"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking"}]}}]},
+        {"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}],"usageMetadata":{"promptTokenCount":2,"totalTokenCount":2}}
+    ]);
+    let (base, _, server) = start_response_peer(Peer {
+        calls: Default::default(),
+        response,
+        stream: true,
+        error: false,
+    })
+    .await;
+    let credential = Arc::new(CredentialSnapshot {
+        provider: "gemini".into(),
+        attributes: BTreeMap::from([("base_url".into(), base)]),
+        ..Default::default()
+    });
+    let provider = provider();
+    let ctx = Arc::new(context("gemini", "gemini"));
+    let mut req = request("gemini", json!({"contents":[]}), true, "generate");
+    req.response_format = "claude".into();
+    let prepared = provider
+        .prepare(
+            req,
+            credential.clone(),
+            ctx.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let response = provider
+        .execute(prepared, credential, ctx, CancellationToken::new())
+        .await
+        .unwrap();
+    let mut body = response.body.into_data_stream();
+    let mut wire = Vec::new();
+    let mut failed = false;
+    while let Some(chunk) = body.next().await {
+        match chunk {
+            Ok(chunk) => wire.extend_from_slice(&chunk),
+            Err(_) => {
+                failed = true;
+                break;
+            }
+        }
+    }
+    assert!(failed);
+    let wire = String::from_utf8(wire).unwrap();
+    assert!(wire.contains("thinking"));
+    assert!(wire.contains("event: error\ndata:"));
+    assert!(!wire.contains("event: message_stop"));
+    server.abort();
+}
+
+#[tokio::test]
+async fn gemini_incremental_artifacts_and_frozen_image_config_survive_trailing_tokens() {
+    let response = json!([
+        {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}},{"functionCall":{"id":"tool-1","name":"run","args":{}}}]}}]},
+        {"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"BB=="}},{"functionCall":{"id":"tool-1","name":"run","args":{}}},{"executableCode":{"code":"1+1"}}]},"groundingMetadata":{"webSearchQueries":["one","two"]}}]},
+        {"candidates":[{"index":1,"content":{"parts":[{"functionCall":{"id":"partial","name":"run","partialArgs":[],"willContinue":true}}]}}]},
+        {"candidates":[{"index":1,"content":{"parts":[{"functionCall":{"id":"partial","partialArgs":[],"willContinue":false}}]},"groundingMetadata":{"webSearchQueries":["one","two"]}}]},
+        {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":4,"totalTokenCount":13}}
+    ]);
+    for streaming in [true, false] {
+        let response = if streaming {
+            response.clone()
+        } else {
+            json!({"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9,"totalTokenCount":9}})
+        };
+        let (base, _, server) = start_response_peer(Peer {
+            calls: Default::default(),
+            response,
+            stream: streaming,
+            error: false,
+        })
+        .await;
+        let credential = Arc::new(CredentialSnapshot {
+            provider: "gemini".into(),
+            attributes: BTreeMap::from([("base_url".into(), base)]),
+            ..Default::default()
+        });
+        let provider = GeminiProvider::new(
+            Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+            Arc::new(
+                json!({"payload":{"override":[{"models":[{"name":"*"}],"params":{"generationConfig.imageConfig.imageSize":"2K","generationConfig.imageConfig.aspectRatio":"16:9"}}]}}),
+            ),
+            Arc::new(Catalogs::embedded().unwrap()),
+            None,
+        );
+        let ctx = Arc::new(context("gemini", "gemini"));
+        let mut prepared = provider
+            .prepare(
+                request(
+                    "gemini",
+                    json!({"contents":[],"generationConfig":{"imageConfig":{"imageSize":"1K"}}}),
+                    streaming,
+                    "generate",
+                ),
+                credential.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let observation = ExecutionObservation::default();
+        prepared.observation = Some(observation.clone());
+        let response = provider
+            .execute(prepared, credential, ctx, CancellationToken::new())
+            .await
+            .unwrap();
+        to_bytes(response.body, 1024 * 1024).await.unwrap();
+        let detail = observation.take().primary_detail.unwrap();
+        assert_eq!(detail["input_tokens"], 9);
+        assert_eq!(detail["image_count"], if streaming { 2 } else { 1 });
+        assert_eq!(detail["image_details"], json!({"mime_type":"image/png"}));
+        assert_eq!(
+            detail["requested_image_details"],
+            json!({"image_size":"2K","aspect_ratio":"16:9"})
+        );
+        if streaming {
+            assert_eq!(detail["tool_usage_details"]["tool_calls_requested"], 2);
+            assert_eq!(detail["tool_usage_details"]["code_execution_calls"], 1);
+            assert_eq!(detail["tool_usage_details"]["web_search_queries"], 2);
+        }
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn gemini_vertex_compact_rejects_before_credentials_and_network() {
+    let (base, peer, server) = start_peer(false, false).await;
+    for provider_name in ["gemini", "vertex"] {
+        for openapi in [false, true] {
+            for stream in [false, true] {
+                let provider = provider();
+                let credential = Arc::new(CredentialSnapshot {
+                    provider: provider_name.into(),
+                    attributes: BTreeMap::from([
+                        ("base_url".into(), base.clone()),
+                        ("openapi".into(), openapi.to_string()),
+                    ]),
+                    ..Default::default()
+                });
+                let mut req = request(
+                    "openai-response",
+                    json!({"input":"hello"}),
+                    stream,
+                    "generate",
+                );
+                req.metadata
+                    .insert("alt".into(), json!("responses/compact"));
+                let result = provider
+                    .prepare(
+                        req,
+                        credential,
+                        Arc::new(context("openai-response", "gemini")),
+                        CancellationToken::new(),
+                    )
+                    .await;
+                let error = match result {
+                    Ok(_) => panic!("compact succeeded"),
+                    Err(error) => error,
+                };
+                assert_eq!(error.status, StatusCode::NOT_IMPLEMENTED);
+                assert_eq!(error.message.as_ref(), "/responses/compact not supported");
+            }
+        }
+    }
+    assert!(peer.calls.lock().await.is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn vertex_openapi_uses_full_preparation_hooks_thinking_payload_and_local_counting() {
+    use oxyproxy_api::plugin::{NativePlugin, TranslationHooks, adapters::PluginAdapter};
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path().join(if cfg!(target_os = "macos") {
+        "hooks.dylib"
+    } else if cfg!(windows) {
+        "hooks.dll"
+    } else {
+        "hooks.so"
+    });
+    let compiled =
+        std::process::Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args(if cfg!(target_os = "macos") {
+                &["-dynamiclib", "-fPIC"][..]
+            } else {
+                &["-shared", "-fPIC"][..]
+            })
+            .arg("tests/fixtures/compat/openai/native_hooks.c")
+            .arg("-o")
+            .arg(&library)
+            .output()
+            .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let records = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+    let observed = records.clone();
+    let plugin = NativePlugin::load(
+        "vertex-hooks",
+        &library,
+        Arc::new(move |_, method, body| {
+            observed
+                .lock()
+                .unwrap()
+                .push((method.to_owned(), serde_json::from_slice(body).unwrap()));
+            Ok(b"{}".to_vec())
+        }),
+    )
+    .unwrap();
+    let adapter = PluginAdapter::register(plugin, CancellationToken::new(), b"{}")
+        .await
+        .unwrap();
+    for streaming in [false, true] {
+        let upstream = if streaming {
+            json!([{"id":"chat-1","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":null}]},{"id":"chat-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}])
+        } else {
+            json!({"id":"chat-1","choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]})
+        };
+        let (base, peer, server) = start_response_peer(Peer {
+            calls: Default::default(),
+            response: upstream,
+            stream: streaming,
+            error: false,
+        })
+        .await;
+        let credential = Arc::new(CredentialSnapshot {
+            provider: "vertex".into(),
+            attributes: BTreeMap::from([
+                ("base_url".into(), base),
+                ("api_key".into(), "local-key".into()),
+                ("openapi".into(), "true".into()),
+            ]),
+            ..Default::default()
+        });
+        let provider = GeminiProvider::new(
+            Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+            Arc::new(
+                json!({"payload":{"override":[{"models":[{"name":"*"}],"params":{"temperature":0.2}}]}}),
+            ),
+            Arc::new(Catalogs::embedded().unwrap()),
+            None,
+        );
+        let mut ctx = context("openai", "openai");
+        ctx.translation_hooks = Some(Arc::new(TranslationHooks::new(Arc::from(
+            [adapter.clone()],
+        ))));
+        let ctx = Arc::new(ctx);
+        let mut req = request(
+            "openai",
+            json!({"model":"thirdparty/model(high)","messages":[{"role":"user","content":"hello"}],"temperature":0.9,"max_completion_tokens":17}),
+            streaming,
+            "generate",
+        );
+        req.model = "thirdparty/model(high)".into();
+        let prepared = provider
+            .prepare(
+                req,
+                credential.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&prepared.translated_payload).unwrap();
+        assert_eq!(body["temperature"], 0.2);
+        assert_eq!(body["reasoning_effort"], "high");
+        assert_eq!(body["max_tokens"], 17);
+        assert!(body.get("max_completion_tokens").is_none());
+        assert_eq!(body["model"], "thirdparty/model");
+        let response = provider
+            .execute(prepared, credential, ctx.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        to_bytes(response.body, 1024 * 1024).await.unwrap();
+        assert_eq!(peer.calls.lock().await.len(), 1);
+        assert!(
+            peer.calls.lock().await[0]["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("/endpoints/openapi/chat/completions")
+        );
+        // Missing token, project and service account must not prevent local OpenAPI counting.
+        let credential = Arc::new(CredentialSnapshot {
+            provider: "vertex".into(),
+            attributes: BTreeMap::from([("openapi".into(), "true".into())]),
+            ..Default::default()
+        });
+        let mut req = request(
+            "openai",
+            json!({"messages":[{"role":"user","content":"hello"}]}),
+            false,
+            "count_tokens",
+        );
+        req.model = "thirdparty/model(high)".into();
+        let prepared = provider
+            .prepare(
+                req,
+                credential.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&prepared.translated_payload).unwrap();
+        assert_eq!(body["temperature"], 0.2);
+        assert_eq!(body["reasoning_effort"], "high");
+        let response = provider
+            .execute(prepared, credential, ctx, CancellationToken::new())
+            .await
+            .unwrap();
+        let value: Value =
+            serde_json::from_slice(&to_bytes(response.body, 1024 * 1024).await.unwrap()).unwrap();
+        assert!(value["usage"]["prompt_tokens"].as_i64().unwrap() > 0);
+        server.abort();
+    }
+    let records = records.lock().unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|(method, _)| method == "request.normalize")
+    );
+    assert!(
+        records
+            .iter()
+            .any(|(method, _)| method == "response.normalize_before")
+    );
+    assert!(
+        records
+            .iter()
+            .any(|(method, _)| method == "response.normalize_after")
+    );
+}
+
+#[tokio::test]
+async fn gemini_google_retry_hints_reach_executor_errors_in_source_precedence() {
+    use std::time::Duration;
+    for (status, headers, body, expected) in [
+        (
+            429,
+            vec![("retry-after", "7")],
+            json!({"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"1.5s"}]}}),
+            Some(Duration::from_millis(1500)),
+        ),
+        (
+            429,
+            vec![("retry-after", "7")],
+            json!({"response":{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","metadata":{"quotaResetDelay":"2s"}}]}}}),
+            Some(Duration::from_secs(2)),
+        ),
+        (
+            429,
+            vec![("retry-after-ms", "250"), ("retry-after", "7")],
+            json!({"error":{"message":"retry in 9s"}}),
+            Some(Duration::from_millis(250)),
+        ),
+        (
+            429,
+            vec![("retry-after", "0")],
+            json!({"error":{"message":"retry in 1m2.5s"}}),
+            Some(Duration::from_millis(62_500)),
+        ),
+        (
+            429,
+            vec![("retry-after", "0")],
+            json!({"error":{"message":"quota"}}),
+            None,
+        ),
+        (
+            503,
+            vec![("retry-after", "7")],
+            json!({"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"1s"}],"message":"retry in 9s"}}),
+            None,
+        ),
+    ] {
+        let original = bytes(&body);
+        let wire = original.clone();
+        let app = Router::new().route(
+            "/{*path}",
+            post(move || {
+                let wire = wire.clone();
+                let headers = headers.clone();
+                async move {
+                    let mut response = Response::builder().status(status);
+                    for (name, value) in headers {
+                        response = response.header(name, value);
+                    }
+                    response.body(Body::from(wire)).unwrap()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let provider = provider();
+        let credential = Arc::new(CredentialSnapshot {
+            provider: "gemini".into(),
+            attributes: BTreeMap::from([("base_url".into(), base)]),
+            ..Default::default()
+        });
+        let ctx = Arc::new(context("gemini", "gemini"));
+        let prepared = provider
+            .prepare(
+                request("gemini", json!({"contents":[]}), false, "generate"),
+                credential.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let error = match provider
+            .execute(prepared, credential, ctx, CancellationToken::new())
+            .await
+        {
+            Ok(_) => panic!("expected upstream failure"),
+            Err(error) => error,
+        };
+        assert_eq!(error.retry_after, expected);
+        assert_eq!(error.status.as_u16(), status);
+        assert_eq!(error.body, original);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn gemini_request_image_details_require_output_images_and_vertex_prediction_uses_final_parameters()
+ {
+    for streaming in [false, true] {
+        let response = json!({"candidates":[{"content":{"parts":[{"text":"answer"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"totalTokenCount":1}});
+        let (base, _, server) = start_response_peer(Peer {
+            calls: Default::default(),
+            response,
+            stream: streaming,
+            error: false,
+        })
+        .await;
+        let credential = Arc::new(CredentialSnapshot {
+            provider: "gemini".into(),
+            attributes: BTreeMap::from([("base_url".into(), base)]),
+            ..Default::default()
+        });
+        let provider = provider();
+        let ctx = Arc::new(context("gemini", "gemini"));
+        let mut prepared = provider
+            .prepare(
+                request(
+                    "gemini",
+                    json!({"contents":[],"generationConfig":{"imageConfig":{"imageSize":"2K"}}}),
+                    streaming,
+                    "generate",
+                ),
+                credential.clone(),
+                ctx.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let observation = ExecutionObservation::default();
+        prepared.observation = Some(observation.clone());
+        let response = provider
+            .execute(prepared, credential, ctx, CancellationToken::new())
+            .await
+            .unwrap();
+        to_bytes(response.body, 1024 * 1024).await.unwrap();
+        assert!(
+            observation
+                .take()
+                .primary_detail
+                .unwrap()
+                .get("requested_image_details")
+                .is_none()
+        );
+        server.abort();
+    }
+    let (base, _, server) = start_response_peer(Peer {
+        calls: Default::default(),
+        response: json!({"predictions":[{"bytesBase64Encoded":"AA==","mimeType":"image/png"}]}),
+        stream: false,
+        error: false,
+    })
+    .await;
+    let credential = Arc::new(CredentialSnapshot {
+        provider: "vertex".into(),
+        attributes: BTreeMap::from([
+            ("base_url".into(), base),
+            ("api_key".into(), "local-key".into()),
+        ]),
+        ..Default::default()
+    });
+    let provider = GeminiProvider::new(
+        Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+        Arc::new(
+            json!({"payload":{"override":[{"models":[{"name":"*"}],"params":{"parameters.sampleImageSize":"2K","parameters.aspectRatio":"16:9","parameters.outputOptions.mimeType":"image/jpeg"}}]}}),
+        ),
+        Arc::new(Catalogs::embedded().unwrap()),
+        None,
+    );
+    let ctx = Arc::new(context("gemini", "gemini"));
+    let mut req = request(
+        "gemini",
+        json!({"contents":[{"parts":[{"text":"a landscape"}]}]}),
+        false,
+        "images",
+    );
+    req.model = "imagen-4.0-generate-001".into();
+    let mut prepared = provider
+        .prepare(
+            req,
+            credential.clone(),
+            ctx.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let observation = ExecutionObservation::default();
+    prepared.observation = Some(observation.clone());
+    let response = provider
+        .execute(prepared, credential, ctx, CancellationToken::new())
+        .await
+        .unwrap();
+    to_bytes(response.body, 1024 * 1024).await.unwrap();
+    let detail = observation.take().primary_detail.unwrap();
+    assert_eq!(detail["image_count"], 1);
+    assert_eq!(detail["image_details"]["mime_type"], "image/png");
+    assert_eq!(
+        detail["requested_image_details"],
+        json!({"image_size":"2K","aspect_ratio":"16:9","mime_type":"image/jpeg"})
+    );
+    server.abort();
 }

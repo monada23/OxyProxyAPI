@@ -126,7 +126,7 @@ pub(super) async fn execute(
         request,
         TransportProfile::Standard,
         super::proxy(request, &credential),
-        ConnectionPool::Credential(credential.id.clone()),
+        ConnectionPool::Shared,
         vec!["Host".into(), "Connection".into(), "Content-Length".into()],
     );
     let response = tokio::select! {
@@ -145,6 +145,7 @@ pub(super) async fn execute(
             }
         }
     };
+    prepared.observe_response_headers(&response.headers);
     if let Some(capture) = &capture {
         let _ = capture.response_metadata(response.status.as_u16(), &response.headers);
     }
@@ -189,9 +190,6 @@ pub(super) async fn execute(
         crate::providers::meta::capture::error(reader.capture.as_ref(), &error.message);
         return Err(error);
     }
-    if let Some(observation) = &reader.observation {
-        observation.mark_accepted();
-    }
     if state.stream {
         let body = super::streaming::body(reader, state, credential).await?;
         return Ok(ExecutionResponse {
@@ -206,7 +204,11 @@ pub(super) async fn execute(
     let result = async {
         while let Some(frame) = reader.frame().await? {
             if frame.flag & 2 != 0 {
+                accumulator.eos = true;
                 if let Some((status, message)) = wire::trailer_error(&frame.payload) {
+                    if let Some(observation) = &reader.observation {
+                        observation.mark_terminal();
+                    }
                     return Err(status_error(
                         StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
                         HeaderMap::new(),
@@ -215,7 +217,6 @@ pub(super) async fn execute(
                         state.model_level_cooling,
                     ));
                 }
-                accumulator.eos = true;
                 break;
             }
             if let Ok(delta) = wire::parse_delta(&frame.payload) {

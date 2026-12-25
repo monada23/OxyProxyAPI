@@ -412,9 +412,9 @@ pub const fn ip_address_rr_type(address: &IpAddr) -> RRType {
     }
 }
 
-#[derive(Eq, PartialEq, Debug, Clone)]
+#[derive(Eq, Debug, Clone)]
 pub struct DnsEntry {
-    pub(crate) name: String, // always lower case.
+    pub(crate) name: String,
     pub(crate) ty: RRType,
     class: u16,
     cache_flush: bool,
@@ -428,6 +428,14 @@ impl DnsEntry {
             class: class & CLASS_MASK,
             cache_flush: (class & CLASS_CACHE_FLUSH) != 0,
         }
+    }
+}
+
+impl PartialEq for DnsEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.name.eq_ignore_ascii_case(&other.name)
+            && self.ty == other.ty
+            && self.class == other.class
     }
 }
 
@@ -478,6 +486,8 @@ impl DnsEntryExt for DnsQuestion {
 pub struct DnsRecord {
     pub(crate) entry: DnsEntry,
     ttl: u32, // in seconds, 0 means this record should not be cached
+    /// The original wire TTL was zero, even when the parser applies the grace period.
+    goodbye: bool,
     /// When this record was created (received or registered).
     created: Instant,
     /// When this record expires.
@@ -505,6 +515,7 @@ impl DnsRecord {
         Self {
             entry: DnsEntry::new(name.to_string(), ty, class),
             ttl,
+            goodbye: ttl == 0,
             created,
             expires,
             refresh,
@@ -514,6 +525,10 @@ impl DnsRecord {
 
     pub const fn get_ttl(&self) -> u32 {
         self.ttl
+    }
+
+    pub(crate) const fn is_goodbye(&self) -> bool {
+        self.goodbye
     }
 
     pub const fn get_expire_time(&self) -> Instant {
@@ -622,6 +637,7 @@ impl DnsRecord {
 
     fn reset_ttl(&mut self, other: &Self) {
         self.ttl = other.ttl;
+        self.goodbye = other.goodbye;
         self.created = other.created;
         self.expires = get_expiration_time(self.created, self.ttl, 100);
         self.refresh = if self.ttl > 1 {
@@ -942,14 +958,15 @@ impl DnsRecordExt for DnsPointer {
 
     fn matches(&self, other: &dyn DnsRecordExt) -> bool {
         if let Some(other_ptr) = other.any().downcast_ref::<Self>() {
-            return self.alias == other_ptr.alias && self.record.entry == other_ptr.record.entry;
+            return self.alias.eq_ignore_ascii_case(&other_ptr.alias)
+                && self.record.entry == other_ptr.record.entry;
         }
         false
     }
 
     fn rrdata_match(&self, other: &dyn DnsRecordExt) -> bool {
         if let Some(other_ptr) = other.any().downcast_ref::<Self>() {
-            return self.alias == other_ptr.alias;
+            return self.alias.eq_ignore_ascii_case(&other_ptr.alias);
         }
         false
     }
@@ -1040,7 +1057,7 @@ impl DnsRecordExt for DnsSrv {
 
     fn matches(&self, other: &dyn DnsRecordExt) -> bool {
         if let Some(other_svc) = other.any().downcast_ref::<Self>() {
-            return self.host == other_svc.host
+            return self.host.eq_ignore_ascii_case(&other_svc.host)
                 && self.port == other_svc.port
                 && self.weight == other_svc.weight
                 && self.priority == other_svc.priority
@@ -1051,7 +1068,7 @@ impl DnsRecordExt for DnsSrv {
 
     fn rrdata_match(&self, other: &dyn DnsRecordExt) -> bool {
         if let Some(other_srv) = other.any().downcast_ref::<Self>() {
-            return self.host == other_srv.host
+            return self.host.eq_ignore_ascii_case(&other_srv.host)
                 && self.port == other_srv.port
                 && self.weight == other_srv.weight
                 && self.priority == other_srv.priority;
@@ -1135,6 +1152,26 @@ impl DnsTxt {
 
     pub fn text(&self) -> &[u8] {
         &self.text
+    }
+
+    pub(crate) fn valid_browse_wire(&self) -> bool {
+        if self.text.len() > 16 * 1024 {
+            return false;
+        }
+        let mut remaining = self.text.as_slice();
+        let mut count = 0;
+        let mut draft = false;
+        while let Some((&len, rest)) = remaining.split_first() {
+            count += 1;
+            if count > 64 || rest.len() < usize::from(len) {
+                return false;
+            }
+            let (text, rest) = rest.split_at(usize::from(len));
+            let key = text.split(|byte| *byte == b'=').next().unwrap();
+            draft |= key.eq_ignore_ascii_case(b"txtvers");
+            remaining = rest;
+        }
+        !draft || self.text.len() <= 400
     }
 }
 
@@ -2328,6 +2365,11 @@ impl DnsIncoming {
         (self.flags & FLAGS_QR_MASK) == FLAGS_QR_RESPONSE
     }
 
+    /// A successful mDNS response has ID zero, opcode QUERY and rcode NOERROR.
+    pub(crate) const fn is_valid_mdns_response(&self) -> bool {
+        self.id == 0 && (self.flags & 0xf80f) == FLAGS_QR_RESPONSE
+    }
+
     fn read_header(&mut self) -> Result<()> {
         if self.data.len() < MSG_HEADER_LEN {
             return Err(e_fmt!(
@@ -2449,7 +2491,8 @@ impl DnsIncoming {
             let ty = u16_from_be_slice(&slice[..2]);
             let class = u16_from_be_slice(&slice[2..4]);
             let mut ttl = u32_from_be_slice(&slice[4..8]);
-            if ttl == 0 && self.is_response() {
+            let goodbye = ttl == 0 && self.is_response();
+            if goodbye {
                 // RFC 6762 section 10.1:
                 // "...Queriers receiving a Multicast DNS response with a TTL of zero SHOULD
                 // NOT immediately delete the record from the cache, but instead record
@@ -2474,8 +2517,9 @@ impl DnsIncoming {
             // malformed RDATA must not discard the whole message: skip just
             // that record and resume at the next one using RDLENGTH.
             match self.read_rdata(ty, class, ttl, rdata_len, &name) {
-                Ok(Some(record)) => {
+                Ok(Some(mut record)) => {
                     if self.offset == next_offset {
+                        record.get_record_mut().goodbye = goodbye;
                         trace!("read_rr_records: {:?}", record);
                         rr_records.push(record);
                     } else {
@@ -3047,9 +3091,9 @@ pub(crate) fn truncate_label_to_wire_len(label: &str, max_wire_len: usize) -> &s
 mod tests {
     use super::{
         escaped_label_wire_len, truncate_label_to_wire_len, u16_from_be_slice, DnsAddress,
-        DnsHostInfo, DnsIncoming, DnsOutPacket, DnsOutgoing, DnsPointer, DnsTxt, EscapedLabels,
-        RRType, CLASS_ANY, CLASS_CACHE_FLUSH, CLASS_IN, CLASS_UNICAST_RESPONSE, FLAGS_QR_QUERY,
-        FLAGS_QR_RESPONSE, FLAGS_TC, MAX_PKT_ABSOLUTE_IPV6, MAX_PKT_DEFAULT,
+        DnsHostInfo, DnsIncoming, DnsOutPacket, DnsOutgoing, DnsPointer, DnsRecordExt, DnsTxt,
+        EscapedLabels, RRType, CLASS_ANY, CLASS_CACHE_FLUSH, CLASS_IN, CLASS_UNICAST_RESPONSE,
+        FLAGS_QR_QUERY, FLAGS_QR_RESPONSE, FLAGS_TC, MAX_PKT_ABSOLUTE_IPV6, MAX_PKT_DEFAULT,
     };
     use crate::InterfaceId;
     use std::collections::HashMap;
@@ -3058,6 +3102,28 @@ mod tests {
     /// The `is_ipv4` argument of `to_packets`. IPv6 has the smaller of the two
     /// absolute ceilings, so it is the stricter one to encode for.
     const IPV6: bool = false;
+
+    #[test]
+    fn response_preserves_zero_wire_ttl_identity_separately_from_grace_ttl() {
+        for ttl in [0, 1, 120] {
+            let mut outgoing = DnsOutgoing::new(FLAGS_QR_RESPONSE);
+            outgoing.add_answer_box(
+                DnsPointer::new(
+                    "_http._tcp.local.",
+                    RRType::PTR,
+                    CLASS_IN,
+                    ttl,
+                    "Demo._http._tcp.local.".into(),
+                )
+                .boxed(),
+            );
+            let packet = outgoing.to_data_on_wire(MAX_PKT_DEFAULT, true).remove(0);
+            let incoming = DnsIncoming::new(packet, InterfaceId::default()).unwrap();
+            let record = incoming.answers()[0].get_record();
+            assert_eq!(record.is_goodbye(), ttl == 0);
+            assert_eq!(record.get_ttl(), ttl.max(1));
+        }
+    }
 
     #[test]
     fn test_question_class() {

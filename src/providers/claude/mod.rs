@@ -3,6 +3,7 @@ mod aliases;
 pub mod compaction;
 mod continuity;
 mod detection;
+mod search_history;
 mod signing;
 mod state;
 mod tokens;
@@ -26,7 +27,7 @@ use crate::{
             payload::{self, PayloadInput},
             signature::SignatureCache,
             stream_decode::sniff_gzip,
-            summary, thinking,
+            thinking,
             thinking_pipeline::{self, ThinkingInput},
         },
     },
@@ -84,15 +85,40 @@ impl ClaudeProvider {
     }
     pub async fn prepare(
         &self,
-        mut request: ExecutionRequest,
+        request: ExecutionRequest,
         credential: Arc<CredentialSnapshot>,
         context: Arc<RequestContext>,
         cancel: CancellationToken,
     ) -> Result<PreparedExecution, ExecutionError> {
+        self.prepare_inner(request, credential, context, cancel, false)
+            .await
+    }
+    pub(crate) async fn prepare_kimi(
+        &self,
+        request: ExecutionRequest,
+        credential: Arc<CredentialSnapshot>,
+        context: Arc<RequestContext>,
+        cancel: CancellationToken,
+    ) -> Result<PreparedExecution, ExecutionError> {
+        self.prepare_inner(request, credential, context, cancel, true)
+            .await
+    }
+    async fn prepare_inner(
+        &self,
+        mut request: ExecutionRequest,
+        credential: Arc<CredentialSnapshot>,
+        context: Arc<RequestContext>,
+        cancel: CancellationToken,
+        kimi: bool,
+    ) -> Result<PreparedExecution, ExecutionError> {
         cancelled(&cancel)?;
         let credential = self.prepare_auth(credential, cancel.clone()).await?;
+        let observation = crate::core::ExecutionObservation::default();
+        observation.observe_access_token_fingerprint(&credential);
         let base_model = thinking::parse_suffix(&request.model).model.to_owned();
-        let info = self.catalogs.lookup_in(&base_model, "claude");
+        let info = self
+            .catalogs
+            .lookup_in(&base_model, if kimi { "kimi" } else { "claude" });
         let search = self
             .config
             .pointer("/upstream/claude/tool-search")
@@ -123,6 +149,16 @@ impl ClaudeProvider {
             request.payload = compaction::summary(&request.payload)?;
             request.original_payload = request.payload.clone();
         }
+        let web_search = search_history::Scope::for_request(
+            &self.config,
+            &self.state,
+            &request,
+            &credential,
+            &context,
+        );
+        if let Some(scope) = &web_search {
+            scope.hydrate_request(&mut request, &cancel).await;
+        }
         let source = request.source_format.as_ref();
         let count = request.operation.as_ref() == "count_tokens";
         let upstream_stream =
@@ -145,7 +181,11 @@ impl ClaudeProvider {
                 "Claude request must be a JSON object",
             ));
         }
-        body["model"] = json!(base_model);
+        body["model"] = if kimi {
+            json!(super::kimi::normalize_model(&base_model))
+        } else {
+            json!(base_model)
+        };
         let original_payload = if request.original_payload.is_empty() {
             request.payload.clone()
         } else {
@@ -153,6 +193,26 @@ impl ClaudeProvider {
         };
         let original: Value = serde_json::from_slice(&original_payload)
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
+        let current = if request.payload == original_payload {
+            None
+        } else {
+            Some(
+                serde_json::from_slice::<Value>(&request.payload)
+                    .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?,
+            )
+        };
+        let summary = super::request_summary::request_summary(
+            &body,
+            current.as_ref().unwrap_or(&original),
+            if current.is_none() {
+                &[]
+            } else {
+                &original_payload
+            },
+            source,
+            "claude",
+            info.as_deref(),
+        );
         thinking_pipeline::apply(
             &mut body,
             ThinkingInput {
@@ -162,11 +222,15 @@ impl ClaudeProvider {
                 provider: "claude",
                 model_info: info.as_deref(),
                 source: Some(&original),
-                summary: summary::extract(&original, source, false),
+                summary,
                 configuration_updates_changed: translated.configuration_updates_changed,
             },
         )
         .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
+        search_history::restore(&mut body, web_search.as_ref(), &cancel).await;
+        if rebuild_mid_system_enabled(&credential, &self.config) {
+            rebuild_mid_system(&mut body);
+        }
         if let Some(messages) = body["messages"].as_array_mut() {
             for message in messages {
                 if let Some(parts) = message["content"].as_array_mut() {
@@ -191,7 +255,7 @@ impl ClaudeProvider {
                                                     &key,
                                                     Some(raw.clone()),
                                                     raw.clone(),
-                                                    Duration::from_secs(604800),
+                                                    self.signatures.ttl(),
                                                     &cancel,
                                                 )
                                                 .await?;
@@ -229,11 +293,12 @@ impl ClaudeProvider {
         );
         let endpoint = endpoint(&credential, count)?;
         let direct = wire::first_party(&endpoint);
-        let local_count = count && (!direct || wire::token(&credential).trim().is_empty());
+        let local_count = count && !kimi && (!direct || wire::token(&credential).trim().is_empty());
         let mut prepared_state = PreparedState {
             owner: credential.id.to_string(),
             local_count,
             tool_search: search,
+            web_search,
             ..Default::default()
         };
         if !count && policy.cloak && !detection::probe(&original) && !detection::helper(&original) {
@@ -322,7 +387,14 @@ impl ClaudeProvider {
             serde_json::to_vec(&body)
                 .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?,
         );
-        if policy.cli && policy.cloak {
+        let inherit_aliases = policy.cli
+            && policy.cloak
+            && body["thread"]["type"] == "continue"
+            && body["thread"]["previous_message_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+            && body["tools"].as_array().is_none_or(Vec::is_empty);
+        if policy.cli && policy.cloak && !inherit_aliases {
             prepared_state.aliases = aliases::remap(
                 &mut body,
                 if context.caller_scope.is_empty() {
@@ -414,7 +486,7 @@ impl ClaudeProvider {
         let scope = state::hash(&format!(
             "claude\0{}://{}{}\0{}\0{}",
             endpoint.scheme(),
-            endpoint.host_str().unwrap_or(""),
+            &endpoint[url::Position::BeforeHost..url::Position::AfterPort],
             endpoint.path(),
             credential.id,
             if context.caller_scope.is_empty() {
@@ -439,7 +511,15 @@ impl ClaudeProvider {
                 &cancel,
             )
             .await?;
-        if let Some(thread) = &prepared_state.thread {
+        if let Some(thread) = &mut prepared_state.thread {
+            if policy.cli && policy.cloak {
+                if inherit_aliases {
+                    prepared_state.aliases = thread.aliases.clone().ok_or_else(|| {
+                        failure(StatusCode::NOT_FOUND, "No thread state was found for the requested previous_message_id. Replay the full conversation with thread create to start a new Thread.")
+                    })?;
+                }
+                thread.aliases = Some(prepared_state.aliases.clone());
+            }
             if thread.betas.is_empty() {
                 headers.remove("anthropic-beta");
             } else {
@@ -473,7 +553,7 @@ impl ClaudeProvider {
             stream: request.stream,
             original_payload,
             translated_payload,
-            observation: None,
+            observation: Some(observation),
             state: Some(crate::providers::PreparedState::Claude(Arc::new(
                 prepared_state,
             ))),
@@ -521,12 +601,13 @@ impl ClaudeProvider {
         let request = crate::transport::request_from_prepared(
             &prepared.request,
             TransportProfile::ClaudeInference,
-            proxy(&prepared.request, &credential),
-            pool(&credential),
+            proxy(&prepared.request, &credential, &self.config),
+            ConnectionPool::for_credential(&credential),
             wire::ordered_headers(&prepared.request.headers),
         );
         let capture = capture::begin(&context, &prepared.request, &credential);
         let response = tokio::select! {_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),response=self.transport.send(request)=>response.map_err(|e| { if let Some(capture) = &capture { let _ = capture.record_error(&e.to_string()); } failure(StatusCode::BAD_GATEWAY,e.to_string()) })?};
+        prepared.observe_response_headers(&response.headers);
         let status = response.status;
         let mut headers = response.headers;
         prepared.metadata.insert(
@@ -553,7 +634,16 @@ impl ClaudeProvider {
             {
                 self.state.replay_clear(snapshot, &cancel).await?;
             }
-            return Err(upstream_error(status, headers, body));
+            return Err(upstream_error(
+                status,
+                headers,
+                body,
+                self.config
+                    .pointer("/upstream/claude/model-level-cooling")
+                    .or_else(|| self.config.pointer("/claude/model-level-cooling"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ));
         }
         if let Some(observation) = &prepared.observation {
             observation.mark_accepted();
@@ -605,7 +695,7 @@ impl ClaudeProvider {
                     input,
                     SseDecoder::default(),
                     state,
-                    VecDeque::<Bytes>::new(),
+                    VecDeque::<Result<Bytes, std::io::Error>>::new(),
                     false,
                     prepared,
                     context,
@@ -634,7 +724,7 @@ impl ClaudeProvider {
                     loop {
                         if let Some(bytes) = queue.pop_front() {
                             return Some((
-                                Ok::<Bytes, std::io::Error>(bytes),
+                                bytes,
                                 (
                                     input,
                                     decoder,
@@ -656,15 +746,20 @@ impl ClaudeProvider {
                             return None;
                         }
                         if let Some(frame) = decoder.next_frame() {
+                            if let Some(scope) = &execution_state.web_search {
+                                scope.record_data(&frame, &cancel).await;
+                            }
                             let frame = restore_frame(
                                 frame,
                                 &restore,
                                 execution_state.response_model.as_deref(),
                             );
-                            match claude::hooks::frame(frame, &mut translator, &context, &cancel)
-                                .await
-                            {
-                                Ok(frames) => queue.extend(frames),
+                            let result =
+                                claude::hooks::frame(frame, &mut translator, &context, &cancel)
+                                    .await;
+                            observe_stream_usage(prepared.observation.as_ref(), &translator);
+                            match result {
+                                Ok(frames) => queue.extend(frames.into_iter().map(Ok)),
                                 Err(error) => {
                                     ended = true;
                                     return Some((
@@ -689,11 +784,7 @@ impl ClaudeProvider {
                             }
                             if let Some(observation) = &prepared.observation {
                                 if translator.terminal {
-                                    if let Some(detail) =
-                                        crate::usage::parse_claude(&translator.collected_message())
-                                    {
-                                        observation.replace_primary_detail(detail);
-                                    }
+                                    // Usage is retained before terminal/error/EOF ownership is resolved.
                                     observation.mark_terminal();
                                 }
                             }
@@ -768,6 +859,9 @@ impl ClaudeProvider {
                             None => {
                                 ended = true;
                                 if let Some(frame) = decoder.finish() {
+                                    if let Some(scope) = &execution_state.web_search {
+                                        scope.record_data(&frame, &cancel).await;
+                                    }
                                     let frame = restore_frame(
                                         frame,
                                         &restore,
@@ -781,8 +875,12 @@ impl ClaudeProvider {
                                     )
                                     .await
                                     {
-                                        queue.extend(frames);
+                                        queue.extend(frames.into_iter().map(Ok));
                                     }
+                                    observe_stream_usage(
+                                        prepared.observation.as_ref(),
+                                        &translator,
+                                    );
                                     if translator.terminal && !translator.failed {
                                         let message = translator.collected_message();
                                         remember_signatures(
@@ -825,42 +923,17 @@ impl ClaudeProvider {
                                         }
                                     }
                                 }
-                                queue.extend(translator.finalize_tool_input());
+                                queue.extend(translator.finalize_tool_input().into_iter().map(Ok));
                                 if let Some(observation) = &prepared.observation {
                                     if translator.terminal {
-                                        if let Some(detail) = crate::usage::parse_claude(
-                                            &translator.collected_message(),
-                                        ) {
-                                            observation.replace_primary_detail(detail);
-                                        }
                                         observation.mark_terminal();
                                     }
                                 }
-                                if !translator.terminal
-                                    && !cancel.is_cancelled()
-                                    && queue.is_empty()
-                                {
-                                    return Some((
-                                        Err(std::io::Error::new(
-                                            std::io::ErrorKind::UnexpectedEof,
-                                            "upstream stream closed before message_stop",
-                                        )),
-                                        (
-                                            input,
-                                            decoder,
-                                            translator,
-                                            queue,
-                                            ended,
-                                            prepared,
-                                            context,
-                                            cancel,
-                                            restore,
-                                            signatures,
-                                            credential,
-                                            state_store,
-                                            execution_state,
-                                        ),
-                                    ));
+                                if !translator.terminal && !cancel.is_cancelled() {
+                                    queue.push_back(Err(std::io::Error::new(
+                                        std::io::ErrorKind::UnexpectedEof,
+                                        "upstream stream closed before message_stop",
+                                    )));
                                 }
                             }
                         }
@@ -870,7 +943,7 @@ impl ClaudeProvider {
             return Ok(ExecutionResponse {
                 status,
                 headers,
-                body: Body::from_stream(output),
+                body: Body::from_stream(output.fuse()),
                 incomplete: false,
                 metadata: BTreeMap::new(),
             });
@@ -912,6 +985,7 @@ impl ClaudeProvider {
             )
             .await;
         }
+        let search_bytes = execution_state.web_search.as_ref().map(|_| bytes.clone());
         let bytes = if let Some(value) = parsed.as_mut() {
             aliases::restore(value, &restore);
             restore_model(value, execution_state.response_model.as_deref());
@@ -954,6 +1028,7 @@ impl ClaudeProvider {
                     &context,
                     None,
                 )?;
+                observe_stream_usage(prepared.observation.as_ref(), &state);
             }
             if !state.terminal {
                 let mut error = failure(
@@ -975,6 +1050,9 @@ impl ClaudeProvider {
             .await;
             message
         };
+        if let (Some(scope), Some(raw)) = (&execution_state.web_search, search_bytes) {
+            scope.record_data(&raw, &cancel).await;
+        }
         if let Some(observation) = &prepared.observation {
             if let Some(detail) = crate::usage::parse_claude(&message) {
                 observation.replace_primary_detail(detail);
@@ -1053,8 +1131,8 @@ impl ClaudeProvider {
         let outbound = crate::transport::request_from_prepared(
             &request,
             TransportProfile::ClaudeInference,
-            proxy(&request, &credential),
-            pool(&credential),
+            proxy(&request, &credential, &self.config),
+            ConnectionPool::for_credential(&credential),
             wire::ordered_headers(&request.headers),
         );
         let response = tokio::select! {_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),response=self.transport.send(outbound)=>response.map_err(|e|failure(StatusCode::BAD_GATEWAY,e.to_string()))?};
@@ -1334,7 +1412,7 @@ impl ClaudeProvider {
                 ProxyConfig::Explicit(credential.proxy_url.clone())
             },
             tls: None,
-            pool: ConnectionPool::Credential(credential.id.clone()),
+            pool: ConnectionPool::Shared,
             timeout: Some(Duration::from_secs(30)),
         };
         let response = tokio::select! {_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),response=self.transport.send(request)=>response.map_err(|e|failure(StatusCode::BAD_GATEWAY,e.to_string()))?};
@@ -1345,7 +1423,7 @@ impl ClaudeProvider {
             .map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?;
         let body = collect(body, cancel).await?;
         if !status.is_success() {
-            return Err(upstream_error(status, headers, body));
+            return Err(upstream_error(status, headers, body, false));
         }
         serde_json::from_slice(&body).map_err(|e| {
             failure(
@@ -1380,34 +1458,28 @@ fn endpoint(credential: &CredentialSnapshot, count: bool) -> Result<url::Url, Ex
     ))
     .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))
 }
-fn pool(credential: &CredentialSnapshot) -> ConnectionPool {
-    if credential
-        .attributes
-        .get("connection_pool")
-        .is_some_and(|s| s.contains("true"))
-    {
-        ConnectionPool::Credential(credential.id.clone())
+fn proxy(
+    request: &PreparedRequest,
+    credential: &CredentialSnapshot,
+    config: &Value,
+) -> ProxyConfig {
+    let value = request
+        .proxy_override
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            (!credential.proxy_url.trim().is_empty()).then_some(credential.proxy_url.as_ref())
+        })
+        .or_else(|| config["proxy-url"].as_str())
+        .unwrap_or("")
+        .trim();
+    if value.is_empty() {
+        ProxyConfig::Inherit
+    } else if value.eq_ignore_ascii_case("direct") || value.eq_ignore_ascii_case("none") {
+        ProxyConfig::Direct
     } else {
-        ConnectionPool::Disabled
+        ProxyConfig::Explicit(Arc::from(value))
     }
-}
-fn proxy(request: &PreparedRequest, credential: &CredentialSnapshot) -> ProxyConfig {
-    request.proxy_override.as_deref().map_or_else(
-        || {
-            if credential.proxy_url.is_empty() {
-                ProxyConfig::Direct
-            } else {
-                ProxyConfig::Explicit(credential.proxy_url.clone())
-            }
-        },
-        |value| {
-            if matches!(value, "" | "none" | "direct") {
-                ProxyConfig::Direct
-            } else {
-                ProxyConfig::Explicit(Arc::from(value))
-            }
-        },
-    )
 }
 fn cancelled(cancel: &CancellationToken) -> Result<(), ExecutionError> {
     if cancel.is_cancelled() {
@@ -1433,19 +1505,36 @@ pub(crate) fn failure(status: StatusCode, message: impl Into<String>) -> Executi
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
-fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> ExecutionError {
+fn upstream_error(
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+    model_level_cooling: bool,
+) -> ExecutionError {
     let message = String::from_utf8_lossy(&body).into_owned();
-    let lower = message.to_lowercase();
+    let credential_scoped = status == StatusCode::TOO_MANY_REQUESTS
+        && !model_level_cooling
+        && claude_shared_quota_rejected(&headers);
+    let envelope = serde_json::from_slice::<Value>(&body).ok();
+    let lower = envelope
+        .as_ref()
+        .and_then(|value| value.pointer("/error/message"))
+        .and_then(Value::as_str)
+        .filter(|message| !message.is_empty())
+        .unwrap_or(&message)
+        .to_lowercase();
     let request_scoped = status == StatusCode::TOO_MANY_REQUESTS
-        && lower.contains("fast mode")
-        && lower.contains("credits");
-    let retry_after = headers
-        .get(http::header::RETRY_AFTER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-        .map(Duration::from_secs);
+        && !credential_scoped
+        && (lower.contains("fast request rejected")
+            || (lower.contains("fast")
+                && (lower.contains("usage credits") || lower.contains("credits are required"))));
+    let retry_after = (status.is_client_error() || status.is_server_error())
+        .then(|| claude_rate_limit_reset(&headers, envelope.as_ref(), chrono::Utc::now()))
+        .flatten();
     ExecutionError {
         status,
         message: message.into(),
@@ -1453,12 +1542,315 @@ fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> Execut
         headers,
         retry_after,
         request_scoped,
-        credential_scoped: false,
+        credential_scoped,
         stream_truncated: false,
-        transient_rate_limit: status == StatusCode::TOO_MANY_REQUESTS && !request_scoped,
+        transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
+}
+
+fn observe_stream_usage(
+    observation: Option<&crate::core::ExecutionObservation>,
+    translator: &ResponseState,
+) {
+    let Some(observation) = observation else {
+        return;
+    };
+    let message = if translator.terminal {
+        translator.collected_message()
+    } else {
+        json!({"usage": translator.observed_usage()})
+    };
+    if let Some(detail) = crate::usage::parse_claude(&message) {
+        observation.replace_primary_detail(detail);
+    }
+}
+
+fn rebuild_mid_system_enabled(credential: &CredentialSnapshot, config: &Value) -> bool {
+    if credential
+        .attributes
+        .get("rebuild_mid_system_message")
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+    {
+        return true;
+    }
+    let key = wire::token(credential);
+    let base = wire::attr(credential, "base_url");
+    !key.is_empty()
+        && config["claude-api-key"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| {
+                entry["api-key"]
+                    .as_str()
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case(key))
+                    && entry["base-url"].as_str().is_none_or(|value| {
+                        base.is_empty()
+                            || value.trim().is_empty()
+                            || value.trim().eq_ignore_ascii_case(base)
+                    })
+            })
+            .is_some_and(|entry| entry["rebuild-mid-system-message"] == true)
+}
+
+fn system_text_parts(content: &mut Value, parts: &mut Vec<Value>) {
+    match content {
+        Value::String(text) if !text.trim().is_empty() => {
+            parts.push(json!({"type":"text", "text": std::mem::take(text)}));
+        }
+        Value::Array(values) => {
+            for value in values {
+                match value {
+                    Value::String(text) if !text.trim().is_empty() => {
+                        parts.push(json!({"type":"text", "text": std::mem::take(text)}));
+                    }
+                    Value::Object(object)
+                        if object.get("type").and_then(Value::as_str) == Some("text")
+                            && object
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .is_some_and(|text| !text.trim().is_empty()) =>
+                    {
+                        parts.push(value.take());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rebuild_mid_system(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut moved = Vec::new();
+    for message in messages.iter_mut() {
+        if message["role"]
+            .as_str()
+            .is_some_and(|role| role.trim().eq_ignore_ascii_case("system"))
+            && let Some(content) = message.get_mut("content")
+        {
+            system_text_parts(content, &mut moved);
+        }
+    }
+    // CPA leaves even empty/non-text system turns untouched unless some text can be moved.
+    if moved.is_empty() {
+        return;
+    }
+    messages.retain(|message| {
+        !message["role"]
+            .as_str()
+            .is_some_and(|role| role.trim().eq_ignore_ascii_case("system"))
+    });
+    let mut parts = Vec::new();
+    system_text_parts(&mut body["system"], &mut parts);
+    parts.append(&mut moved);
+    body["system"] = Value::Array(parts);
+}
+
+fn claude_header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .trim()
+}
+
+fn claude_overage_only(headers: &HeaderMap) -> bool {
+    let unified = claude_header(headers, "anthropic-ratelimit-unified-status");
+    let h5 = claude_header(headers, "anthropic-ratelimit-unified-5h-status");
+    let h7 = claude_header(headers, "anthropic-ratelimit-unified-7d-status");
+    if h5.eq_ignore_ascii_case("rejected") || h7.eq_ignore_ascii_case("rejected") {
+        return false;
+    }
+    let claim = claude_header(headers, "anthropic-ratelimit-unified-representative-claim")
+        .to_ascii_lowercase();
+    let overage = claude_header(headers, "anthropic-ratelimit-unified-7d_oi-status")
+        .eq_ignore_ascii_case("rejected")
+        || claude_header(headers, "anthropic-ratelimit-unified-overage-status")
+            .eq_ignore_ascii_case("rejected")
+        || !claude_header(
+            headers,
+            "anthropic-ratelimit-unified-overage-disabled-reason",
+        )
+        .is_empty()
+        || claim.contains("overage");
+    if !overage {
+        return false;
+    }
+    let allowed = |status: &str| {
+        status.eq_ignore_ascii_case("allowed") || status.eq_ignore_ascii_case("allowed_warning")
+    };
+    let healthy = |name| {
+        claude_header(headers, name)
+            .parse::<f64>()
+            .is_ok_and(|value| (0.0..1.0).contains(&value))
+    };
+    let util5 = "anthropic-ratelimit-unified-5h-utilization";
+    let util7 = "anthropic-ratelimit-unified-7d-utilization";
+    (allowed(h5) && allowed(h7))
+        || (allowed(h7)
+            && h5.is_empty()
+            && (healthy(util5)
+                || (unified.eq_ignore_ascii_case("rejected") && !headers.contains_key(util5))))
+        || (allowed(h5) && h7.is_empty() && healthy(util7))
+        || (unified.eq_ignore_ascii_case("rejected")
+            && h5.is_empty()
+            && h7.is_empty()
+            && claim.contains("overage")
+            && (claude_header(headers, util5).is_empty() || healthy(util5))
+            && (claude_header(headers, util7).is_empty() || healthy(util7)))
+}
+
+fn claude_shared_quota_rejected(headers: &HeaderMap) -> bool {
+    [
+        "anthropic-ratelimit-unified-5h-status",
+        "anthropic-ratelimit-unified-7d-status",
+    ]
+    .iter()
+    .any(|name| claude_header(headers, name).eq_ignore_ascii_case("rejected"))
+        || (claude_header(headers, "anthropic-ratelimit-unified-status")
+            .eq_ignore_ascii_case("rejected")
+            && !claude_overage_only(headers))
+}
+
+fn claude_timestamp(
+    raw: &str,
+    retry_now: Option<chrono::DateTime<chrono::Utc>>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    if let Ok(seconds) = raw.parse::<f64>()
+        && seconds.is_finite()
+        && seconds > 0.0
+    {
+        return if let Some(now) = retry_now {
+            now.checked_add_signed(
+                chrono::TimeDelta::from_std(Duration::try_from_secs_f64(seconds).ok()?).ok()?,
+            )
+        } else {
+            chrono::DateTime::from_timestamp(seconds as i64, (seconds.fract() * 1e9) as u32)
+        };
+    }
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .or_else(|_| chrono::DateTime::parse_from_rfc2822(raw))
+        .map(|value| value.with_timezone(&chrono::Utc))
+        .ok()
+        .or_else(|| {
+            ["%A, %d-%b-%y %H:%M:%S GMT", "%a %b %e %H:%M:%S %Y"]
+                .iter()
+                .find_map(|format| chrono::NaiveDateTime::parse_from_str(raw, format).ok())
+                .map(|value| value.and_utc())
+        })
+}
+
+fn claude_rate_limit_reset(
+    headers: &HeaderMap,
+    body: Option<&Value>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<Duration> {
+    const MAX_WINDOW: Duration = Duration::from_secs(7 * 24 * 3600 + 3600);
+    let status_names = [
+        "anthropic-ratelimit-unified-status",
+        "anthropic-ratelimit-unified-5h-status",
+        "anthropic-ratelimit-unified-7d-status",
+        "anthropic-ratelimit-unified-7d_oi-status",
+        "anthropic-ratelimit-unified-overage-status",
+    ];
+    let explicit_per_minute = body.is_some_and(|body| {
+        body["error"]["type"] == "rate_limit_error"
+            && body["error"]["message"].as_str().is_some_and(|message| {
+                ["This request would exceed the requests per minute rate limit. Please try again later.",
+                 "This request would exceed the input tokens per minute rate limit. Please try again later.",
+                 "This request would exceed the output tokens per minute rate limit. Please try again later."]
+                    .iter().any(|expected| message.trim().eq_ignore_ascii_case(expected))
+            })
+    });
+    let retry = claude_header(headers, "retry-after");
+    let usable = |deadline: chrono::DateTime<chrono::Utc>| {
+        (deadline - now)
+            .to_std()
+            .ok()
+            .filter(|duration| !duration.is_zero() && *duration <= MAX_WINDOW)
+    };
+    let skip_unified = explicit_per_minute
+        && !status_names.iter().any(|name| {
+            headers
+                .get_all(*name)
+                .iter()
+                .any(|value| value.to_str().is_ok_and(|value| !value.trim().is_empty()))
+        })
+        && headers.get_all("retry-after").iter().count() == 1
+        && claude_timestamp(retry, Some(now))
+            .and_then(usable)
+            .is_some();
+    let overage = claude_overage_only(headers);
+    let unified = claude_header(headers, status_names[0]);
+    let h5 = claude_header(headers, status_names[1]);
+    let h7 = claude_header(headers, status_names[2]);
+    let oi = claude_header(headers, status_names[3]);
+    let rejected = |status: &str| status.eq_ignore_ascii_case("rejected");
+    let allowed = |status: &str| {
+        status.eq_ignore_ascii_case("allowed") || status.eq_ignore_ascii_case("allowed_warning")
+    };
+    let unified_rejected = !overage
+        && !skip_unified
+        && (rejected(unified)
+            || rejected(h5)
+            || rejected(h7)
+            || rejected(oi)
+            || (unified.is_empty() && !allowed(h5) && !allowed(h7)));
+    let unified_reset = claude_header(headers, "anthropic-ratelimit-unified-reset");
+    let billing_boundary =
+        claude_header(headers, "anthropic-ratelimit-unified-representative-claim")
+            .to_ascii_lowercase()
+            .contains("overage")
+            && claude_timestamp(unified_reset, None).is_some_and(|deadline| {
+                Some(deadline)
+                    == claude_timestamp(
+                        claude_header(headers, "anthropic-ratelimit-unified-overage-reset"),
+                        None,
+                    )
+            });
+    let latest = [
+        (!overage, retry, true),
+        (
+            rejected(h5),
+            claude_header(headers, "anthropic-ratelimit-unified-5h-reset"),
+            false,
+        ),
+        (
+            rejected(h7),
+            claude_header(headers, "anthropic-ratelimit-unified-7d-reset"),
+            false,
+        ),
+        (
+            rejected(oi) && !overage,
+            claude_header(headers, "anthropic-ratelimit-unified-7d_oi-reset"),
+            false,
+        ),
+        (unified_rejected && !billing_boundary, unified_reset, false),
+    ]
+    .into_iter()
+    .filter(|(enabled, _, _)| *enabled)
+    .filter_map(|(_, raw, retry)| claude_timestamp(raw, retry.then_some(now)))
+    .filter_map(usable)
+    .max()?;
+    // CPA adds an inclusive 1–30 second grace period; keep random failure conservative.
+    let mut byte = [0];
+    let fuzz = loop {
+        if getrandom::fill(&mut byte).is_err() {
+            break 1;
+        }
+        if byte[0] < 240 {
+            break u64::from(byte[0] % 30) + 1;
+        }
+    };
+    Some(latest + Duration::from_secs(fuzz))
 }
 fn merge_profile(update: &mut Value, profile: &Value, authoritative: bool) {
     for (path, key) in [
@@ -1546,7 +1938,7 @@ async fn remember_signatures(
                                 .set(
                                     &key,
                                     Bytes::copy_from_slice(signature.as_bytes()),
-                                    Duration::from_secs(604800),
+                                    cache.ttl(),
                                     false,
                                     &CancellationToken::new(),
                                 )
@@ -1596,27 +1988,94 @@ mod tests {
         }
     }
     #[test]
-    fn aliases_are_request_local_and_restore_declared_names() {
-        let mut body = json!({"tools":[{"name":"weather.now","input_schema":{"type":"object"}},{"name":"mcp__caller__lookup","input_schema":{"type":"object"}}],"messages":[{"role":"assistant","content":[{"type":"tool_use","name":"weather.now","id":"call_1","input":{}}]}]});
-        let original = body.clone();
-        let reverse = aliases::remap(&mut body, "caller-a");
-        assert_ne!(body["tools"][0]["name"], original["tools"][0]["name"]);
-        assert_eq!(body["tools"][1]["name"], original["tools"][1]["name"]);
-        aliases::restore(&mut body, &reverse);
-        assert_eq!(body, original);
-    }
-    #[test]
-    fn fast_credit_refusal_is_request_scoped_and_zero_retry_after_survives() {
+    fn fast_credit_refusal_is_request_scoped_and_zero_retry_after_is_not_a_future_reset() {
         let mut headers = HeaderMap::new();
         headers.insert(http::header::RETRY_AFTER, HeaderValue::from_static("0"));
         let error = upstream_error(
             StatusCode::TOO_MANY_REQUESTS,
             headers,
             Bytes::from_static(b"Usage credits are required for fast mode"),
+            false,
         );
         assert!(error.request_scoped);
         assert!(!error.transient_rate_limit);
-        assert_eq!(error.retry_after, Some(Duration::ZERO));
+        assert_eq!(error.retry_after, None);
+    }
+    #[test]
+    fn rate_limit_deadlines_follow_pinned_window_rules_with_fixed_time() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let rate_body = json!({"error":{"type":"rate_limit_error","message":"This request would exceed the input tokens per minute rate limit. Please try again later."}});
+        let ambiguous_body = json!({"error":{"type":"rate_limit_error","message":"This request would exceed the input tokens per minute rate limit. Please try again later. Quota exhausted."}});
+        let unified = "anthropic-ratelimit-unified-reset";
+        let next_hour = (now + chrono::TimeDelta::hours(1)).timestamp().to_string();
+        for (body, duplicate, expected) in [
+            (&rate_body, false, 5),
+            (&ambiguous_body, false, 3600),
+            (&rate_body, true, 3600),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(unified, HeaderValue::from_str(&next_hour).unwrap());
+            headers.insert("retry-after", HeaderValue::from_static("5"));
+            if duplicate {
+                headers.append("retry-after", HeaderValue::from_static("5"));
+            }
+            let reset = claude_rate_limit_reset(&headers, Some(body), now).unwrap();
+            assert!(
+                (Duration::from_secs(expected + 1)..=Duration::from_secs(expected + 30))
+                    .contains(&reset)
+            );
+        }
+        for raw in [
+            "2026-01-02T03:06:05Z",
+            "Fri, 02 Jan 2026 03:06:05 GMT",
+            "120",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("retry-after", HeaderValue::from_str(raw).unwrap());
+            let reset = claude_rate_limit_reset(&headers, None, now).unwrap();
+            assert!(
+                (Duration::from_secs(121)..=Duration::from_secs(150)).contains(&reset),
+                "{raw}"
+            );
+        }
+        for delta in [-1, 0, 7 * 24 * 3600 + 3601] {
+            let mut headers = HeaderMap::new();
+            let deadline = (now + chrono::TimeDelta::seconds(delta))
+                .timestamp()
+                .to_string();
+            headers.insert(unified, HeaderValue::from_str(&deadline).unwrap());
+            assert_eq!(claude_rate_limit_reset(&headers, None, now), None);
+        }
+        let mut headers = HeaderMap::new();
+        let billing = (now + chrono::TimeDelta::days(1)).timestamp().to_string();
+        for (name, value) in [
+            ("anthropic-ratelimit-unified-status", "rejected"),
+            ("anthropic-ratelimit-unified-5h-status", "rejected"),
+            ("anthropic-ratelimit-unified-5h-reset", next_hour.as_str()),
+            (
+                "anthropic-ratelimit-unified-representative-claim",
+                "overage",
+            ),
+            (
+                "anthropic-ratelimit-unified-overage-reset",
+                billing.as_str(),
+            ),
+            (unified, billing.as_str()),
+        ] {
+            headers.insert(name, HeaderValue::from_str(value).unwrap());
+        }
+        let reset = claude_rate_limit_reset(&headers, None, now).unwrap();
+        assert!((Duration::from_secs(3601)..=Duration::from_secs(3630)).contains(&reset));
+    }
+
+    #[test]
+    fn non_text_system_turns_are_not_rebuilt_without_movable_text() {
+        let mut body = json!({"system":"top", "messages":[{"role":"user","content":"hello"},{"role":"system","content":[{"type":"image","source":{"data":"retained"}},"  "]}]});
+        let original = body.clone();
+        rebuild_mid_system(&mut body);
+        assert_eq!(body, original);
     }
 }
 

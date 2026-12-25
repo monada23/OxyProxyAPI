@@ -332,21 +332,18 @@ fn detail_breakdown(usage: &Value) -> Option<TokenBreakdown> {
     {
         return None;
     }
-    let (input, output, total, partial) = match (input, output, total) {
-        (Some(input), Some(output), total) => (input, output, total.unwrap_or(0), false),
-        (Some(input), None, Some(total)) if total >= input => (input, 0, total, true),
-        (None, Some(output), Some(total)) if total >= output => (0, output, total, true),
-        (Some(input), None, None) => (input, 0, -1, true),
-        (None, Some(output), None) => (0, output, -1, true),
-        (None, None, Some(total)) if total >= 0 => (0, 0, total, true),
-        _ => return Some(subset_breakdown(0, 0, 0, 0, 0, -1, false)),
-    };
+    let has_input = input.is_some();
+    let has_output = output.is_some();
+    let partial = !has_input || !has_output;
+    let input = input.unwrap_or(0);
+    let output = output.unwrap_or(0);
+    let total = total.unwrap_or(0);
     Some(subset_breakdown(
         input,
-        if input > 0 { read } else { 0 },
-        if input > 0 { write } else { 0 },
+        if has_input { read } else { 0 },
+        if has_input { write } else { 0 },
         output,
-        if output > 0 { reasoning } else { 0 },
+        if has_output { reasoning } else { 0 },
         total,
         partial,
     ))
@@ -520,42 +517,63 @@ fn parse_output_usage(out: &mut Map<String, Value>, items: &[Value]) {
     let (
         mut web_calls,
         mut web_queries,
+        mut image_search,
+        mut x_search,
+        mut document_search,
         mut sources,
         mut file_search,
         mut code_exec,
         mut mcp,
         mut requested,
-    ) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
+    ) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
     for item in items {
         let Some(obj) = item.as_object() else {
             continue;
         };
-        if matches!(
-            obj.get("status").and_then(Value::as_str),
-            Some("failed" | "in_progress")
-        ) {
+        if obj
+            .get("status")
+            .and_then(Value::as_str)
+            .is_some_and(|status| {
+                let status = status.trim();
+                status.eq_ignore_ascii_case("failed") || status.eq_ignore_ascii_case("in_progress")
+            })
+        {
             continue;
         }
         if let Some(id) = obj
             .get("id")
             .or_else(|| obj.get("call_id"))
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
         {
             if !seen.insert(id) {
                 continue;
             }
         }
-        match obj.get("type").and_then(Value::as_str).unwrap_or("") {
+        match obj.get("type").and_then(Value::as_str).unwrap_or("").trim() {
             "web_search_call" => {
                 web_calls += 1;
-                let action = &obj.get("action").cloned().unwrap_or(Value::Null);
-                if let Some(queries) = action.get("queries").and_then(Value::as_array) {
+                if obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.trim().starts_with("is_"))
+                {
+                    image_search += 1;
+                }
+                let action = obj.get("action").unwrap_or(&Value::Null);
+                if let Some(queries) = action
+                    .get("queries")
+                    .and_then(Value::as_array)
+                    .filter(|queries| !queries.is_empty())
+                {
                     web_queries += queries.len() as i64
                 } else if action
                     .get("query")
                     .and_then(Value::as_str)
-                    .is_some_and(|s| !s.is_empty())
-                    || text_at(&action, &["type"]).is_some_and(|s| s == "search")
+                    .is_some_and(|s| !s.trim().is_empty())
+                    || text_at(&action, &["type"])
+                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("search"))
                 {
                     web_queries += 1
                 }
@@ -575,41 +593,69 @@ fn parse_output_usage(out: &mut Map<String, Value>, items: &[Value]) {
                     }
                 }
             }
+            "custom_tool_call" => {
+                let call_id = obj
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if call_id.starts_with("xs_") {
+                    x_search += 1;
+                } else if call_id.starts_with("as_") {
+                    document_search += 1;
+                } else {
+                    requested += 1;
+                }
+            }
             "function_call" | "local_shell_call" | "shell_call" | "computer_call"
-            | "apply_patch_call" | "custom_tool_call" => requested += 1,
+            | "apply_patch_call" => requested += 1,
             _ => {}
         }
     }
-    if web_calls > 0 {
+    if web_calls > 0
+        && tools
+            .get("web_search_calls")
+            .is_none_or(|value| value.as_i64() == Some(0))
+    {
         tools.insert("web_search_calls".into(), Value::from(web_calls));
+        if out
+            .get("web_search_requests")
+            .is_none_or(|value| value.as_i64() == Some(0))
+        {
+            out.insert("web_search_requests".into(), Value::from(web_calls));
+        }
     }
-    if web_queries > 0 {
-        tools.insert("web_search_queries".into(), Value::from(web_queries));
+    if image_search > 0 {
+        tools
+            .entry("extra")
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .unwrap()
+            .insert("image_search_calls".into(), Value::from(image_search));
     }
-    if sources > 0 {
-        tools.insert("num_sources_used".into(), Value::from(sources));
-    }
-    if file_search > 0 {
-        tools.insert("file_search_calls".into(), Value::from(file_search));
-    }
-    if code_exec > 0 {
-        tools.insert("code_execution_calls".into(), Value::from(code_exec));
-    }
-    if mcp > 0 {
-        tools.insert("mcp_calls".into(), Value::from(mcp));
+    for (key, count) in [
+        ("web_search_queries", web_queries),
+        ("num_sources_used", sources),
+        ("x_search_calls", x_search),
+        ("file_search_calls", file_search),
+        ("document_search_calls", document_search),
+        ("code_execution_calls", code_exec),
+        ("mcp_calls", mcp),
+        ("image_generation_calls", image_count),
+        ("tool_calls_requested", requested),
+    ] {
+        if count > 0 {
+            tools.entry(key).or_insert(Value::from(count));
+        }
     }
     if image_count > 0 {
-        tools.insert("image_generation_calls".into(), Value::from(image_count));
-        out.insert("image_count".into(), Value::from(image_count));
-    }
-    if requested > 0 {
-        tools.insert("tool_calls_requested".into(), Value::from(requested));
+        out.entry("image_count").or_insert(Value::from(image_count));
     }
     if !tools.is_empty() {
         out.insert("tool_usage_details".into(), Value::Object(tools));
     }
     if let Some(meta) = image_meta {
-        out.insert("image_details".into(), meta);
+        out.entry("image_details").or_insert(meta);
     }
 }
 

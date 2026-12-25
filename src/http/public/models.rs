@@ -109,16 +109,23 @@ pub fn select_model_detail(catalog: &Value, id: &str) -> Result<Value, (StatusCo
         ));
     }
     for field in ["data", "models"] {
-        if let Some(items) = catalog.get(field).and_then(Value::as_array) {
-            if let Some(item) = items.iter().find(|m| {
-                m.get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| m.get("slug").and_then(Value::as_str))
-                    == Some(id)
-            }) {
-                return Ok(item.clone());
-            }
+        let Some(items) = catalog.get(field) else {
+            continue;
+        };
+        let Some(items) = items.as_array() else {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                json!({"error":{"message":"Invalid model catalog","type":"api_error"}}),
+            ));
+        };
+        if let Some(item) = items.iter().find(|m| {
+            m.get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| m.get("slug").and_then(Value::as_str))
+                == Some(id)
+        }) {
+            return Ok(item.clone());
         }
     }
     Err((
@@ -354,9 +361,29 @@ pub(crate) async fn catalog_response(
     );
     let plugins = Arc::clone(&state.plugins.read().unwrap_or_else(|e| e.into_inner()));
     let context = request.context("", request.path.clone(), format, format);
+    let interceptor_format = if format == "muse-code" {
+        "openai"
+    } else {
+        format
+    };
+    let mut metadata = BTreeMap::new();
+    if !context.caller_scope.is_empty() {
+        metadata.insert("caller_scope".into(), json!(context.caller_scope));
+    }
+    let provider = context.access.provider.trim();
+    if !provider.is_empty() {
+        metadata.insert("access_provider".into(), json!(provider));
+    }
+    if !context.access.metadata.is_empty() {
+        metadata.insert(
+            "frontend_auth_metadata".into(),
+            json!(context.access.metadata),
+        );
+    }
     let started = chrono::Utc::now();
     for plugin in plugins.iter().filter(|p| {
-        p.is_active()
+        (detail.is_none() || format != "gemini")
+            && p.is_active()
             && p.registration
                 .capabilities
                 .get("response_interceptor")
@@ -393,7 +420,7 @@ pub(crate) async fn catalog_response(
                 )
             })
             .collect();
-        let input = json!({"Kind":"model_list","RequestID":request.request_id.to_string(),"SourceFormat":format,"Model":"","RequestedModel":"","Stream":false,"RequestHeaders":request_headers,"ResponseHeaders":response_headers,"OriginalRequest":null,"RequestBody":null,"Body":STANDARD.encode(&body),"StatusCode":200});
+        let input = json!({"Kind":"model_list","RequestID":request.request_id.to_string(),"SourceFormat":interceptor_format,"Model":"","RequestedModel":"","Stream":false,"RequestHeaders":request_headers,"ResponseHeaders":response_headers,"OriginalRequest":null,"RequestBody":null,"Body":STANDARD.encode(&body),"StatusCode":200,"Metadata":if metadata.is_empty() { None } else { Some(&metadata) }});
         match plugin
             .invoke_with_context(
                 CancellationToken::new(),
@@ -462,26 +489,28 @@ pub(crate) async fn catalog_response(
         }
         body = Bytes::from(value.to_string());
     }
-    RequestInterceptors::new(plugins)
-        .complete(RequestCompletion {
-            request_id: request.request_id.to_string(),
-            trace_id: context.trace_id.to_string(),
-            source_format: format.into(),
-            model: String::new(),
-            requested_model: String::new(),
-            stream: false,
-            outcome: if status.is_success() {
-                CompletionOutcome::Succeeded
-            } else {
-                CompletionOutcome::Failed
-            },
-            status_code: status.as_u16(),
-            error: String::new(),
-            started_at: started,
-            completed_at: chrono::Utc::now(),
-            metadata: BTreeMap::new(),
-        })
-        .await;
+    if detail.is_none() || format != "gemini" {
+        RequestInterceptors::new(plugins)
+            .complete(RequestCompletion {
+                request_id: request.request_id.to_string(),
+                trace_id: context.trace_id.to_string(),
+                source_format: interceptor_format.into(),
+                model: String::new(),
+                requested_model: String::new(),
+                stream: false,
+                outcome: if status.is_success() {
+                    CompletionOutcome::Succeeded
+                } else {
+                    CompletionOutcome::Failed
+                },
+                status_code: status.as_u16(),
+                error: String::new(),
+                started_at: started,
+                completed_at: chrono::Utc::now(),
+                metadata,
+            })
+            .await;
+    }
     let mut response = Response::new(axum::body::Body::from(body.clone()));
     *response.status_mut() = status;
     *response.headers_mut() = crate::http::common::filtered_upstream_headers(&headers);
@@ -490,7 +519,7 @@ pub(crate) async fn catalog_response(
     response
 }
 
-fn home_models(value: &Value) -> Result<Vec<Arc<ModelInfo>>, String> {
+pub(super) fn home_models(value: &Value) -> Result<Vec<Arc<ModelInfo>>, String> {
     let sections = value
         .as_object()
         .ok_or("home models payload is not an object")?;
@@ -540,8 +569,45 @@ fn home_models(value: &Value) -> Result<Vec<Arc<ModelInfo>>, String> {
                     .trim(),
             );
             model.metadata.insert("_home_routes".into(),json!([{"provider":name.trim().to_ascii_lowercase(),"capabilities":value.get("native_capabilities"),"model":Value::Object(value.clone())} ]));
+            if let Some(route) = model
+                .metadata
+                .get_mut("_home_routes")
+                .and_then(Value::as_array_mut)
+                .and_then(|routes| routes.first_mut())
+                .and_then(|route| route.get_mut("model"))
+            {
+                if route.get("metadata_model_id").is_none() {
+                    if let Some(canonical) = value
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.trim().is_empty())
+                    {
+                        route["metadata_model_id"] = json!(canonical.trim());
+                    }
+                }
+                route["explicit_input_modalities"] = json!(
+                    value.contains_key("supportedInputModalities")
+                        || value.contains_key("supported_input_modalities")
+                );
+                route["has_output_modalities"] = json!(
+                    value.contains_key("supportedOutputModalities")
+                        || value.contains_key("supported_output_modalities")
+                );
+                route["explicit_thinking"] = json!(value.contains_key("thinking"));
+            }
             if name.eq_ignore_ascii_case("devin") {
                 model.kind = "devin".into();
+            }
+            if !model.metadata.contains_key("metadata_model_id") {
+                if let Some(canonical) = value
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.trim().is_empty())
+                {
+                    model
+                        .metadata
+                        .insert("metadata_model_id".into(), json!(canonical.trim()));
+                }
             }
             if let Some(thinking) = value.get("thinking") {
                 model.thinking = serde_json::from_value(thinking.clone()).ok();
@@ -635,6 +701,60 @@ fn home_models(value: &Value) -> Result<Vec<Arc<ModelInfo>>, String> {
     Ok(models.into_iter().map(Arc::new).collect())
 }
 
+pub(super) fn home_oauth_context(
+    config: &Value,
+    provider: &str,
+    id: &str,
+    metadata_id: &str,
+    model_name: &str,
+) -> Option<i64> {
+    let provider_name = provider.trim().to_ascii_lowercase();
+    let provider = if matches!(
+        provider_name.as_str(),
+        "codex-free" | "codex-plus" | "codex-team" | "codex-pro"
+    ) {
+        "codex"
+    } else {
+        &provider_name
+    };
+    let settings = config
+        .pointer(&format!("/oauth-settings/{provider}"))?
+        .as_array()?;
+    let ids = [id, metadata_id, model_name];
+    let mut alias_match = None;
+    let mut name_match = None;
+    for setting in settings {
+        let name = setting
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let alias = setting
+            .get("alias")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if name.is_empty() {
+            continue;
+        }
+        let context = setting
+            .get("max-context-length")
+            .or_else(|| setting.get("max_context_length"))
+            .and_then(Value::as_i64)
+            .filter(|value| *value > 0);
+        if !alias.is_empty() && id.eq_ignore_ascii_case(alias) {
+            alias_match = context;
+        } else if alias.is_empty()
+            && ids
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(name))
+        {
+            name_match = context;
+        }
+    }
+    alias_match.or(name_match)
+}
+
 // CLIProxyAPI internal/client/codex/models (MIT); templates remain the live catalog snapshot.
 fn codex_catalog(
     state: &PublicState,
@@ -646,7 +766,11 @@ fn codex_catalog(
     let (_, _, templates) = state.catalogs.codex_snapshot();
     let Some(default) = templates
         .iter()
-        .find(|entry| entry["slug"] == "gpt-5.5")
+        .find(|entry| {
+            entry["slug"]
+                .as_str()
+                .is_some_and(|slug| slug.trim() == "gpt-5.5")
+        })
         .or_else(|| templates.first())
     else {
         return json!({"models":null});
@@ -689,7 +813,11 @@ fn codex_catalog(
                 })
             })
             .unwrap_or_else(|| id.split_once('/').map_or(id, |(_, base)| base.trim()));
-        let template = templates.iter().find(|entry| entry["slug"] == metadata_id);
+        let template = templates.iter().find(|entry| {
+            entry["slug"]
+                .as_str()
+                .is_some_and(|slug| slug.trim() == metadata_id)
+        });
         let mut entry = template.unwrap_or(default).clone();
         let object = entry.as_object_mut().expect("validated Codex template");
         object.remove("cpa_capabilities");
@@ -743,9 +871,13 @@ fn codex_catalog(
             if let Some(value) = model
                 .metadata
                 .get("supportedInputModalities")
+                .or_else(|| model.metadata.get("supported_input_modalities"))
                 .or_else(|| {
-                    info.as_ref()
-                        .and_then(|info| info.metadata.get("supportedInputModalities"))
+                    info.as_ref().and_then(|info| {
+                        info.metadata
+                            .get("supportedInputModalities")
+                            .or_else(|| info.metadata.get("supported_input_modalities"))
+                    })
                 })
                 .and_then(Value::as_array)
             {
@@ -802,6 +934,7 @@ fn codex_catalog(
                     let values = route
                         .metadata
                         .get("supportedInputModalities")
+                        .or_else(|| route.metadata.get("supported_input_modalities"))
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
@@ -878,6 +1011,59 @@ fn codex_catalog(
             {
                 entry["context_window"] = value.clone();
                 entry["max_context_window"] = value.clone();
+            }
+        }
+        if home {
+            let home_routes = model.metadata.get("_home_routes").and_then(Value::as_array);
+            let context = home_routes
+                .into_iter()
+                .flatten()
+                .filter(|route| {
+                    route["provider"].as_str().is_some_and(|provider| {
+                        matches!(
+                            provider.to_ascii_lowercase().as_str(),
+                            "codex" | "codex-free" | "codex-plus" | "codex-team" | "codex-pro"
+                        )
+                    })
+                })
+                .find_map(|route| {
+                    home_oauth_context(
+                        &config.value,
+                        route["provider"].as_str().unwrap_or(""),
+                        id,
+                        metadata_id,
+                        route["model"]["name"].as_str().unwrap_or(""),
+                    )
+                })
+                .or_else(|| {
+                    home_routes
+                        .into_iter()
+                        .flatten()
+                        .filter(|route| {
+                            !route["provider"].as_str().is_some_and(|provider| {
+                                matches!(
+                                    provider.to_ascii_lowercase().as_str(),
+                                    "codex"
+                                        | "codex-free"
+                                        | "codex-plus"
+                                        | "codex-team"
+                                        | "codex-pro"
+                                )
+                            })
+                        })
+                        .find_map(|route| {
+                            home_oauth_context(
+                                &config.value,
+                                route["provider"].as_str().unwrap_or(""),
+                                id,
+                                metadata_id,
+                                route["model"]["name"].as_str().unwrap_or(""),
+                            )
+                        })
+                });
+            if let Some(context) = context {
+                entry["context_window"] = json!(context);
+                entry["max_context_window"] = json!(context);
             }
         }
         if let Some(value) = model

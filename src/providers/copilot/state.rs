@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     hash::Hash,
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 use uuid::Uuid;
 
@@ -24,6 +24,12 @@ pub struct Input {
     pub calls: Vec<String>,
     pub users: Vec<User>,
     pub previous: String,
+    pub chat_issued_ids: HashMap<String, String>,
+    // Pin the final wire batch; payload rules must not substitute an older spelling.
+    pub chat_wire_ids: Vec<String>,
+    // Only exact envelopes generated from tool media may be skipped on the final wire.
+    pub chat_relays: Vec<Uuid>,
+    pub system_reminders: Vec<String>,
 }
 #[derive(Clone, Debug)]
 pub struct User {
@@ -63,6 +69,13 @@ pub fn parse_input(source: &Value, format: &str) -> Input {
     for (index, msg) in array(seq).iter().enumerate() {
         let mut role = text(&msg["role"]);
         if matches!(role, "system" | "developer") {
+            if format == "claude" && role == "system" {
+                if let Some(reminder) =
+                    crate::translate::openai::claude_system_reminder(&msg["content"])
+                {
+                    input.system_reminders.push(reminder);
+                }
+            }
             continue;
         }
         let content = if format == "gemini" {
@@ -126,6 +139,7 @@ pub fn parse_input(source: &Value, format: &str) -> Input {
         }
         if role != "user" {
             input.calls.clear();
+            input.system_reminders.clear();
             continue;
         }
         let mut result = false;
@@ -165,6 +179,7 @@ pub fn parse_input(source: &Value, format: &str) -> Input {
             continue;
         }
         input.calls.clear();
+        input.system_reminders.clear();
         input.initiator = "user".into();
         let bytes = if let Some(s) = content.as_str() {
             content_text.push_str(s);
@@ -321,10 +336,7 @@ impl Turns {
     ) -> Turn {
         let (scope, stable) = scope(auth, context, request);
         if input.initiator == "agent" {
-            let ids = wire_calls(format, body);
-            let mut want = input.calls.clone();
-            want.sort();
-            if let Some(ids) = ids.filter(|ids| want.is_empty() || *ids == want) {
+            if let Some(ids) = input.wire_calls(format, body) {
                 if let Some(turn) = self.parent(
                     scope,
                     input.history,
@@ -389,6 +401,14 @@ impl Turns {
         }
         parent
     }
+    pub fn item_parent(&self, scope: Uuid, id: &str) -> Option<Turn> {
+        self.links
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&Uuid::new_v5(&scope, format!("item:{id}").as_bytes()))
+            .filter(|link| !link.ambiguous)
+            .map(|link| link.turn.clone())
+    }
     pub fn observe(&self, turn: &Turn, format: &str, root: &Value) {
         let mut ids = Vec::new();
         match format {
@@ -410,7 +430,7 @@ impl Turns {
                     }
                 }
             }
-            "openai-response" => {
+            "openai-response" | "codex" => {
                 let typ = text(&root["type"]);
                 if matches!(
                     typ,
@@ -460,6 +480,7 @@ impl Turns {
         messages: &mut [Value],
         restore: bool,
         from_claude: bool,
+        issued_ids: &HashMap<String, String>,
     ) -> (Uuid, bool) {
         if seed == Uuid::nil() {
             return (seed, false);
@@ -482,14 +503,28 @@ impl Turns {
             prefix = Uuid::new_v5(&role_prefix, value.as_bytes());
             let calls = array(&msg["tool_calls"]);
             if role == "assistant" && (!calls.is_empty() || !value.is_empty()) {
+                let mut key = prefix;
                 for call in calls {
-                    prefix = call_digest(
-                        prefix,
-                        text(&call["id"]),
+                    let id = text(&call["id"]);
+                    let original = issued_ids.get(id).map(String::as_str).unwrap_or(id);
+                    let before = key;
+                    key = call_digest(
+                        key,
+                        original,
                         text(&call["function"]["name"]),
                         text(&call["function"]["arguments"]),
                     );
-                    if prefix == Uuid::nil() {
+                    prefix = if original == id && before == prefix {
+                        key
+                    } else {
+                        call_digest(
+                            prefix,
+                            id,
+                            text(&call["function"]["name"]),
+                            text(&call["function"]["arguments"]),
+                        )
+                    };
+                    if prefix == Uuid::nil() || key == Uuid::nil() {
                         return (prefix, restored);
                     }
                 }
@@ -498,7 +533,7 @@ impl Turns {
                         .chat
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .get(&prefix)
+                        .get(&key)
                         .cloned();
                     if let Some(entry) = entry.filter(|e| {
                         !e.ambiguous && e.signatures.len() == array(&msg["tool_calls"]).len()
@@ -658,7 +693,9 @@ pub fn call_digest(mut seed: Uuid, id: &str, name: &str, args: &str) -> Uuid {
     seed = Uuid::new_v5(&seed, name.as_bytes());
     json_digest(seed, &args)
 }
-fn wire_calls(format: &str, body: &Value) -> Option<Vec<String>> {
+fn wire_calls(format: &str, body: &Value, input: &Input) -> Option<Vec<String>> {
+    let mut reminders = input.system_reminders.as_slice();
+    let mut relays = input.chat_relays.as_slice();
     let mut ids = Vec::new();
     for msg in array(
         &body[if format == "openai-response" {
@@ -672,6 +709,25 @@ fn wire_calls(format: &str, body: &Value) -> Option<Vec<String>> {
     {
         match format {
             "openai" => {
+                if msg["role"] == "user" && ids.is_empty() {
+                    if let Some((last, rest)) = reminders.split_last() {
+                        let content = &msg["content"];
+                        if content.as_str() == Some(last.as_str())
+                            || (array(content).len() == 1
+                                && content[0]["type"] == "text"
+                                && content[0]["text"] == *last)
+                        {
+                            reminders = rest;
+                            continue;
+                        }
+                    }
+                    if let Some((last, rest)) = relays.split_last() {
+                        if Uuid::new_v5(&Uuid::nil(), &serde_json::to_vec(msg).unwrap()) == *last {
+                            relays = rest;
+                            continue;
+                        }
+                    }
+                }
                 if msg["role"] != "tool" {
                     break;
                 }
@@ -707,6 +763,34 @@ fn wire_calls(format: &str, body: &Value) -> Option<Vec<String>> {
         None
     } else {
         Some(ids)
+    }
+}
+impl Input {
+    pub fn wire_calls(&self, format: &str, body: &Value) -> Option<Vec<String>> {
+        let mut ids = wire_calls(format, body, self)?;
+        if format == "openai" && !self.chat_issued_ids.is_empty() {
+            if ids != self.chat_wire_ids {
+                return None;
+            }
+            for id in &mut ids {
+                if let Some(issued) = self.chat_issued_ids.get(id) {
+                    *id = issued.clone();
+                }
+            }
+            ids.sort();
+        }
+        let mut want = self.calls.clone();
+        want.sort();
+        if ids.iter().any(String::is_empty)
+            || ids.windows(2).any(|p| p[0] == p[1])
+            || (!want.is_empty() && ids != want)
+        {
+            return None;
+        }
+        Some(ids)
+    }
+    pub fn remember_wire_ids(&mut self, body: &Value) {
+        self.chat_wire_ids = wire_calls("openai", body, self).unwrap_or_default();
     }
 }
 #[derive(Default)]
@@ -757,7 +841,9 @@ impl ChatCapture {
                 }
                 let calls = message["tool_calls"].as_array_mut().unwrap();
                 while calls.len() <= index as usize {
-                    calls.push(json!({"type":"function","id":"","function":{"name":"","arguments":""},"extra_content":{"google":{"thought_signature":""}}}));
+                    calls.push(
+                        json!({"type":"function","id":"","function":{"name":"","arguments":""}}),
+                    );
                 }
                 let target = &mut calls[index as usize];
                 for path in [
@@ -775,7 +861,11 @@ impl ChatCapture {
                                 .and_then(Value::as_str)
                                 .unwrap_or_default()
                         );
-                        *target.pointer_mut(path).unwrap() = json!(value);
+                        if path == "/extra_content/google/thought_signature" {
+                            target["extra_content"] = json!({"google":{"thought_signature":value}});
+                        } else {
+                            *target.pointer_mut(path).unwrap() = json!(value);
+                        }
                     }
                 }
             }

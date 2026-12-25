@@ -107,6 +107,7 @@ pub struct Plan {
     pub replay: Uuid,
     pub owner: Arc<str>,
     pub owner_scope: Uuid,
+    pub owner_alias_scopes: Vec<Uuid>,
     pub credential: String,
     pub first_user: Uuid,
     pub last_user: Uuid,
@@ -129,6 +130,9 @@ impl Plan {
         next.phase = phase;
         next.handoff = handoff;
         next.draft_messages = draft_messages;
+        next.turn.interaction = Uuid::new_v4();
+        next.turn.task = Uuid::new_v4();
+        next.replay = Uuid::new_v4();
         Arc::new(next)
     }
 }
@@ -136,19 +140,27 @@ impl Plan {
 struct SavedResponse {
     plan: Arc<Plan>,
     items: Vec<Value>,
+    generation: Uuid,
     ambiguous: bool,
 }
 struct Session {
     active: Option<Arc<Plan>>,
 }
+#[derive(Clone)]
+struct Preview {
+    plan: Arc<Plan>,
+    key: Uuid,
+    fingerprint: Uuid,
+    parent: Uuid,
+}
 pub struct Router {
     sessions: Mutex<Cache<Uuid, Arc<tokio::sync::Mutex<Session>>>>,
     requests: Mutex<Cache<Uuid, Arc<Plan>>>,
-    request_ids: Mutex<Cache<Uuid, Arc<Plan>>>,
+    request_ids: Mutex<Cache<Uuid, Preview>>,
     plans: Mutex<Cache<Uuid, Arc<Plan>>>,
-    owners: Mutex<Cache<Uuid, Arc<Plan>>>,
-    responses: Mutex<Cache<Uuid, SavedResponse>>,
-    items: Mutex<Cache<Uuid, (Uuid, usize)>>,
+    turns: Arc<state::Turns>,
+    responses: Mutex<Cache<Uuid, Arc<SavedResponse>>>,
+    items: Mutex<Cache<Uuid, (Uuid, Uuid, usize)>>,
     finished: Mutex<(
         std::collections::VecDeque<(
             std::sync::Weak<tokio::sync::Mutex<Option<CachedReply>>>,
@@ -157,14 +169,14 @@ pub struct Router {
         usize,
     )>,
 }
-impl Default for Router {
-    fn default() -> Self {
+impl Router {
+    pub fn new(turns: Arc<state::Turns>) -> Self {
         Self {
             sessions: Mutex::new(Cache::new(512)),
             requests: Mutex::new(Cache::new(4096)),
             request_ids: Mutex::new(Cache::new(4096)),
             plans: Mutex::new(Cache::new(4096)),
-            owners: Mutex::new(Cache::new(4096)),
+            turns,
             responses: Mutex::new(Cache::new(512)),
             items: Mutex::new(Cache::new(4096)),
             finished: Mutex::new((std::collections::VecDeque::new(), 0)),
@@ -200,9 +212,25 @@ impl Router {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&id)
-            .cloned()
+            .map(|preview| preview.plan.clone())
     }
-    fn response(&self, scope: Uuid, id: &str) -> Option<SavedResponse> {
+    fn cache_plan(&self, id: Uuid, preview: Preview, commit: bool) {
+        if commit {
+            self.requests
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(preview.key, preview.plan.clone());
+            self.plans
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(preview.plan.turn.interaction, preview.plan.clone());
+        }
+        self.request_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, preview);
+    }
+    fn response(&self, scope: Uuid, id: &str) -> Option<Arc<SavedResponse>> {
         self.responses
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -213,48 +241,35 @@ impl Router {
             .filter(|r| !r.ambiguous)
             .cloned()
     }
-    pub fn prepare_history(
+    fn resolve_items(
         &self,
-        plan: &Plan,
+        scope: Uuid,
+        replay: Uuid,
         body: &mut Value,
-        format: &str,
-    ) -> Result<(), ExecutionError> {
-        if !matches!(format, "openai-response" | "codex") {
-            return Ok(());
-        }
+    ) -> Result<Option<Arc<Plan>>, ExecutionError> {
         if body.get("conversation").is_some_and(|v| !v.is_null()) {
             return Err(history_error());
         }
-        let input = body["input"].clone();
-        let mut items = if let Some(s) = input.as_str() {
-            vec![json!({"role":"user","content":s})]
-        } else {
-            array(&input).to_vec()
+        let Some(items) = body["input"].as_array() else {
+            return Ok(None);
         };
-        let previous = text(&body["previous_response_id"]);
-        let mut older = 0;
-        if !previous.is_empty() {
-            let parent = self
-                .response(plan.turn.scope, previous)
-                .ok_or_else(history_error)?;
-            let mut prefix = parent.items;
-            if parent.plan.replay != plan.replay {
-                older = prefix.len();
-            }
-            prefix.append(&mut items);
-            items = prefix;
-            body.as_object_mut().unwrap().remove("previous_response_id");
+        if !items.iter().any(|item| item["type"] == "item_reference") {
+            return Ok(None);
         }
-        let mut rebuilt = Vec::new();
+        let mut rebuilt = Vec::with_capacity(items.len());
+        let mut latest = None;
         let mut restored = 0;
         for item in items {
             if item["type"] != "item_reference" {
-                rebuilt.push(item);
+                rebuilt.push(item.clone());
                 continue;
             }
             let id = text(&item["id"]);
-            let key = Uuid::new_v5(&plan.turn.scope, format!("auto-history:{id}").as_bytes());
-            let (response, index) = self
+            if id.is_empty() {
+                return Err(history_error());
+            }
+            let key = Uuid::new_v5(&scope, format!("auto-history:{id}").as_bytes());
+            let (response, generation, index) = self
                 .items
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -266,7 +281,7 @@ impl Router {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(&response)
-                .filter(|r| !r.ambiguous)
+                .filter(|r| !r.ambiguous && r.generation == generation)
                 .cloned()
                 .ok_or_else(history_error)?;
             let mut item = saved
@@ -279,28 +294,134 @@ impl Router {
             if restored > 128 << 10 {
                 return Err(history_error());
             }
-            if saved.plan.replay != plan.replay {
+            latest = Some(saved.plan.clone());
+            if replay != Uuid::nil() && saved.plan.replay != replay {
                 if item["type"] == "reasoning" {
                     continue;
                 }
-                item.as_object_mut().unwrap().remove("id");
+                item.as_object_mut().ok_or_else(history_error)?.remove("id");
             }
             rebuilt.push(item);
         }
-        for item in &mut rebuilt[..older] {
-            if item["type"] == "reasoning" {
-                *item = Value::Null;
+        if latest.is_some() {
+            body["input"] = json!(rebuilt);
+        }
+        Ok(latest)
+    }
+    pub fn prepare_history(
+        &self,
+        plan: &Plan,
+        body: &mut Value,
+        format: &str,
+    ) -> Result<(), ExecutionError> {
+        let responses = matches!(format, "openai-response" | "codex");
+        if responses {
+            self.resolve_items(plan.turn.scope, plan.replay, body)?;
+        }
+        let path = history_path(format);
+        let input = state::parse_input(body, format);
+        let mut items = if let Some(s) = body[path].as_str() {
+            vec![json!({"type":"message","role":"user","content":s})]
+        } else {
+            array(&body[path]).to_vec()
+        };
+        let mut before = input
+            .users
+            .iter()
+            .find(|u| u.digest == plan.first_user)
+            .map(|u| u.index)
+            .unwrap_or(items.len());
+        let previous = text(&body["previous_response_id"]);
+        if responses && !previous.is_empty() {
+            let parent = self
+                .response(plan.turn.scope, previous)
+                .ok_or_else(history_error)?;
+            before = if parent.plan.replay != plan.replay {
+                parent.items.len() + input.users.last().map(|u| u.index).unwrap_or(0)
             } else {
-                if matches!(text(&item["type"]), "compaction" | "item_reference") {
-                    return Err(history_error());
+                0
+            };
+            let mut prefix = parent.items.clone();
+            prefix.append(&mut items);
+            items = prefix;
+            body.as_object_mut().unwrap().remove("previous_response_id");
+        }
+        for item in items.iter_mut().take(before) {
+            if responses {
+                match text(&item["type"]) {
+                    "reasoning" => {
+                        *item = Value::Null;
+                        continue;
+                    }
+                    "compaction" | "item_reference" => return Err(history_error()),
+                    _ => {}
                 }
                 if let Some(map) = item.as_object_mut() {
                     map.remove("id");
                 }
+            } else if format == "gemini" {
+                if let Some(parts) = item["parts"].as_array_mut() {
+                    let had_parts = !parts.is_empty();
+                    parts.retain_mut(|part| {
+                        if part["thought"] == true {
+                            return false;
+                        }
+                        if plan.step().route.endpoint != catalog::CHAT {
+                            if let Some(map) = part.as_object_mut() {
+                                map.remove("thoughtSignature");
+                                map.remove("thought_signature");
+                                for key in ["functionCall", "function_call"] {
+                                    if let Some(call) =
+                                        map.get_mut(key).and_then(Value::as_object_mut)
+                                    {
+                                        call.remove("thoughtSignature");
+                                        call.remove("thought_signature");
+                                    }
+                                }
+                            }
+                        }
+                        true
+                    });
+                    if had_parts && parts.is_empty() {
+                        *item = Value::Null;
+                    }
+                }
+            } else if item["role"] == "assistant" {
+                let map = item.as_object_mut().unwrap();
+                for key in [
+                    "reasoning_text",
+                    "reasoning_content",
+                    "reasoning_opaque",
+                    "reasoning_signature",
+                    "signature",
+                    "encrypted_content",
+                ] {
+                    map.remove(key);
+                }
+                if plan.step().route.endpoint != catalog::CHAT {
+                    if let Some(calls) = map.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                        for call in calls {
+                            if let Some(google) = call
+                                .pointer_mut("/extra_content/google")
+                                .and_then(Value::as_object_mut)
+                            {
+                                google.remove("thought_signature");
+                            }
+                        }
+                    }
+                }
+                if let Some(content) = map.get_mut("content").and_then(Value::as_array_mut) {
+                    content.retain(|part| {
+                        !matches!(text(&part["type"]), "thinking" | "redacted_thinking")
+                    });
+                    if format == "claude" && content.is_empty() {
+                        *item = Value::Null;
+                    }
+                }
             }
         }
-        rebuilt.retain(|v| !v.is_null());
-        body["input"] = json!(rebuilt);
+        items.retain(|item| !item.is_null());
+        body[path] = json!(items);
         Ok(())
     }
     pub fn observe_response(
@@ -325,33 +446,64 @@ impl Router {
         }
         let key = Uuid::new_v5(&plan.turn.scope, format!("auto-history:{id}").as_bytes());
         let mut cache = self.responses.lock().unwrap_or_else(|e| e.into_inner());
-        let ambiguous = cache
+        let (generation, ambiguous) = cache
             .get(&key)
-            .is_some_and(|r| r.ambiguous || r.items != items || r.plan.replay != plan.replay);
+            .map(|r| {
+                (
+                    r.generation,
+                    r.ambiguous
+                        || r.items != items
+                        || r.plan.turn.interaction != plan.turn.interaction,
+                )
+            })
+            .unwrap_or_else(|| (Uuid::new_v4(), false));
+        let offset = items.len() - array(output).len();
         cache.insert(
             key,
-            SavedResponse {
+            Arc::new(SavedResponse {
                 plan: plan.clone(),
-                items: items.clone(),
+                items,
+                generation,
                 ambiguous,
-            },
+            }),
         );
         drop(cache);
         let mut index = self.items.lock().unwrap_or_else(|e| e.into_inner());
-        for (i, item) in items.iter().enumerate() {
+        for (i, item) in array(output).iter().enumerate() {
+            let i = offset + i;
             let id = text(&item["id"]);
             if !id.is_empty() {
                 let item_key =
                     Uuid::new_v5(&plan.turn.scope, format!("auto-history:{id}").as_bytes());
-                if index.get(&item_key).is_some_and(|v| *v != (key, i)) {
-                    index.insert(item_key, (Uuid::nil(), 0));
+                if index
+                    .get(&item_key)
+                    .is_some_and(|v| *v != (key, generation, i))
+                {
+                    index.insert(item_key, (Uuid::nil(), Uuid::nil(), 0));
                 } else {
-                    index.insert(item_key, (key, i));
+                    index.insert(item_key, (key, generation, i));
                 }
             }
         }
     }
     pub fn observe_delivery(&self, plan: &Arc<Plan>, format: &str, event: &Value) {
+        let format = if format == "codex" {
+            "openai-response"
+        } else {
+            format
+        };
+        self.turns.observe(&plan.turn, format, event);
+        let mut owner_turn = plan.turn.clone();
+        owner_turn.scope = plan.owner_scope;
+        self.turns.observe(&owner_turn, format, event);
+        for scope in &plan.owner_alias_scopes {
+            owner_turn.scope = *scope;
+            self.turns.observe(&owner_turn, format, event);
+        }
+        self.plans
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(plan.turn.interaction, plan.clone());
         let mut ids = Vec::new();
         match format {
             "openai" => {
@@ -391,43 +543,88 @@ impl Router {
             _ => {}
         }
         let mut tools = plan.tools.lock().unwrap_or_else(|e| e.into_inner());
-        let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
         for (id, value) in ids {
             if id.is_empty() {
                 continue;
             }
             tools.delivered.entry(id.into()).or_insert(value);
-            owners.insert(
-                Uuid::new_v5(&plan.owner_scope, format!("call:{id}").as_bytes()),
-                plan.clone(),
-            );
         }
+    }
+    fn parent_plan(&self, scope: Uuid, input: &Input) -> Option<Arc<Plan>> {
+        if input.calls.iter().any(String::is_empty) {
+            return None;
+        }
+        let turn = self
+            .turns
+            .parent(scope, input.history, &input.calls, &input.previous)?;
+        self.plans
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&turn.interaction)
+            .cloned()
     }
     pub fn continuation_owner(
         &self,
         request: &ExecutionRequest,
         context: &RequestContext,
     ) -> Arc<str> {
-        let tier =
-            catalog::tier(crate::translate::common::thinking::parse_suffix(&request.model).model);
-        let scope = owner_scope(context, tier);
-        let Ok(body) = serde_json::from_slice::<Value>(&request.payload) else {
+        let model = request.model.trim().to_lowercase();
+        let base = crate::translate::common::thinking::parse_suffix(&model).model;
+        let tier = catalog::tier(base);
+        let keys = if tier.is_empty() {
+            let mut keys = vec![format!("alias:{base}")];
+            if base != model {
+                keys.push(format!("alias:{model}"));
+            }
+            keys
+        } else {
+            vec![tier.to_owned()]
+        };
+        let Ok(mut body) = serde_json::from_slice::<Value>(&request.payload) else {
             return Arc::from("");
         };
-        let input = state::parse_input(&body, &request.source_format);
-        let mut owner = None;
-        let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
-        for id in input.calls {
-            let key = Uuid::new_v5(&scope, format!("call:{id}").as_bytes());
-            let Some(plan) = owners.get(&key) else {
+        if request.source_format.as_ref() == "gemini" {
+            let Ok(normalized) = normalize_gemini(body) else {
                 return Arc::from("");
             };
-            if owner.as_ref().is_some_and(|o| o != &plan.owner) {
-                return Arc::from("");
-            }
-            owner = Some(plan.owner.clone());
+            body = normalized;
         }
-        owner.unwrap_or_else(|| Arc::from(""))
+        let input = state::parse_input(&body, &request.source_format);
+        for key in keys {
+            let scope = owner_scope(context, &key);
+            let mut owner = self.parent_plan(scope, &input).map(|p| p.owner.clone());
+            let mut valid = true;
+            if matches!(request.source_format.as_ref(), "openai-response" | "codex") {
+                for item in array(&body["input"])
+                    .iter()
+                    .filter(|item| item["type"] == "item_reference")
+                {
+                    let Some(turn) = self.turns.item_parent(scope, text(&item["id"])) else {
+                        valid = false;
+                        break;
+                    };
+                    let Some(plan) = self
+                        .plans
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&turn.interaction)
+                        .cloned()
+                    else {
+                        valid = false;
+                        break;
+                    };
+                    if owner.as_ref().is_some_and(|owner| *owner != plan.owner) {
+                        valid = false;
+                        break;
+                    }
+                    owner = Some(plan.owner.clone());
+                }
+            }
+            if valid && let Some(owner) = owner {
+                return owner;
+            }
+        }
+        Arc::from("")
     }
 }
 fn owner_scope(context: &RequestContext, tier: &str) -> Uuid {
@@ -447,21 +644,18 @@ impl CopilotProvider {
         request: &ExecutionRequest,
         context: &RequestContext,
     ) -> Arc<str> {
-        if catalog::tier(crate::translate::common::thinking::parse_suffix(&request.model).model)
-            .is_empty()
-        {
-            return Arc::from("");
-        }
         self.auto.continuation_owner(request, context)
     }
     pub(super) async fn plan_auto(
         &self,
-        request: &ExecutionRequest,
+        request: &mut ExecutionRequest,
         credential: Arc<CredentialSnapshot>,
         context: &RequestContext,
         tier: &str,
         cancel: &CancellationToken,
+        commit: bool,
     ) -> Result<Route, ExecutionError> {
+        request.metadata.remove("copilot.route_selection_failed");
         let now = (self.clock)();
         let catalog = self.account_catalog(&credential, &request.model)?;
         if !catalog.has_tier(tier, now) {
@@ -470,93 +664,120 @@ impl CopilotProvider {
                 "copilot: Fusion tier is unavailable for this account",
             ));
         }
-        let body: Value = serde_json::from_slice(&request.payload)
+        let mut body: Value = serde_json::from_slice(&request.payload)
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
-        let body = if request.source_format.as_ref() == "gemini" {
-            normalize_gemini(body)?
-        } else {
-            body
-        };
-        let input = state::parse_input(&body, &request.source_format);
+        if !body.is_object() {
+            return Err(history_error());
+        }
+        if request.source_format.as_ref() == "gemini" {
+            body = normalize_gemini(body)?;
+        }
         let owner_scope = owner_scope(context, tier);
+        let aliases = catalog.aliases.get(tier).map_or(&[][..], Vec::as_slice);
+        let requested = if context.requested_model.is_empty() {
+            &request.model
+        } else {
+            &context.requested_model
+        };
+        let fallback = crate::translate::common::thinking::parse_suffix(requested).model;
+        let names = aliases
+            .iter()
+            .map(String::as_str)
+            .chain(aliases.is_empty().then_some(fallback));
+        let owner_alias_scopes: Vec<_> = names
+            .map(|name| name.trim().to_lowercase())
+            .filter(|name| !name.is_empty() && catalog::tier(name).is_empty())
+            .map(|name| self::owner_scope(context, &format!("alias:{name}")))
+            .collect();
         let credential_key = state::credential_key(&credential);
         let scope = Uuid::new_v5(&owner_scope, credential_key.as_bytes());
-        if input.initiator == "agent" && !input.calls.is_empty() {
-            let mut parent = None;
-            let mut owners = self.auto.owners.lock().unwrap_or_else(|e| e.into_inner());
-            for id in &input.calls {
-                let plan=owners.get(&Uuid::new_v5(&owner_scope,format!("call:{id}").as_bytes())).cloned().ok_or_else(||failure(StatusCode::BAD_REQUEST,"copilot: Fusion routing cannot identify the originating tool turn; resend its call IDs and conversation history"))?;
-                if plan.owner != credential.id
-                    || plan.credential != credential_key
-                    || parent
-                        .as_ref()
-                        .is_some_and(|p: &Arc<Plan>| p.turn.interaction != plan.turn.interaction)
-                {
-                    return Err(history_error());
+        let mut referenced =
+            if matches!(request.source_format.as_ref(), "openai-response" | "codex") {
+                self.auto.resolve_items(scope, Uuid::nil(), &mut body)?
+            } else {
+                None
+            };
+        let input = state::parse_input(&body, &request.source_format);
+        if referenced.as_ref().is_some_and(|p| {
+            input.users.len() > 1 && input.users[input.users.len() - 2].digest != p.last_user
+        }) {
+            referenced = None;
+        }
+        let previous = if input.previous.is_empty() {
+            None
+        } else {
+            Some(
+                self.auto
+                    .response(scope, &input.previous)
+                    .ok_or_else(history_error)?
+                    .plan
+                    .clone(),
+            )
+        };
+        let count = request.operation.as_ref() == "count_tokens";
+        if input.initiator == "agent" {
+            if let Some(plan) = self.auto.parent_plan(scope, &input) {
+                if !count && plan.selection.expires_at <= now {
+                    return Err(failure(
+                        StatusCode::BAD_REQUEST,
+                        "copilot: Fusion routing tool turn token expired; resend the full conversation history in a new turn",
+                    ));
                 }
-                parent = Some(plan);
+                if commit && !count && !input.calls.is_empty() {
+                    plan.tools
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .continued = true;
+                }
+                self.auto.cache_plan(
+                    context.request_id,
+                    Preview {
+                        plan: plan.clone(),
+                        key: Uuid::nil(),
+                        fingerprint: Uuid::nil(),
+                        parent: Uuid::nil(),
+                    },
+                    false,
+                );
+                return Ok(plan.step().route.clone());
             }
-            drop(owners);
-            let plan = parent.unwrap();
-            if request.operation.as_ref() != "count_tokens" && plan.selection.expires_at <= now {
-                return Err(failure(
-                    StatusCode::BAD_REQUEST,
-                    "copilot: Fusion routing tool turn token expired; resend the full conversation history in a new turn",
-                ));
+            if previous.is_some() || !input.calls.is_empty() {
+                return Err(history_error());
             }
-            if request.operation.as_ref() != "count_tokens" {
-                plan.tools
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .continued = true;
-            }
-            self.auto
-                .request_ids
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(context.request_id, plan.clone());
-            return Ok(plan.step().route.clone());
         }
         let stable = context.session_id.as_ref().is_some_and(|s| !s.is_empty());
-        let key = if stable {
-            let mut key = Uuid::new_v5(&scope, request.source_format.as_bytes());
-            key = Uuid::new_v5(&key, &request.payload);
-            key = Uuid::new_v5(
-                &key,
-                request
-                    .headers
-                    .get("idempotency-key")
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or_default()
-                    .trim()
-                    .as_bytes(),
-            );
-            key
+        let transcript = Uuid::new_v5(
+            &Uuid::nil(),
+            &serde_json::to_vec(&body[history_path(&request.source_format)]).unwrap(),
+        );
+        let idempotency = request
+            .headers
+            .get("idempotency-key")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .trim();
+        let key = if !idempotency.is_empty() {
+            Uuid::new_v5(
+                &scope,
+                format!("idempotency:{idempotency}:{transcript}:{}", input.previous).as_bytes(),
+            )
+        } else if !input.previous.is_empty() || stable && input.users.len() > 1 {
+            Uuid::new_v5(
+                &scope,
+                format!("transcript:{transcript}:{}", input.previous).as_bytes(),
+            )
         } else {
-            context.request_id
+            Uuid::new_v5(&scope, format!("request:{}", context.request_id).as_bytes())
         };
-        if let Some(plan) = self
-            .auto
-            .requests
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .cloned()
-        {
-            if plan.selection.expires_at <= now {
-                return Err(failure(
-                    StatusCode::BAD_REQUEST,
-                    "copilot: Fusion routing turn token expired; submit a new user turn",
-                ));
-            }
-            self.auto
-                .request_ids
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(context.request_id, plan.clone());
-            return Ok(plan.step().route.clone());
-        }
-        let session_key = if stable { scope } else { key };
+        let fingerprint = Uuid::new_v5(
+            &scope,
+            &serde_json::to_vec(&(request.source_format.as_ref(), &body)).unwrap(),
+        );
+        let session_key = if stable && input.initiator != "agent" {
+            scope
+        } else {
+            key
+        };
         let gate = {
             let mut sessions = self.auto.sessions.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(session) = sessions.get(&session_key) {
@@ -568,44 +789,19 @@ impl CopilotProvider {
             }
         };
         let mut session = tokio::select! {_=cancel.cancelled()=>return Err(cancelled()),session=gate.lock()=>session};
-        // Another caller can finish this lookup while we wait for the account session.
-        if let Some(plan) = self
-            .auto
-            .requests
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-            .cloned()
-        {
-            if plan.selection.expires_at <= (self.clock)() {
-                return Err(failure(
-                    StatusCode::BAD_REQUEST,
-                    "copilot: Fusion routing turn token expired; submit a new user turn",
-                ));
-            }
-            self.auto
-                .request_ids
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(context.request_id, plan.clone());
-            return Ok(plan.step().route.clone());
-        }
-        let mut active = session.active.clone();
-        if !input.previous.is_empty() {
-            active = Some(
-                self.auto
-                    .response(scope, &input.previous)
-                    .ok_or_else(history_error)?
-                    .plan,
-            );
-        }
-        if request.operation.as_ref() == "count_tokens" {
+        let mut active = previous.or(referenced).or_else(|| session.active.clone());
+        if count {
             if let Some(active) = active {
-                self.auto
-                    .request_ids
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(context.request_id, active.clone());
+                self.auto.cache_plan(
+                    context.request_id,
+                    Preview {
+                        plan: active.clone(),
+                        key,
+                        fingerprint,
+                        parent: Uuid::nil(),
+                    },
+                    false,
+                );
                 return Ok(active.step().route.clone());
             }
             let (model, endpoint) = match request.source_format.as_ref() {
@@ -647,6 +843,7 @@ impl CopilotProvider {
                 replay: Uuid::new_v4(),
                 owner: credential.id.clone(),
                 owner_scope,
+                owner_alias_scopes,
                 credential: credential_key,
                 first_user: Uuid::nil(),
                 last_user: Uuid::nil(),
@@ -660,12 +857,43 @@ impl CopilotProvider {
                 original_trailing: 0,
                 draft_messages: 0,
             });
-            self.auto
-                .request_ids
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(context.request_id, plan);
+            self.auto.cache_plan(
+                context.request_id,
+                Preview {
+                    plan,
+                    key,
+                    fingerprint,
+                    parent: Uuid::nil(),
+                },
+                false,
+            );
             return Ok(route);
+        }
+        if let Some(plan) = self
+            .auto
+            .requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            if plan.selection.expires_at <= now {
+                return Err(failure(
+                    StatusCode::BAD_REQUEST,
+                    "copilot: Fusion routing turn token expired; submit a new user turn",
+                ));
+            }
+            self.auto.cache_plan(
+                context.request_id,
+                Preview {
+                    plan: plan.clone(),
+                    key,
+                    fingerprint,
+                    parent: Uuid::nil(),
+                },
+                false,
+            );
+            return Ok(plan.step().route.clone());
         }
         if input.users.is_empty() {
             return Err(failure(
@@ -687,6 +915,31 @@ impl CopilotProvider {
             } else if users[users.len() - 2].digest != old.last_user {
                 active = None;
             }
+        }
+        let parent = active
+            .as_ref()
+            .map(|p| p.turn.interaction)
+            .unwrap_or_default();
+        let preview = self
+            .auto
+            .request_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&context.request_id)
+            .cloned();
+        if let Some(preview) = preview.filter(|p| {
+            p.key == key
+                && p.fingerprint == fingerprint
+                && p.parent == parent
+                && p.plan.turn.scope == scope
+                && p.plan.selection.expires_at > now
+        }) {
+            if commit {
+                session.active = Some(preview.plan.clone());
+            }
+            let route = preview.plan.step().route.clone();
+            self.auto.cache_plan(context.request_id, preview, commit);
+            return Ok(route);
         }
         let session_id = active
             .as_ref()
@@ -770,7 +1023,22 @@ impl CopilotProvider {
             }
             let candidate = self
                 .select_route(&credential, &catalog, tier, session_id, payload, cancel)
-                .await?;
+                .await
+                .inspect_err(|error| {
+                    if self.home.is_some() && matches!(error.status.as_u16(), 401 | 402 | 403 | 429)
+                    {
+                        request.metadata.insert(
+                            "home_result_model".into(),
+                            json!(
+                                crate::translate::common::thinking::parse_suffix(&request.model)
+                                    .model
+                            ),
+                        );
+                        request
+                            .metadata
+                            .insert("copilot.route_selection_failed".into(), json!(true));
+                    }
+                })?;
             if tier == "balance" {
                 anchor = candidate.scores;
                 if !text(&candidate.rl["state_token"]).is_empty() {
@@ -841,6 +1109,7 @@ impl CopilotProvider {
             replay,
             owner: credential.id.clone(),
             owner_scope,
+            owner_alias_scopes,
             credential: credential_key,
             first_user,
             last_user,
@@ -854,22 +1123,19 @@ impl CopilotProvider {
             original_trailing: trailing,
             draft_messages: 0,
         });
-        self.auto
-            .requests
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, plan.clone());
-        self.auto
-            .request_ids
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(context.request_id, plan.clone());
-        self.auto
-            .plans
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(plan.turn.interaction, plan.clone());
-        session.active = Some(plan.clone());
+        self.auto.cache_plan(
+            context.request_id,
+            Preview {
+                plan: plan.clone(),
+                key,
+                fingerprint,
+                parent,
+            },
+            commit,
+        );
+        if commit {
+            session.active = Some(plan.clone());
+        }
         Ok(plan.step().route.clone())
     }
     async fn select_route(
@@ -945,7 +1211,7 @@ impl CopilotProvider {
                         break;
                     }
                 }
-                Err(error) => {
+                Err(mut error) => {
                     if cancel.is_cancelled() {
                         return Err(cancelled());
                     }
@@ -958,6 +1224,8 @@ impl CopilotProvider {
                     if tier != "balance" {
                         break;
                     }
+                    error.request_scoped = true;
+                    error.credential_scoped = false;
                     return Err(error);
                 }
             }
@@ -1357,3 +1625,7 @@ pub fn normalize_gemini(mut body: Value) -> Result<Value, ExecutionError> {
     }
     Ok(body)
 }
+
+#[cfg(test)]
+#[path = "auto_tests.rs"]
+mod tests;

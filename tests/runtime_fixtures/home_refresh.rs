@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use oxyproxy_api::{
-    core::CredentialSnapshot,
+    core::{CredentialSnapshot, ProxyConnectionPoolOverride},
     home::{
         HomeClient, HomeConfig,
         resp::{Connection, Frame},
@@ -44,10 +44,16 @@ async fn home_refresh_preserves_authoritative_metadata_and_token_fences() {
                             let request: Value = serde_json::from_slice(&args[1]).unwrap();
                             assert_eq!(request["type"], "refresh");
                             assert_eq!(request["access_token_sha256"], format!("{:x}", Sha256::digest(b"old-token")));
-                            let auth = json!({"id":"credential.json","provider":"claude","generation":7,"credential_version":5,"status":"active","attributes":{"home":"authoritative"},"metadata":{"access_token":"rotated-token","unknown":{"nested":true}}});
+                            let mut auth = json!({"id":"credential.json","provider":"claude","generation":7,"credential_version":5,"status":"active","attributes":{"home":"authoritative"},"metadata":{"access_token":"rotated-token","unknown":{"nested":true}}});
+                            match request["auth_index"].as_str().unwrap() {
+                                "wrapped" => auth["proxy_connection_pool"] = json!({"enabled":false,"idle-conn-timeout":" 5m ","max-idle-conns-per-host":0}),
+                                "raw" => auth["proxy_connection_pool"] = json!({}),
+                                _ => {}
+                            }
                             let reply = match request["auth_index"].as_str().unwrap() {
                                 "wrapped" => json!({"auth":auth,"auth_index":"returned-index"}),
                                 "raw" => auth,
+                                "f8283fa3c9ece54a" => auth,
                                 index => panic!("unexpected auth index {index}"),
                             };
                             Bytes::from(serde_json::to_vec(&reply).unwrap())
@@ -86,12 +92,30 @@ async fn home_refresh_preserves_authoritative_metadata_and_token_fences() {
             .await
     });
     ready_rx.await.unwrap();
-    for index in ["wrapped", "raw"] {
+    for index in ["wrapped", "raw", ""] {
         let original = Arc::new(CredentialSnapshot {
-            id: Arc::from("credential.json"),
-            provider: Arc::from("claude"),
-            file_name: Arc::from("credential.json"),
+            id: Arc::from(if index.is_empty() {
+                "id"
+            } else {
+                "credential.json"
+            }),
+            provider: Arc::from(if index.is_empty() { "codex" } else { "claude" }),
+            file_name: Arc::from(if index.is_empty() {
+                ""
+            } else {
+                "credential.json"
+            }),
             auth_index: Arc::from(index),
+            attributes: BTreeMap::from([("api_key".into(), "key".into())]),
+            proxy_connection_pool: Some(if index.is_empty() {
+                ProxyConnectionPoolOverride::default()
+            } else {
+                ProxyConnectionPoolOverride {
+                    enabled: Some(true),
+                    max_idle_conns_per_host: Some(8),
+                    ..Default::default()
+                }
+            }),
             metadata: BTreeMap::from([
                 ("Token".into(), json!({"accessToken":" old-token "})),
                 ("superseded".into(), json!(true)),
@@ -108,13 +132,32 @@ async fn home_refresh_preserves_authoritative_metadata_and_token_fences() {
         );
         assert_eq!(
             updated.auth_index.as_ref(),
-            if index == "wrapped" {
-                "returned-index"
-            } else {
-                "raw"
+            match index {
+                "wrapped" => "returned-index",
+                "raw" => "raw",
+                _ => "f8283fa3c9ece54a",
             }
         );
-        assert_eq!(updated.file_name.as_ref(), "credential.json");
+        assert_eq!(
+            updated.file_name.as_ref(),
+            if index.is_empty() {
+                ""
+            } else {
+                "credential.json"
+            }
+        );
+        assert_eq!(
+            updated.proxy_connection_pool,
+            match index {
+                "wrapped" => Some(ProxyConnectionPoolOverride {
+                    enabled: Some(false),
+                    idle_conn_timeout: " 5m ".into(),
+                    max_idle_conns_per_host: Some(0),
+                }),
+                "raw" => Some(ProxyConnectionPoolOverride::default()),
+                _ => None,
+            }
+        );
         assert_eq!((updated.generation, updated.credential_version), (7, 5));
         assert_eq!(updated.attributes["home"], "authoritative");
     }

@@ -42,7 +42,7 @@ pub(super) async fn execute(
         &prepared.request,
         TransportProfile::Standard,
         openai::proxy(&prepared.request, &credential),
-        ConnectionPool::Credential(credential.id.clone()),
+        ConnectionPool::for_credential(&credential),
         Vec::new(),
     );
     let response = tokio::select! {
@@ -57,6 +57,7 @@ pub(super) async fn execute(
             failure
         })?,
     };
+    prepared.observe_response_headers(&response.headers);
     if let Some(capture) = &capture {
         let _ = capture.response_metadata(response.status.as_u16(), &response.headers);
     }
@@ -347,6 +348,10 @@ impl State {
         Ok(())
     }
     async fn emit(&mut self, mut body: Bytes, terminal: bool) {
+        if self.seed.native_format == self.seed.response_format {
+            self.output.push_back((Ok(body), terminal));
+            return;
+        }
         let hooks = self.seed.context.translation_hooks.as_ref();
         if let Some(hooks) = hooks {
             body = hooks

@@ -24,9 +24,17 @@ pub fn resolve_model(raw: &str, effort: &str, budget: i64, catalogs: &Catalogs) 
     if let Some(open) = clean.rfind('(').filter(|_| clean.ends_with(')')) {
         requested = clean[open + 1..clean.len() - 1].trim().to_ascii_lowercase();
         base = clean[..open].trim().to_owned();
-        if let Ok(n) = requested.parse::<i64>() {
+        if let Ok(n) = requested.parse::<i64>()
+            && n >= -1
+        {
             token_budget = n;
-            requested = if n == 0 { "none".into() } else { String::new() };
+            requested = if n == 0 {
+                "none".into()
+            } else if n == -1 {
+                "auto".into()
+            } else {
+                String::new()
+            };
         }
     } else if let Some((name, suffix)) = clean.rsplit_once(':') {
         base = name.trim().to_owned();
@@ -34,7 +42,23 @@ pub fn resolve_model(raw: &str, effort: &str, budget: i64, catalogs: &Catalogs) 
     }
     let lower = base.to_ascii_lowercase();
     let normalized = lower.replace('.', "-");
-    let effort = normalize_effort(&requested, token_budget);
+    let mut effort = normalize_effort(&requested, token_budget);
+    if effort == "auto" {
+        let catalog_model = if normalized == "gemini-3-flash" {
+            "gemini-3-8-flash"
+        } else {
+            &normalized
+        };
+        let info = catalogs
+            .lookup_devin(catalog_model)
+            .or_else(|| catalogs.lookup_devin(&lower));
+        let levels = info
+            .as_ref()
+            .and_then(|info| info.thinking.as_ref())
+            .map(|t| t.levels.as_slice())
+            .unwrap_or(&[]);
+        effort = thinking::clamp_level("medium", levels).to_owned();
+    }
     match normalized.as_str() {
         "claude-haiku-4-5" => return "MODEL_PRIVATE_11".into(),
         "gpt-4-1" => return "MODEL_CHAT_GPT_4_1_2025_04_14".into(),
@@ -235,7 +259,9 @@ fn normalize_effort(raw: &str, budget: i64) -> String {
         "none" | "off" | "disabled" => "none".into(),
         "auto" | "adaptive" => "auto".into(),
         "" => {
-            if budget > 0 {
+            if budget == -1 {
+                "auto".into()
+            } else if budget > 0 {
                 thinking::budget_to_level(budget).unwrap_or("").into()
             } else {
                 String::new()

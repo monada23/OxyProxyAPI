@@ -45,12 +45,27 @@ pub async fn upgrade(
     };
     let upgrade = match upgrade {
         Ok(upgrade) => upgrade,
-        Err(error) => return error.into_response(),
+        Err(error) => {
+            let response = error.into_response();
+            public.capture_response(response.status(), response.headers(), &[]);
+            public.finish_capture(&state).await;
+            return response;
+        }
     };
     let socket_state = state.clone();
     let authority = public.authority.clone();
-    let mut response =
-        upgrade.on_upgrade(move |socket| session(socket_state, socket, uri, headers, authority));
+    if let Some(capture) = &public.request_capture {
+        capture.defer_finish();
+    }
+    let capture = public.request_capture.clone();
+    let mut capture_guard = CaptureGuard {
+        logger: state.logger.clone(),
+        capture: capture.clone(),
+    };
+    let mut response = upgrade.on_upgrade(move |socket| async move {
+        session(socket_state, socket, uri, headers, authority, capture).await;
+        capture_guard.finish().await;
+    });
     if let Some(turn) = public
         .inbound_headers()
         .get("x-codex-turn-state")
@@ -61,8 +76,35 @@ pub async fn upgrade(
             .insert("x-codex-turn-state", turn.clone());
     }
     public.capture_response(response.status(), response.headers(), &[]);
-    public.finish_capture(&state).await;
     response
+}
+struct CaptureGuard {
+    logger: Arc<crate::logging::Logger>,
+    capture: Option<Arc<crate::logging::RequestCapture>>,
+}
+impl CaptureGuard {
+    async fn finish(&mut self) {
+        if let Some(capture) = &self.capture {
+            capture.release_deferred_finish();
+            if let Err(error) = self.logger.finish(capture).await {
+                tracing::warn!(%error, "failed to finish websocket request capture");
+            }
+        }
+        self.capture = None;
+    }
+}
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        if let Some(capture) = self.capture.take() {
+            capture.release_deferred_finish();
+            let logger = self.logger.clone();
+            tokio::spawn(async move {
+                if let Err(error) = logger.finish(&capture).await {
+                    tracing::warn!(%error, "failed to finish websocket request capture");
+                }
+            });
+        }
+    }
 }
 
 struct SessionGuard {
@@ -89,11 +131,15 @@ async fn frame_request(
     uri: &Uri,
     headers: &HeaderMap,
     payload: Bytes,
+    capture: Option<Arc<crate::logging::RequestCapture>>,
 ) -> Result<PublicRequest, Value> {
     let mut request = Request::new(Body::from(payload));
     *request.method_mut() = Method::POST;
     *request.uri_mut() = uri.clone();
     *request.headers_mut() = headers.clone();
+    request
+        .extensions_mut()
+        .insert(crate::http::public::request::SkipRequestCapture);
     let remove: Vec<_> = request
         .headers()
         .keys()
@@ -108,9 +154,11 @@ async fn frame_request(
     for name in remove {
         request.headers_mut().remove(name);
     }
-    read_request(state, request)
+    let mut public = read_request(state, request)
         .await
-        .map_err(|error| ws_error(error.status, &error.message, &HeaderMap::new()))
+        .map_err(|error| ws_error(error.status, &error.message, &HeaderMap::new()))?;
+    public.request_capture = capture;
+    Ok(public)
 }
 async fn session(
     state: Arc<PublicState>,
@@ -118,6 +166,7 @@ async fn session(
     uri: Uri,
     headers: HeaderMap,
     authority: crate::core::coordinator::ExecutionAuthority,
+    capture: Option<Arc<crate::logging::RequestCapture>>,
 ) {
     let id: Arc<str> = Arc::from(Uuid::new_v4().to_string());
     let _session = SessionGuard {
@@ -126,11 +175,35 @@ async fn session(
     };
     let cancel = CancellationToken::new();
     let _guard = cancel.clone().drop_guard();
-    let (mut sink, mut source) = socket.split();
+    let (sink, mut source) = socket.split();
+    let writer_capture = capture.clone();
+    let mut sink = sink.with(move |message: Message| {
+        match &message {
+            Message::Text(text) => {
+                record_websocket_event(&writer_capture, "websocket.response", text.as_bytes())
+            }
+            Message::Binary(bytes) => {
+                record_websocket_event(&writer_capture, "websocket.response", bytes)
+            }
+            Message::Ping(bytes) => {
+                record_websocket_event(&writer_capture, "websocket.ping.sent", bytes)
+            }
+            Message::Pong(bytes) => {
+                record_websocket_event(&writer_capture, "websocket.pong.sent", bytes)
+            }
+            Message::Close(frame) => record_websocket_event(
+                &writer_capture,
+                "websocket.close.sent",
+                frame.as_ref().map_or(&[], |frame| frame.reason.as_bytes()),
+            ),
+        }
+        futures_util::future::ready(Ok::<_, axum::Error>(message))
+    });
     let (input_tx, mut input) = mpsc::channel::<Bytes>(16);
     let (control_tx, mut controls) = mpsc::channel::<Control>(1);
     let active: Arc<RwLock<Option<Active>>> = Arc::default();
     let model: Arc<RwLock<String>> = Arc::default();
+    let reader_capture = capture.clone();
     let reader_state = state.clone();
     let reader_cancel = cancel.clone();
     let reader_active = active.clone();
@@ -146,9 +219,32 @@ async fn session(
             let payload = match message {
                 Ok(Message::Text(text)) => Bytes::copy_from_slice(text.as_bytes()),
                 Ok(Message::Binary(bytes)) => bytes,
-                Ok(Message::Close(_)) | Err(_) => break,
-                _ => continue,
+                Ok(Message::Close(frame)) => {
+                    record_websocket_event(
+                        &reader_capture,
+                        "websocket.close",
+                        frame.as_ref().map_or(&[], |frame| frame.reason.as_bytes()),
+                    );
+                    break;
+                }
+                Ok(Message::Ping(bytes)) => {
+                    record_websocket_event(&reader_capture, "websocket.ping", &bytes);
+                    continue;
+                }
+                Ok(Message::Pong(bytes)) => {
+                    record_websocket_event(&reader_capture, "websocket.pong", &bytes);
+                    continue;
+                }
+                Err(error) => {
+                    record_websocket_event(
+                        &reader_capture,
+                        "websocket.disconnect",
+                        error.to_string().as_bytes(),
+                    );
+                    break;
+                }
             };
+            record_websocket_event(&reader_capture, "websocket.request", &payload);
             let value = serde_json::from_slice::<Value>(&payload).unwrap_or(Value::Null);
             let native_turn = reader_active
                 .read()
@@ -170,6 +266,7 @@ async fn session(
                     &reader_uri,
                     &reader_headers,
                     payload.clone(),
+                    reader_capture.clone(),
                 )
                 .await
                 {
@@ -240,6 +337,7 @@ async fn session(
                     &reader_uri,
                     &reader_headers,
                     payload.clone(),
+                    reader_capture.clone(),
                 )
                 .await
                 {
@@ -302,6 +400,7 @@ async fn session(
                     &reader_uri,
                     &reader_headers,
                     payload.clone(),
+                    reader_capture.clone(),
                 )
                 .await
                 {
@@ -387,12 +486,17 @@ async fn session(
     let mut committed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut next_ping = tokio::time::Instant::now();
     let mut handoffs = VecDeque::<WebsocketInput>::new();
+    let mut pending_inputs = VecDeque::new();
     'connection: loop {
         // Keepalive is frozen by the operation owner, never inferred from client metadata.
         let (payload, handoff) = if let Some(input) = handoffs.pop_front() {
-            native = false;
-            pinned.clear();
+            if !input.same_socket {
+                native = false;
+                pinned.clear();
+            }
             (input.request.payload.clone(), Some(input))
+        } else if let Some(payload) = pending_inputs.pop_front() {
+            (payload, None)
         } else {
             (
                 tokio::select! {
@@ -404,19 +508,20 @@ async fn session(
                 None,
             )
         };
-        let mut public = match frame_request(&state, &uri, &headers, payload.clone()).await {
-            Ok(public) => public,
-            Err(value) => {
-                if sink
-                    .send(Message::Text(value.to_string().into()))
-                    .await
-                    .is_err()
-                {
-                    break;
+        let mut public =
+            match frame_request(&state, &uri, &headers, payload.clone(), capture.clone()).await {
+                Ok(public) => public,
+                Err(value) => {
+                    if sink
+                        .send(Message::Text(value.to_string().into()))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         if let Some(input) = &handoff {
             public.request_id = input.context.request_id;
             public.request_capture = input.context.request_capture.clone();
@@ -425,12 +530,6 @@ async fn session(
             Ok(value) => value,
             Err(message) => {
                 let value = ws_error(StatusCode::BAD_REQUEST, &message, &HeaderMap::new());
-                public.capture_response(
-                    StatusCode::BAD_REQUEST,
-                    &HeaderMap::new(),
-                    value.to_string().as_bytes(),
-                );
-                public.finish_capture(&state).await;
                 if sink
                     .send(Message::Text(value.to_string().into()))
                     .await
@@ -446,9 +545,55 @@ async fn session(
             Some(input) => (Some(input.request), Some(input.context), input.retry),
             None => (None, None, None),
         };
-        *model.write().unwrap_or_else(|e| e.into_inner()) = current_model.clone();
-        public.original_body = payload;
         let mut value = value;
+        let config = state
+            .config
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let (_, _, templates) = state.catalogs.codex_snapshot();
+        let preparation = super::boundary::prepare(
+            &mut value,
+            public.inbound_headers(),
+            config
+                .get("client.codex.optimize-multi-agent-v2")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true),
+            config
+                .get("upstream.codex.orphan-delegation-compatibility")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true),
+            &state,
+            &public,
+            &templates,
+            &cancel,
+        );
+        {
+            tokio::pin!(preparation);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break 'connection,
+                    _ = &mut preparation => break,
+                    payload = input.recv() => match payload {
+                        Some(payload) => pending_inputs.push_back(payload),
+                        None => break 'connection,
+                    },
+                    control = controls.recv() => {
+                        if let Some(control) = control {
+                            let value = match control {
+                                Control::Handoff(input) => { handoffs.extend(input); continue; }
+                                Control::Error(value) => value,
+                                Control::Interrupt(_) => ws_error(StatusCode::BAD_REQUEST, "no active response to interrupt", &HeaderMap::new()),
+                            };
+                            if sink.send(Message::Text(value.to_string().into())).await.is_err() {
+                                break 'connection;
+                            }
+                        }
+                    },
+                }
+            }
+        }
         super::http::sanitize_tool_outputs(&mut value);
         let mut execution = if let Some(mut request) = handoff_request {
             request.model = Arc::from(current_model.clone());
@@ -468,7 +613,10 @@ async fn session(
             .metadata
             .insert("downstream_websocket".into(), json!(true));
         if native
-            && (value.get("previous_response_id").is_some() || value["type"] == "response.append")
+            && (value["previous_response_id"]
+                .as_str()
+                .is_some_and(|id| !id.trim().is_empty())
+                || value["type"] == "response.append")
         {
             execution
                 .metadata
@@ -663,10 +811,29 @@ async fn session(
                         let kind=value["type"].as_str().unwrap_or("");
                         if kind=="response.created" {completed=false;if let Some(turn)=active.write().unwrap_or_else(|e|e.into_inner()).as_mut(){turn.response_id=value["response"]["id"].as_str().unwrap_or("").to_owned();turn.terminal=false;}}
                         if matches!(kind,"response.completed"|"response.done"|"response.incomplete") {completed=true;transcript.complete(&value);if let Some(turn)=active.write().unwrap_or_else(|e|e.into_inner()).as_mut(){turn.terminal=true;}}
+                        if kind=="response.failed" {if let Some(turn)=active.write().unwrap_or_else(|e|e.into_inner()).as_mut(){turn.terminal=true;}}
                         committed.store(true, std::sync::atomic::Ordering::SeqCst);
                         if sink.send(Message::Text(String::from_utf8_lossy(&bytes).into_owned().into())).await.is_err(){break 'connection;}
                     },
-                    Some(Err(_))=>break 'connection,
+                    Some(Err(error))=>{
+                        if !active.read().unwrap_or_else(|e|e.into_inner()).as_ref().is_some_and(|turn| turn.terminal) {
+                            let failure = crate::core::stream_preparation::StreamPreparationFailure::from_body_error(&error);
+                            let value = failure.as_ref().map_or_else(
+                                || ws_error(StatusCode::BAD_GATEWAY, &error.to_string(), &HeaderMap::new()),
+                                |failure| {
+                                    let message = if failure.error.body.is_empty() {
+                                        failure.error.message.as_ref()
+                                    } else {
+                                        std::str::from_utf8(&failure.error.body).unwrap_or(&failure.error.message)
+                                    };
+                                    ws_error(failure.error.status, message, &failure.error.headers)
+                                },
+                            );
+                            committed.store(true, std::sync::atomic::Ordering::SeqCst);
+                            let _ = sink.send(Message::Text(value.to_string().into())).await;
+                        }
+                        break 'connection;
+                    },
                     None=>break,
                 },
                 _ = tokio::time::sleep_until(next_ping), if keepalive_seconds>0 => {committed.store(true, std::sync::atomic::Ordering::SeqCst);if sink.send(Message::Ping(Bytes::new())).await.is_err(){break 'connection;} next_ping+=std::time::Duration::from_secs(keepalive_seconds);},
@@ -692,6 +859,18 @@ async fn session(
     let _ = sink.close().await;
 }
 
+fn record_websocket_event(
+    capture: &Option<Arc<crate::logging::RequestCapture>>,
+    event: &str,
+    payload: &[u8],
+) {
+    if let Some(capture) = capture
+        && let Err(error) = capture.websocket_event(event, payload)
+    {
+        tracing::warn!(%error, "failed to capture websocket event");
+    }
+}
+
 pub fn websocket_stream(response: ExecutionResponse) -> ResponseTransformFuture {
     Box::pin(frame_response(response, false))
 }
@@ -705,7 +884,10 @@ async fn prepared_frame_response(
     preparation: AttemptStreamPreparation,
     codex: bool,
 ) -> Result<ExecutionResponse, crate::core::stream_preparation::StreamPreparationFailure> {
-    preparation.map_response(|response| Ok(framed_response(response, codex)))?.bootstrap().await
+    preparation
+        .map_response(|response| Ok(framed_response(response, codex)))?
+        .bootstrap()
+        .await
 }
 async fn frame_response(
     response: ExecutionResponse,
@@ -866,84 +1048,82 @@ impl Transcript {
                     value[field] = previous.clone();
                 }
             }
-            if incremental
-                && !replacement
-                && (!explicit_parent.is_empty() || !self.response_id.is_empty())
-            {
-                value["previous_response_id"] = json!(if explicit_parent.is_empty() {
-                    &self.response_id
-                } else {
-                    &explicit_parent
-                });
-            } else {
-                value
-                    .as_object_mut()
-                    .ok_or("invalid JSON websocket request")?
-                    .remove("previous_response_id");
-                if !replacement && !full_transcript {
-                    let mut merged = self.request["input"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default();
-                    merged.extend(self.output.iter().cloned().map(|mut item| {
-                        if let Some(metadata) = item
-                            .get_mut("internal_chat_message_metadata_passthrough")
-                            .and_then(Value::as_object_mut)
-                        {
-                            metadata.remove("content_token_count");
-                            if metadata.is_empty() {
-                                item.as_object_mut()
-                                    .unwrap()
-                                    .remove("internal_chat_message_metadata_passthrough");
-                            }
-                        }
-                        item
-                    }));
-                    merged.extend(value["input"].as_array().unwrap().iter().cloned());
-                    let mut calls = HashSet::new();
-                    merged.retain(|item| {
-                        !matches!(
-                            item["type"].as_str(),
-                            Some("function_call" | "custom_tool_call")
-                        ) || item["call_id"]
-                            .as_str()
-                            .is_none_or(|id| id.is_empty() || calls.insert(id.to_owned()))
-                    });
-                    let mut ids: HashMap<String, (usize, bool)> = HashMap::new();
-                    let outputs: HashSet<_> = merged
-                        .iter()
-                        .filter(|item| {
-                            matches!(
-                                item["type"].as_str(),
-                                Some("function_call_output" | "custom_tool_call_output")
-                            )
-                        })
-                        .filter_map(|item| item["call_id"].as_str().map(str::to_owned))
-                        .collect();
-                    for (index, item) in merged.iter().enumerate() {
-                        if let Some(id) = item["id"].as_str().filter(|id| !id.is_empty()) {
-                            let referenced = item["call_id"]
-                                .as_str()
-                                .is_some_and(|call| outputs.contains(call));
-                            if referenced || ids.get(id).is_none_or(|(_, previous)| !*previous) {
-                                ids.insert(id.to_owned(), (index, referenced));
-                            }
+            if incremental {
+                if value["type"] == "response.append"
+                    && explicit_parent.is_empty()
+                    && !self.response_id.is_empty()
+                {
+                    value["previous_response_id"] = json!(self.response_id);
+                }
+                value["stream"] = json!(true);
+                return Ok(value);
+            }
+            value
+                .as_object_mut()
+                .ok_or("invalid JSON websocket request")?
+                .remove("previous_response_id");
+            if !replacement && !full_transcript {
+                let mut merged = self.request["input"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                merged.extend(self.output.iter().cloned().map(|mut item| {
+                    if let Some(metadata) = item
+                        .get_mut("internal_chat_message_metadata_passthrough")
+                        .and_then(Value::as_object_mut)
+                    {
+                        metadata.remove("content_token_count");
+                        if metadata.is_empty() {
+                            item.as_object_mut()
+                                .unwrap()
+                                .remove("internal_chat_message_metadata_passthrough");
                         }
                     }
-                    value["input"] = Value::Array(
-                        merged
-                            .into_iter()
-                            .enumerate()
-                            .filter(|(index, item)| {
-                                item["id"].as_str().is_none_or(|id| {
-                                    id.is_empty()
-                                        || ids.get(id).is_some_and(|(keep, _)| keep == index)
-                                })
-                            })
-                            .map(|(_, item)| item)
-                            .collect(),
-                    );
+                    item
+                }));
+                merged.extend(value["input"].as_array().unwrap().iter().cloned());
+                let mut calls = HashSet::new();
+                merged.retain(|item| {
+                    !matches!(
+                        item["type"].as_str(),
+                        Some("function_call" | "custom_tool_call")
+                    ) || item["call_id"]
+                        .as_str()
+                        .is_none_or(|id| id.is_empty() || calls.insert(id.to_owned()))
+                });
+                let mut ids: HashMap<String, (usize, bool)> = HashMap::new();
+                let outputs: HashSet<_> = merged
+                    .iter()
+                    .filter(|item| {
+                        matches!(
+                            item["type"].as_str(),
+                            Some("function_call_output" | "custom_tool_call_output")
+                        )
+                    })
+                    .filter_map(|item| item["call_id"].as_str().map(str::to_owned))
+                    .collect();
+                for (index, item) in merged.iter().enumerate() {
+                    if let Some(id) = item["id"].as_str().filter(|id| !id.is_empty()) {
+                        let referenced = item["call_id"]
+                            .as_str()
+                            .is_some_and(|call| outputs.contains(call));
+                        if referenced || ids.get(id).is_none_or(|(_, previous)| !*previous) {
+                            ids.insert(id.to_owned(), (index, referenced));
+                        }
+                    }
                 }
+                value["input"] = Value::Array(
+                    merged
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(index, item)| {
+                            item["id"].as_str().is_none_or(|id| {
+                                id.is_empty() || ids.get(id).is_some_and(|(keep, _)| keep == index)
+                            })
+                        })
+                        .map(|(_, item)| item)
+                        .collect(),
+                );
             }
         }
         if first && value["model"].as_str().unwrap_or("").trim().is_empty() {
@@ -961,6 +1141,21 @@ impl Transcript {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        if matches!(
+            value["type"].as_str(),
+            Some("response.completed" | "response.done")
+        ) && self.output.iter().any(|item| {
+            matches!(
+                item["type"].as_str(),
+                Some("compaction" | "compaction_summary")
+            )
+        }) {
+            self.request["input"] = json!([]);
+            self.request
+                .as_object_mut()
+                .unwrap()
+                .remove("previous_response_id");
+        }
         self.response_id = value["response"]["id"].as_str().unwrap_or("").to_owned();
         self.pending = self
             .output

@@ -1,5 +1,7 @@
+mod boundary;
 mod error;
 pub mod http;
+mod spawn_models;
 pub mod websocket;
 pub use error::{error_chunk, sanitize_error};
 
@@ -55,14 +57,22 @@ impl SseJsonValidationState {
             chunk
         };
         if !self.pending.is_empty() && !self.pending.ends_with(b"\n") && !chunk.starts_with(b"\n") {
-            let first = trim(chunk.split(|byte| *byte == b'\n').next().unwrap_or_default());
+            let first = trim(
+                chunk
+                    .split(|byte| *byte == b'\n')
+                    .next()
+                    .unwrap_or_default(),
+            );
             if first.starts_with(b"data:") || first.starts_with(b"event:") {
                 self.pending.extend_from_slice(b"\n");
             }
         }
         self.pending.extend_from_slice(chunk);
         let mut validated = 0;
-        while let Some(end) = self.pending[validated..].windows(2).position(|bytes| bytes == b"\n\n") {
+        while let Some(end) = self.pending[validated..]
+            .windows(2)
+            .position(|bytes| bytes == b"\n\n")
+        {
             let end = validated + end + 2;
             if let Err(error) = Self::validate(&self.pending[validated..end]) {
                 if validated == 0 {
@@ -79,7 +89,8 @@ impl SseJsonValidationState {
             self.pending.truncate(validated);
         } else if data_payload(tail).is_none_or(|payload| {
             let payload = trim(&payload);
-            payload.is_empty() || payload == b"[DONE]"
+            payload.is_empty()
+                || payload == b"[DONE]"
                 || serde_json::from_slice::<serde::de::IgnoredAny>(payload).is_ok()
         }) {
             validated = self.pending.len();
@@ -89,7 +100,10 @@ impl SseJsonValidationState {
 
     fn finish(&mut self) -> Result<(), String> {
         self.previous_cr = false;
-        let result = self.pending_error.take().map_or_else(|| Self::validate(&self.pending), Err);
+        let result = self
+            .pending_error
+            .take()
+            .map_or_else(|| Self::validate(&self.pending), Err);
         self.pending.clear();
         result
     }
@@ -99,12 +113,17 @@ impl SseJsonValidationState {
             return Ok(());
         };
         let payload = trim(&payload);
-        if payload.is_empty() || payload == b"[DONE]"
+        if payload.is_empty()
+            || payload == b"[DONE]"
             || serde_json::from_slice::<serde::de::IgnoredAny>(payload).is_ok()
         {
             return Ok(());
         }
-        Err(format!("invalid SSE data JSON (len={}): {:?}", payload.len(), String::from_utf8_lossy(&payload[..payload.len().min(512)])))
+        Err(format!(
+            "invalid SSE data JSON (len={}): {:?}",
+            payload.len(),
+            String::from_utf8_lossy(&payload[..payload.len().min(512)])
+        ))
     }
 }
 

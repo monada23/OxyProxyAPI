@@ -11,7 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const QUOTA_BACKOFF_BASE: Duration = Duration::from_secs(1);
 pub const QUOTA_BACKOFF_MAX: Duration = Duration::from_secs(1800);
 pub const MIN_QUOTA_COOLDOWN_FLOOR: Duration = Duration::from_secs(10);
 pub const TRANSIENT_ERROR_COOLDOWN: Duration = Duration::from_secs(60);
@@ -93,6 +92,7 @@ pub(super) struct CredentialState {
     pub terminal: bool,
     reset_at: Option<chrono::DateTime<chrono::Utc>>,
     model_resets: HashMap<Arc<str>, chrono::DateTime<chrono::Utc>>,
+    devin_revalidate_after: Option<Instant>,
     wraps: HashMap<Arc<str>, super::source_state::SourceRecord>,
 }
 #[derive(Default)]
@@ -107,6 +107,8 @@ pub(super) struct Layer {
     sequence: u64,
     reason: CooldownReason,
     source: Option<super::source_state::SourceRecord>,
+    quota_source: Option<super::source_state::SourceRecord>,
+    quota_shadow: Option<(Instant, Option<super::source_state::SourceRecord>, u32)>,
 }
 impl Layer {
     fn has_deadline(&self) -> bool {
@@ -178,17 +180,51 @@ impl Layer {
         }
         true
     }
+    fn retry_round_eligible(&self, now: Instant) -> bool {
+        if self.source.as_ref().is_some_and(|source| {
+            source
+                .fields
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                == Some("disabled")
+        }) {
+            return false;
+        }
+        self.source
+            .as_ref()
+            .and_then(|source| source.fields.get("last_error"))
+            .filter(|error| !error.is_null())
+            .map_or_else(
+                || self.quota_active(now),
+                |error| {
+                    matches!(
+                        error.get("http_status").and_then(serde_json::Value::as_u64),
+                        Some(403 | 408 | 429 | 500 | 502 | 503 | 504)
+                    )
+                },
+            )
+    }
     fn apply(
         &mut self,
         outcome: &AttemptOutcome,
         sequence: u64,
         config: &SchedulerConfig,
         disabled: bool,
+        devin: bool,
         now: Instant,
     ) {
         if outcome.success {
             if sequence > self.sequence && !outcome.count_tokens {
+                let force = self.force;
+                let quota_force = self.quota_force;
                 *self = Self::default();
+                if outcome.operator_verification {
+                    self.force = force.filter(|until| *until > now);
+                    self.quota_force = quota_force.filter(|until| *until > now);
+                    if self.force.is_some() || self.quota_force.is_some() {
+                        self.reason = CooldownReason::Forced;
+                    }
+                }
             }
             return;
         }
@@ -245,6 +281,9 @@ impl Layer {
                 CooldownReason::Quota
             };
             self.record_outcome(outcome);
+            if devin {
+                self.quota_source = self.source.clone();
+            }
             if force {
                 self.quota_force = Some(self.quota_force.map_or(deadline, |old| old.max(deadline)));
             }
@@ -307,6 +346,8 @@ impl Layer {
                 reason
             };
             self.sequence = self.sequence.max(sequence);
+        }
+        if duration.is_some() || transient {
             self.record_outcome(outcome);
         }
     }
@@ -315,9 +356,231 @@ impl Layer {
         self.non_quota = None;
         self.non_auth = None;
         self.level = 0;
+        self.quota_source = None;
+        self.quota_shadow = None;
+    }
+    fn devin_exhaustion(source: &super::source_state::SourceRecord) -> bool {
+        let message = source
+            .fields
+            .get("last_error")
+            .and_then(|error| error.get("message"))
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                source
+                    .fields
+                    .get("status_message")
+                    .and_then(serde_json::Value::as_str)
+            })
+            .unwrap_or("")
+            .as_bytes();
+        let contains = |word: &[u8]| {
+            message
+                .windows(word.len())
+                .any(|part| part.eq_ignore_ascii_case(word))
+        };
+        contains(b"quota") && contains(b"exhausted") && (contains(b"daily") || contains(b"weekly"))
     }
 }
 impl CredentialState {
+    pub(super) fn claim_devin_revalidation(
+        &mut self,
+        credential: &CredentialSnapshot,
+        now: Instant,
+        wall: chrono::DateTime<chrono::Utc>,
+    ) -> bool {
+        if credential.provider.as_ref() != "devin"
+            || credential.disabled
+            || credential.status.as_ref() == "disabled"
+            || self.terminal
+            || self.credential.reason == CooldownReason::Authentication
+            || self.devin_revalidate_after.is_some_and(|next| next > now)
+        {
+            return false;
+        }
+        let recover = self
+            .credential
+            .quota
+            .filter(|until| *until > now && self.credential.credential_quota)
+            .into_iter()
+            .chain(
+                self.models
+                    .values()
+                    .filter(|layer| {
+                        layer
+                            .quota_source
+                            .as_ref()
+                            .is_some_and(Layer::devin_exhaustion)
+                    })
+                    .filter_map(|layer| layer.quota.filter(|until| *until > now)),
+            )
+            .min();
+        let Some(recover) = recover else {
+            return false;
+        };
+        let since = ["last_refreshed_at", "quota_observed_at"]
+            .into_iter()
+            .find_map(|key| {
+                credential
+                    .metadata
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            });
+        let due = since
+            .and_then(|since| {
+                (since.with_timezone(&chrono::Utc) + chrono::Duration::hours(1) - wall)
+                    .to_std()
+                    .ok()
+            })
+            .and_then(|remaining| now.checked_add(remaining))
+            .unwrap_or(now)
+            .min(recover);
+        if due > now {
+            return false;
+        }
+        self.devin_revalidate_after = Some((now + Duration::from_secs(3600)).min(recover));
+        true
+    }
+
+    pub(super) fn restore_devin_observation(
+        &mut self,
+        previous: &CredentialSnapshot,
+        updated: &CredentialSnapshot,
+        now: Instant,
+        wall: chrono::DateTime<chrono::Utc>,
+    ) {
+        if updated.provider.as_ref() != "devin"
+            || updated.disabled
+            || self.terminal
+            || self.credential.reason == CooldownReason::Authentication
+        {
+            return;
+        }
+        let observed = |auth: &CredentialSnapshot| {
+            auth.metadata
+                .get("quota_observed_at")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                .map(|value| value.with_timezone(&chrono::Utc))
+        };
+        let Some(observed_at) = observed(updated) else {
+            return;
+        };
+        if observed_at > wall || observed(previous).is_some_and(|old| observed_at <= old) {
+            return;
+        }
+        if ![
+            "daily_quota_remaining_percent",
+            "weekly_quota_remaining_percent",
+        ]
+        .iter()
+        .all(|key| {
+            updated
+                .metadata
+                .get("quota_signals")
+                .and_then(|signals| signals.get(*key))
+                .is_some_and(|value| {
+                    value
+                        .as_i64()
+                        .or_else(|| {
+                            value.as_str().and_then(|value| {
+                                value
+                                    .trim()
+                                    .trim_end_matches('%')
+                                    .trim()
+                                    .parse::<i64>()
+                                    .ok()
+                            })
+                        })
+                        .is_some_and(|percent| percent > 0)
+                })
+        }) {
+            return;
+        }
+        let credential_quota = self.credential.credential_quota;
+        for layer in std::iter::once(&mut self.credential).chain(self.models.values_mut()) {
+            if !layer.quota_active(now)
+                || !(layer.credential_quota
+                    || layer
+                        .quota_source
+                        .as_ref()
+                        .is_some_and(Layer::devin_exhaustion))
+                || layer
+                    .quota_source
+                    .as_ref()
+                    .is_none_or(|source| source.updated_at > observed_at)
+            {
+                continue;
+            }
+            layer.quota = None;
+            layer.credential_quota = false;
+            layer.level = 0;
+            layer.quota_source = None;
+            if let Some((until, source, level)) = layer
+                .quota_shadow
+                .take()
+                .filter(|(until, _, _)| *until > now)
+            {
+                layer.quota = Some(until);
+                layer.quota_source = source;
+                layer.level = level;
+            }
+        }
+        if credential_quota && !self.credential.credential_quota {
+            self.wraps.clear();
+        }
+    }
+
+    pub(super) fn rescope_devin_quota(
+        &mut self,
+        credential: &CredentialSnapshot,
+        enabled: bool,
+        now: Instant,
+    ) {
+        if !enabled
+            || credential.provider.as_ref() != "devin"
+            || credential.disabled
+            || credential.status.as_ref() == "disabled"
+            || self.terminal
+            || self.credential.reason == CooldownReason::Authentication
+            || !self.credential.credential_quota
+            || !self.credential.quota_active(now)
+            || self.credential.quota_force.is_some_and(|until| until > now)
+        {
+            return;
+        }
+        let quota = self.credential.quota;
+        for (model, layer) in &mut self.models {
+            let Some(source) = self
+                .wraps
+                .get(model)
+                .filter(|source| Layer::devin_exhaustion(source))
+            else {
+                continue;
+            };
+            if let Some(until) = layer.quota.filter(|until| *until > now)
+                && !layer
+                    .quota_source
+                    .as_ref()
+                    .is_some_and(Layer::devin_exhaustion)
+            {
+                layer.quota_shadow = Some((until, layer.quota_source.take(), layer.level));
+            }
+            layer.quota = layer.quota.into_iter().chain(quota).max();
+            layer.quota_source = Some(source.clone());
+            layer.sequence = layer.sequence.max(self.credential.sequence);
+            layer.reason = CooldownReason::Quota;
+            if layer.source.is_none() {
+                layer.source = layer.quota_source.clone();
+            }
+        }
+        self.credential.quota = None;
+        self.credential.credential_quota = false;
+        self.credential.level = 0;
+        self.credential.quota_source = None;
+        self.wraps.clear();
+    }
+
     pub fn blocked_by_quota_or_auth(&self, model: &str, now: Instant) -> bool {
         self.terminal
             || self.credential.quota_active(now)
@@ -353,6 +616,49 @@ impl CredentialState {
                     .any(|(_, layer)| layer.quota_active(now)),
         ))
     }
+    pub fn retry_round_delay(&self, model: &str, now: Instant) -> Option<Duration> {
+        let Some((until, _)) = self.blocked_until(model, now) else {
+            return Some(Duration::ZERO);
+        };
+        if self.credential.credential_quota && self.credential.quota_active(now) {
+            return self
+                .credential
+                .retry_round_eligible(now)
+                .then(|| until.saturating_duration_since(now));
+        }
+        let mut model_blocked = false;
+        for (_, layer) in self
+            .models
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(model))
+        {
+            if layer.deadline(now).is_some() {
+                if !layer.retry_round_eligible(now) {
+                    return None;
+                }
+                model_blocked = true;
+            }
+        }
+        (model_blocked || self.credential.retry_round_eligible(now))
+            .then(|| until.saturating_duration_since(now))
+    }
+
+    pub fn transient_zero_wait(&self, model: &str, now: Instant) -> bool {
+        if self.credential.quota_active(now)
+            || self
+                .models
+                .iter()
+                .any(|(key, layer)| key.eq_ignore_ascii_case(model) && layer.quota_active(now))
+        {
+            return false;
+        }
+        self.models
+            .get(model)
+            .unwrap_or(&self.credential)
+            .source
+            .as_ref()
+            .is_some_and(|source| source.error_code() == "transient_rate_limit")
+    }
     /// A quota bit alone is insufficient: independent shadows and force blocks still win.
     pub fn quota_only_block(&self, model: &str, now: Instant) -> bool {
         std::iter::once(&self.credential)
@@ -363,6 +669,108 @@ impl CredentialState {
                     .map(|(_, layer)| layer),
             )
             .all(|layer| layer.quota_only(now))
+    }
+    pub(super) fn catalog_projection(
+        &self,
+        model: &str,
+        now: Instant,
+    ) -> crate::registry::ClientModelProjection {
+        let mut non_quota = None;
+        let mut quota_until = None;
+        let mut open_ended = self.terminal;
+        for layer in std::iter::once(&self.credential).chain(
+            self.models
+                .iter()
+                .filter(|(key, _)| key.eq_ignore_ascii_case(model))
+                .map(|(_, layer)| layer),
+        ) {
+            for until in [layer.quota, layer.quota_force]
+                .into_iter()
+                .flatten()
+                .filter(|until| *until > now)
+            {
+                quota_until = Some(quota_until.map_or(until, |old: Instant| old.max(until)));
+            }
+            if layer.quota_only(now) {
+                continue;
+            }
+            // Stop hiding at the non-quota expiry, even if a longer quota remains.
+            let until = layer
+                .deadlines()
+                .filter(|until| *until > now && layer.quota_only(*until))
+                .min();
+            if let Some(until) = until {
+                non_quota = Some(non_quota.map_or(until, |old: Instant| old.max(until)));
+            } else {
+                open_ended = true;
+            }
+        }
+        let suspension = if open_ended {
+            Some(("unavailable", None))
+        } else if let Some(until) = non_quota {
+            Some(("unavailable", Some(until)))
+        } else {
+            quota_until.map(|until| ("quota", Some(until)))
+        };
+        crate::registry::ClientModelProjection {
+            suspension,
+            quota_until,
+        }
+    }
+    pub(super) fn antigravity_credits_eligible(&self, model: &str, now: Instant) -> bool {
+        if self.terminal || self.credential.deadline(now).is_some() {
+            return false;
+        }
+        self.models
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(model))
+            .all(|(_, layer)| {
+                if layer.force.is_some_and(|until| until > now)
+                    || layer.quota_force.is_some_and(|until| until > now)
+                    || layer.non_auth.is_some_and(|until| until > now)
+                {
+                    return false;
+                }
+                let source = layer.source.as_ref();
+                if source.is_some_and(|source| {
+                    source
+                        .fields
+                        .get("status")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("disabled")
+                        || source.time("non_capacity_cooldown_until") > chrono::Utc::now()
+                        || source.flag("unavailable") && layer.deadline(now).is_none()
+                }) {
+                    return false;
+                }
+                if layer.deadline(now).is_none() {
+                    return true;
+                }
+                let Some(error) = source.and_then(|source| source.fields.get("last_error")) else {
+                    return layer.quota_only(now);
+                };
+                let status = error
+                    .get("http_status")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as u16;
+                let hint = error
+                    .pointer("/metadata/antigravity_credits_retry_hint_ns")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|hint| hint.parse::<u64>().ok())
+                    .map(Duration::from_nanos);
+                matches!(status, 429 | 503)
+                    && (status != 429 || layer.quota_only(now))
+                    && crate::providers::antigravity::credits_admission::eligible_status(
+                        status,
+                        error
+                            .get("message")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                            .as_bytes(),
+                        hint,
+                        false,
+                    )
+            })
     }
     pub fn quota_reason(&self, now: Instant) -> CooldownReason {
         if self.credential.credential_quota && self.credential.quota_active(now) {
@@ -383,7 +791,6 @@ impl CredentialState {
         if !force
             && (outcome.request_scoped
                 || outcome.stream_truncated
-                || (outcome.count_tokens && outcome.status == Some(404))
                 || matches!(
                     outcome.error_code.as_deref(),
                     Some(
@@ -418,19 +825,61 @@ impl CredentialState {
         } else {
             watermark
         };
-        let model = super::canonical_model(&lease.model);
+        if outcome.success && outcome.operator_verification {
+            if lease.sequence > self.credential.sequence && self.credential.credential_quota {
+                self.credential.quota = None;
+                self.credential.credential_quota = false;
+                self.credential.level = 0;
+                if self.credential.force.is_none_or(|until| until <= now)
+                    && self.credential.quota_force.is_none_or(|until| until <= now)
+                    && self.credential.non_quota.is_none_or(|until| until <= now)
+                {
+                    self.credential = Layer::default();
+                }
+            }
+        }
+        let model = lease.state_model.as_ref();
         if model.is_empty() || outcome.credential_scoped {
-            self.credential
-                .apply(outcome, sequence, config, disabled, now);
+            self.credential.apply(
+                outcome,
+                sequence,
+                config,
+                disabled,
+                lease.credential.provider.as_ref() == "devin",
+                now,
+            );
             if outcome.status == Some(429) && outcome.credential_scoped && !model.is_empty() {
                 self.models.entry(Arc::from(model)).or_default();
+                if lease.credential.provider.as_ref() == "devin"
+                    && let Some(source) = &self.credential.quota_source
+                {
+                    let mut source = source.clone();
+                    source.model = model.into();
+                    source.auth_id = lease.credential.id.to_string();
+                    source.provider = lease.credential.provider.to_string();
+                    self.wraps.insert(Arc::from(model), source);
+                }
             }
         } else {
             if let Some(layer) = self.models.get_mut(model) {
-                layer.apply(outcome, sequence, config, disabled, now);
+                layer.apply(
+                    outcome,
+                    sequence,
+                    config,
+                    disabled,
+                    lease.credential.provider.as_ref() == "devin",
+                    now,
+                );
             } else {
                 let mut layer = Layer::default();
-                layer.apply(outcome, sequence, config, disabled, now);
+                layer.apply(
+                    outcome,
+                    sequence,
+                    config,
+                    disabled,
+                    lease.credential.provider.as_ref() == "devin",
+                    now,
+                );
                 self.models.insert(Arc::from(model), layer);
             }
             if outcome.success
@@ -520,17 +969,45 @@ impl CredentialState {
             return;
         }
         let deadline = now + remaining;
-        layer.non_quota = Some(layer.non_quota.map_or(deadline, |old| old.max(deadline)));
+        if record
+            .quota_remaining
+            .is_none_or(|quota| quota < record.remaining)
+        {
+            layer.non_quota = Some(layer.non_quota.map_or(deadline, |old| old.max(deadline)));
+        }
         if let Some(duration) = record.quota_remaining {
             layer.quota = Some(now + duration.saturating_sub(elapsed));
         }
         layer.level = record.backoff_level;
         layer.reason = record.reason;
+        layer.credential_quota |= record.reason == CooldownReason::CredentialQuota;
         layer.sequence = layer.sequence.max(record.sequence);
     }
 }
 
 impl CredentialState {
+    pub(super) fn retain_models(
+        &mut self,
+        keep: impl Fn(&str) -> bool,
+        wall_now: chrono::DateTime<chrono::Utc>,
+    ) {
+        let Self {
+            models,
+            wraps,
+            model_resets,
+            ..
+        } = self;
+        models.retain(|model, _| {
+            if keep(model) {
+                true
+            } else {
+                wraps.remove(model);
+                model_resets.insert(Arc::clone(model), wall_now);
+                false
+            }
+        });
+    }
+
     pub fn disable_ordinary(&mut self) {
         self.credential.clear_ordinary();
         for layer in self.models.values_mut() {
@@ -569,7 +1046,25 @@ impl CredentialState {
         {
             return Ok(());
         }
-        if !record.model.is_empty() && record.wrapped() {
+        if !record.model.is_empty()
+            && record.provider == "devin"
+            && !record.credential_quota()
+            && !record.flag("credential_quota_propagated")
+            && record.fields.contains_key("independent_state")
+        {
+            let layer = self
+                .models
+                .entry(Arc::from(super::canonical_model(&record.model)))
+                .or_default();
+            layer.restore_source(record, disabled, watermark, now, wall_now);
+            if let Some(independent) = record.independent()? {
+                let mut shadow = Layer::default();
+                shadow.restore_source(&independent, disabled, watermark, now, wall_now);
+                if let Some(until) = shadow.quota {
+                    layer.quota_shadow = Some((until, shadow.quota_source, shadow.level));
+                }
+            }
+        } else if !record.model.is_empty() && record.wrapped() {
             let key: Arc<str> = Arc::from(super::canonical_model(&record.model));
             if self
                 .wraps
@@ -624,6 +1119,11 @@ impl CredentialState {
         }
         Ok(())
     }
+    pub(super) fn has_persistable_cooldown(&self, cooling_disabled: bool, now: Instant) -> bool {
+        std::iter::once(&self.credential)
+            .chain(self.models.values())
+            .any(|layer| layer.source_deadline(cooling_disabled, now).is_some())
+    }
     pub fn export_source(
         &self,
         credential: &CredentialSnapshot,
@@ -654,6 +1154,20 @@ impl CredentialState {
                 .min_by_key(|record| record.next_retry_after);
             if let Some(record) = &mut auth_record {
                 record.fields.remove("last_error");
+                for key in [
+                    "credential_retry_after",
+                    "non_auth_credential_retry_after",
+                    "non_quota_cooldown_until",
+                    "non_capacity_cooldown_until",
+                    "force_cooldown_until",
+                    "quota_force_cooldown_until",
+                    "cred_quota_force_cooldown_until",
+                ] {
+                    record.fields.insert(
+                        key.into(),
+                        serde_json::json!(super::source_state::zero_time()),
+                    );
+                }
             }
         }
         if let Some(record) = auth_record {
@@ -673,6 +1187,16 @@ impl CredentialState {
                 continue;
             };
             if let Some(outer) = outer {
+                if credential.provider.as_ref() == "devin" {
+                    record.fields.remove("last_error");
+                    if let Some(error) = self
+                        .wraps
+                        .get(model)
+                        .and_then(|source| source.fields.get("last_error"))
+                    {
+                        record.fields.insert("last_error".into(), error.clone());
+                    }
+                }
                 if let Some(saved) = self.wraps.get(model) {
                     record = saved.clone();
                     record.next_retry_after = outer.next_retry_after;
@@ -897,7 +1421,11 @@ impl Layer {
         record.fields.insert(
             "last_error".into(),
             serde_json::json!({
-                "code": outcome.error_code.as_deref().unwrap_or(""),
+                "code": if outcome.transient_rate_limit && !outcome.credential_scoped {
+                    "transient_rate_limit"
+                } else {
+                    outcome.error_code.as_deref().unwrap_or("")
+                },
                 "message": outcome.error_message.as_deref().unwrap_or(""),
                 "http_status": outcome.status.unwrap_or(0), "retryable": false,
             }),
@@ -907,11 +1435,19 @@ impl Layer {
             .get_mut("last_error")
             .and_then(serde_json::Value::as_object_mut)
         {
-            if outcome.error_code.as_deref().is_none_or(str::is_empty) {
+            if !(outcome.transient_rate_limit && !outcome.credential_scoped)
+                && outcome.error_code.as_deref().is_none_or(str::is_empty)
+            {
                 error.remove("code");
             }
             if outcome.status.is_none() {
                 error.remove("http_status");
+            }
+        }
+        if let Some(hint) = outcome.retry_after {
+            if let Some(error) = record.fields.get_mut("last_error") {
+                error["metadata"]["antigravity_credits_retry_hint_ns"] =
+                    hint.as_nanos().to_string().into();
             }
         }
         self.source = Some(record);
@@ -948,6 +1484,14 @@ impl Layer {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
         self.credential_quota |= record.credential_quota();
+        if quota_active
+            && self
+                .quota_source
+                .as_ref()
+                .is_none_or(|old| old.updated_at <= record.updated_at)
+        {
+            self.quota_source = Some(record.clone());
+        }
         if !disabled {
             if quota_active && let Some(recover) = deadline(record.quota_time()) {
                 self.quota = Some(self.quota.map_or(recover, |old| old.max(recover)));
@@ -1013,6 +1557,17 @@ impl Layer {
             self.source = Some(record.clone());
         }
     }
+    fn source_deadline(&self, cooling_disabled: bool, now: Instant) -> Option<Instant> {
+        if cooling_disabled {
+            self.force
+                .into_iter()
+                .chain(self.quota_force)
+                .filter(|t| *t > now)
+                .max()
+        } else {
+            self.deadline(now)
+        }
+    }
     fn source_record(
         &self,
         credential: &CredentialSnapshot,
@@ -1021,15 +1576,7 @@ impl Layer {
         now: Instant,
         wall_now: chrono::DateTime<chrono::Utc>,
     ) -> Option<super::source_state::SourceRecord> {
-        let deadline = if disabled {
-            self.force
-                .into_iter()
-                .chain(self.quota_force)
-                .filter(|t| *t > now)
-                .max()
-        } else {
-            self.deadline(now)
-        }?;
+        let deadline = self.source_deadline(disabled, now)?;
         let wall = |until: Instant| {
             wall_now + chrono::Duration::from_std(until.saturating_duration_since(now)).unwrap()
         };
@@ -1184,6 +1731,35 @@ impl Layer {
             || (!self.credential_quota && quota_deadline.is_some_and(|until| deadline > until))
         {
             record.fields.remove("cooldown_signals");
+        }
+        if credential.provider.as_ref() == "devin" && !model.is_empty() && !self.credential_quota {
+            record.fields.remove("independent_state");
+            if quota_deadline.is_some_and(|until| until >= deadline)
+                && let Some(source) = &self.quota_source
+            {
+                record.updated_at = source.updated_at;
+                if let Some(error) = source.fields.get("last_error") {
+                    record.fields.insert("last_error".into(), error.clone());
+                }
+            }
+            if let Some((until, source, level)) = self
+                .quota_shadow
+                .as_ref()
+                .filter(|(until, _, _)| *until > now)
+            {
+                let mut shadow = serde_json::json!({
+                    "status":"error", "unavailable":true, "updated_at":source.as_ref().map(|source| source.updated_at).unwrap_or(wall_now),
+                    "next_retry_after":wall(*until),
+                    "quota":{"exceeded":true,"reason":"quota","next_recover_at":wall(*until),"backoff_level":level}
+                });
+                if let Some(error) = source
+                    .as_ref()
+                    .and_then(|source| source.fields.get("last_error"))
+                {
+                    shadow["last_error"] = error.clone();
+                }
+                record.fields.insert("independent_state".into(), shadow);
+            }
         }
         record.fields.remove("status_message");
         record.fields.remove("unavailable");

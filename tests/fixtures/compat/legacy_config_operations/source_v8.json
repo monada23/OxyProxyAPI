@@ -1920,7 +1920,7 @@
       "content_type": "application/json; charset=utf-8",
       "etag": "",
       "method": "DELETE",
-      "path": "/v8/management/config",
+      "path": "/v8/management/config/",
       "persisted": {
         "access": {
           "api-keys": [

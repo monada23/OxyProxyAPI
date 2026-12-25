@@ -1,18 +1,25 @@
 use super::*;
-use crate::runtime::RuntimeError;
+use crate::logging::sanitize_renewal_message;
+use crate::runtime::{RuntimeError, credentials::normalize_metadata as normalize};
+use base64::{
+    Engine,
+    engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
+};
+use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::{StreamExt, stream};
 
 impl AuthOperations {
-    pub(super) fn list(&self, request: &Request<Body>) -> Response<Body> {
-        let q = query(request);
+    pub(super) async fn list(&self, request: Request<Body>) -> Response<Body> {
+        let q = query(&request);
         let pagination = q.contains_key("page") || q.contains_key("page_size");
         let parse = |key: &str, default: usize| {
             q.get(key).map_or(Ok(default), |value| {
                 value
                     .trim()
-                    .parse::<usize>()
+                    .parse::<isize>()
                     .ok()
                     .filter(|value| *value > 0)
+                    .map(|value| value as usize)
                     .ok_or_else(|| {
                         error(
                             StatusCode::BAD_REQUEST,
@@ -34,54 +41,54 @@ impl AuthOperations {
         let v8 = request.uri().path().starts_with("/v8/");
         let mut auths = self.application.scheduler.credentials();
         auths.retain(|auth| {
-            (name.is_empty() || auth.id.as_ref() == name || auth.file_name.as_ref() == name)
-                && (index.is_empty() || auth.auth_index.as_ref() == index)
+            (name.is_empty() || auth.id.trim() == name || auth.file_name.trim() == name)
+                && (index.is_empty() || auth.auth_index.trim() == index)
         });
         auths.sort_by(|a, b| {
-            let a = if a.file_name.is_empty() {
-                &a.id
-            } else {
-                &a.file_name
-            };
-            let b = if b.file_name.is_empty() {
-                &b.id
-            } else {
-                &b.file_name
-            };
-            a.to_lowercase()
-                .cmp(&b.to_lowercase())
-                .then_with(|| a.cmp(b))
+            let left = list_name(a);
+            let right = list_name(b);
+            left.to_lowercase()
+                .cmp(&right.to_lowercase())
+                .then_with(|| left.cmp(right))
+                .then_with(|| a.id.trim().cmp(b.id.trim()))
+                .then_with(|| a.auth_index.trim().cmp(b.auth_index.trim()))
         });
-        let mut files = auths
-            .iter()
-            .filter_map(|auth| self.entry(auth, v8))
-            .collect::<Vec<_>>();
-        let total = files.len();
-        let mut result = json!({"observed_at":chrono::Utc::now(),"files":[]});
+        let quota_plugins = self.quota_plugins().await;
+        let mut result = json!({"observed_at":chrono::Utc::now()});
+        let mut files = Vec::new();
+        let start = (page - 1).saturating_mul(size);
+        let end = start.saturating_add(size);
+        let mut total = 0;
+        for auth in &auths {
+            if pagination && !(start..end).contains(&total) {
+                if auth.file_source().is_some() {
+                    total += 1;
+                }
+                continue;
+            }
+            if let Some(entry) = self.entry(auth, v8, Some(&quota_plugins), true) {
+                files.push(entry);
+                total += 1;
+            }
+        }
+        result["files"] = Value::Array(files);
         if pagination {
-            let start = page.saturating_sub(1).saturating_mul(size).min(total);
-            let end = start.saturating_add(size).min(total);
-            result["files"] = json!(files.drain(start..end).collect::<Vec<_>>());
             result["total"] = json!(total);
             result["page"] = json!(page);
             result["page_size"] = json!(size);
             result["has_more"] = json!(end < total);
-        } else {
-            result["files"] = json!(files);
         }
         json_response(StatusCode::OK, result)
     }
-    pub(super) fn entry(&self, auth: &CredentialSnapshot, v8: bool) -> Option<Value> {
-        let runtime_only = attr(auth, "runtime_only") == "true"
-            || attr(auth, "source").starts_with("config:")
-            || auth.file_name.is_empty();
-        if runtime_only && auth.disabled {
-            return None;
-        }
-        let path = attr(auth, "path");
-        if path.is_empty() && !runtime_only {
-            return None;
-        }
+    fn entry(
+        &self,
+        auth: &CredentialSnapshot,
+        v8: bool,
+        plugins: Option<&BTreeMap<String, String>>,
+        listing: bool,
+    ) -> Option<Value> {
+        let source = auth.file_source()?;
+        let (runtime_only, path, metadata) = (source.runtime_only, source.path, source.metadata);
         let name = if auth.file_name.is_empty() {
             &auth.id
         } else {
@@ -92,82 +99,213 @@ impl AuthOperations {
             std::time::Instant::now(),
             chrono::Utc::now(),
         )?;
-        let mut result = json!({"id":auth.id,"auth_index":auth.auth_index,"name":name,"type":auth.provider,"provider":auth.provider,"label":auth.label,"status":if observation.unavailable && !auth.disabled {"error"} else {&auth.status},"status_message":attr(auth,"status_message"),"disabled":auth.disabled,"unavailable":observation.unavailable || auth.unavailable,"runtime_only":runtime_only,"source":"memory","size":0,"success":observation.success,"failed":observation.failed,"recent_requests":observation.recent_requests,"quota":observation.quota,"cooldowns":observation.cooldowns});
+        let mut result = json!({"id":auth.id,"auth_index":auth.auth_index,"name":name,"type":auth.provider,"provider":auth.provider,"label":auth.label,"status":if observation.unavailable && !auth.disabled {"error"} else {&auth.status},"status_message":attr(auth,"status_message"),"disabled":auth.disabled,"unavailable":observation.unavailable || auth.unavailable,"runtime_only":runtime_only,"source":"memory","size":0,"success":observation.success,"failed":observation.failed,"recent_requests":observation.recent_requests,"quota":observation.quota});
+        if listing {
+            result["cooldowns"] = Value::Array(observation.cooldowns);
+        }
+        if let Some(plugin_id) =
+            plugins.and_then(|ids| ids.get(&auth.provider.trim().to_lowercase()))
+        {
+            result["supports_quota"] = json!(true);
+            result["quota_provider"] = json!(auth.provider);
+            if v8 {
+                result["quota_plugin_id"] = json!(plugin_id);
+            }
+        }
         if !observation.model_quotas.is_empty() {
             result["model_quotas"] = json!(observation.model_quotas);
         }
         if let Some(retry) = observation.next_retry_after {
             result["next_retry_after"] = json!(retry);
         }
+        if let Some(created) = auth.created_at {
+            result["created_at"] = json!(created.with_timezone(&chrono::Local));
+        }
+        if let Some(updated) = auth.updated_at.max(observation.last_result_at) {
+            result["updated_at"] = json!(updated.with_timezone(&chrono::Local));
+            result["modtime"] = result["updated_at"].clone();
+        }
         if !path.is_empty() {
             result["path"] = json!(path);
-            if let Ok(info) = std::fs::metadata(path) {
-                result["source"] = json!("file");
-                result["size"] = json!(info.len());
-                if let Ok(time) = info.modified() {
-                    result["modtime"] = json!(chrono::DateTime::<chrono::Utc>::from(time));
+        }
+        if let Some(info) = metadata {
+            result["source"] = json!("file");
+            match info {
+                Ok(info) => {
+                    result["size"] = json!(info.len());
+                    if let Ok(time) = info.modified() {
+                        result["modtime"] = json!(DateTime::<chrono::Local>::from(time));
+                    }
                 }
-            } else if auth.disabled && !runtime_only {
-                return None;
+                Err(err) => tracing::warn!(%err, "failed to stat auth file"),
             }
         }
-        for key in ["email", "project_id", "note", "last_refresh"] {
-            let value = meta(auth, key);
-            if !value.trim().is_empty() {
-                result[key] = json!(value.trim());
+        for (key, sources) in [
+            (
+                "email",
+                [
+                    meta(auth, "email"),
+                    attr(auth, "email"),
+                    attr(auth, "account_email"),
+                ],
+            ),
+            (
+                "project_id",
+                [meta(auth, "project_id"), attr(auth, "project_id"), ""],
+            ),
+            ("note", [attr(auth, "note"), meta(auth, "note"), ""]),
+            (
+                "last_refresh",
+                [
+                    attr(auth, "last_renewal_verified_at"),
+                    meta(auth, "last_refresh"),
+                    "",
+                ],
+            ),
+        ] {
+            if let Some(value) = sources
+                .into_iter()
+                .map(str::trim)
+                .find(|value| !value.is_empty())
+            {
+                result[key] = json!(value);
             }
         }
-        if !meta(auth, "email").is_empty() {
-            result["account_type"] = json!("oauth");
-            result["account"] = json!(meta(auth, "email"));
+        if auth.provider.trim().eq_ignore_ascii_case("codex") {
+            if let Some(claims) = jwt_claims(meta(auth, "id_token")) {
+                let mut identity = serde_json::Map::new();
+                let info = &claims["https://api.openai.com/auth"];
+                for (source, target) in [
+                    ("chatgpt_account_id", "chatgpt_account_id"),
+                    ("chatgpt_plan_type", "plan_type"),
+                ] {
+                    if let Some(value) = info[source]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    {
+                        identity.insert(target.into(), json!(value));
+                    }
+                }
+                for key in [
+                    "chatgpt_subscription_active_start",
+                    "chatgpt_subscription_active_until",
+                ] {
+                    if !info[key].is_null() {
+                        identity.insert(key.into(), info[key].clone());
+                    }
+                }
+                if !identity.is_empty() {
+                    result["id_token"] = Value::Object(identity);
+                }
+            }
         }
-        if auth.metadata.contains_key("priority") {
-            result["priority"] = json!(auth.priority);
+        if let Some((kind, account)) = auth.account_info() {
+            result["account_type"] = json!(kind);
+            if !account.is_empty() {
+                result["account"] = json!(account);
+            }
         }
-        if auth.metadata.contains_key("weight") {
+        if let Some(priority) = attr(auth, "priority")
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| auth.metadata.get("priority")?.as_f64().map(|v| v as i64))
+            .or_else(|| meta(auth, "priority").trim().parse().ok())
+        {
+            result["priority"] = json!(priority);
+        }
+        if !attr(auth, "weight").trim().is_empty()
+            || auth
+                .metadata
+                .get("weight")
+                .is_some_and(|value| !value.is_null())
+        {
             result["weight"] = json!(auth.weight);
         }
-        for key in ["websockets", "request_retry"] {
-            if let Some(value) = auth.metadata.get(key) {
-                result[key] = value.clone();
-            }
+        if let Some(enabled) = auth.websocket_override() {
+            result["websockets"] = json!(enabled);
+        }
+        if let Some(retries) = auth.request_retry_override() {
+            result["request_retry"] = json!(retries);
         }
         if v8 {
-            for key in [
-                "oauth_provider",
-                "organization_type",
-                "rate_limit_tier",
-                "tos_appeal_url",
-                "tos_appeal_url_text",
-            ] {
-                if !meta(auth, key).is_empty() {
-                    result[key] = json!(meta(auth, key));
+            if let Some(provider) = ["oauth_provider", "portal"]
+                .into_iter()
+                .flat_map(|key| [attr(auth, key), meta(auth, key)])
+                .map(str::trim)
+                .find(|value| !value.is_empty())
+            {
+                result["oauth_provider"] = json!(provider.to_lowercase());
+            }
+            if auth.provider.trim().eq_ignore_ascii_case("claude") {
+                for key in ["organization_type", "rate_limit_tier"] {
+                    if let Some(value) = [meta(auth, key), attr(auth, key)]
+                        .into_iter()
+                        .map(str::trim)
+                        .find(|value| !value.is_empty())
+                    {
+                        result[key] = json!(value);
+                    }
                 }
             }
-            result["requires_sign_in"] = json!(attr(auth, "requires_sign_in") == "true");
-            result["adopted"] = json!(auth.credential_version > 0);
-            result["inference_verified"] = json!(attr(auth, "inference_verified") == "true");
-            result["renewal_verified"] = json!(attr(auth, "renewal_verified") == "true");
-            let stage = if attr(auth, "requires_sign_in") == "true" {
-                "sign_in_required"
-            } else if observation.quota_blocked {
-                "quota_blocked"
-            } else if attr(auth, "renewal_verified") == "true" {
-                "renewal_verified"
-            } else if attr(auth, "inference_verified") == "true" {
-                "inference_verified"
-            } else {
-                "loaded"
-            };
-            result["recovery_stage"] = json!(stage);
-            result["renewal_state"] = json!(if attr(auth, "requires_sign_in") == "true" {
-                "sign_in_required"
-            } else if attr(auth, "renewal_verified") == "true" {
-                "renewal_verified"
-            } else {
-                "awaiting_first_renewal"
-            });
-            result["quota_blocked"] = json!(stage == "quota_blocked");
+            for key in ["tos_appeal_url", "tos_appeal_url_text"] {
+                let value = meta(auth, key).trim();
+                if !value.is_empty() {
+                    result[key] = json!(value);
+                }
+            }
+            if let Some(expiry) = access_expiry(auth).filter(|expiry| expiry.timestamp() > 0) {
+                result["access_token_expires_at"] =
+                    json!(expiry.to_rfc3339_opts(SecondsFormat::Secs, true));
+            }
+            if let Some(adopted) = auth.adopted_at {
+                result["adopted_at"] = json!(adopted.to_rfc3339_opts(SecondsFormat::Secs, true));
+            }
+            for key in ["last_inference_verified_at", "last_renewal_verified_at"] {
+                if let Ok(timestamp) = DateTime::parse_from_rfc3339(attr(auth, key)) {
+                    result[key] = json!(
+                        timestamp
+                            .to_utc()
+                            .to_rfc3339_opts(SecondsFormat::Secs, true)
+                    );
+                }
+            }
+            if let Some(timestamp) = DateTime::parse_from_rfc3339(attr(auth, "next_refresh_after"))
+                .ok()
+                .filter(|timestamp| *timestamp > Utc::now())
+            {
+                result["next_refresh_after"] = json!(
+                    timestamp
+                        .to_utc()
+                        .to_rfc3339_opts(SecondsFormat::Secs, true)
+                );
+            }
+            result["adopted"] = json!(auth.adopted_at.is_some() || auth.credential_version > 0);
+            let stage = recovery_fields(&mut result, auth, observation.quota_blocked, Utc::now());
+            result["status_message"] =
+                json!(sanitize_renewal_message(attr(auth, "status_message")));
+            if let Some(error) = &auth.renewal_error {
+                result["refresh_error"] = json!({"code":error.code,"message":error.message,"http_status":error.http_status});
+            }
+            if stage == "sign_in_required" {
+                result["next_action"] = json!("sign_in");
+                result["recovery_hint"] = json!(
+                    "Re-authenticate this account on this proxy instance via OAuth login; signing in on another machine or a client's separate direct login does not update this instance."
+                );
+                let mut event = json!({"type":"renewal_sign_in_required","auth_id":auth.id,"provider":auth.provider.trim(),"next_action":"sign_in"});
+                if let Some(error) = &auth.renewal_error {
+                    event["occurred_at"] =
+                        json!(error.occurred_at.to_rfc3339_opts(SecondsFormat::Secs, true));
+                }
+                if let Some(email) = result.get("email") {
+                    event["account"] = email.clone();
+                }
+                if let Some(expiry) = result.get("access_token_expires_at") {
+                    event["access_token_expires_at"] = expiry.clone();
+                }
+                result["renewal_event"] = event;
+            }
             if auth.provider.as_ref() == "codex" {
                 result["siwc_bind_supported"] = json!(siwc_eligible(auth));
                 result["use_siwc"] = json!(use_siwc(auth));
@@ -180,12 +318,107 @@ impl AuthOperations {
                             .as_str()
                             .is_some_and(|value| !value.trim().is_empty()))
                 );
+                if let Some(expiry) = siwc_expiry(section, false) {
+                    result["siwc_expires_at"] =
+                        json!(expiry.to_rfc3339_opts(SecondsFormat::Secs, true));
+                }
             }
-        } else if let Some(probe) = auth.metadata.get("quota_probe") {
+        } else if let Some(probe) = auth
+            .metadata
+            .get("quota_probe")
+            .filter(|probe| !probe.is_null())
+        {
             result["supports_quota"] = json!(true);
             result["quota_probe"] = probe.clone();
         }
         Some(result)
+    }
+    async fn quota_plugins(&self) -> BTreeMap<String, String> {
+        use super::super::plugin_operations::invoke;
+        let plugins = self
+            .application
+            .management_plugins()
+            .await
+            .into_iter()
+            .map(|plugin| plugin.adapter)
+            .filter(|plugin| {
+                plugin.is_active() && plugin.registration.capabilities["quota_provider"] == true
+            })
+            .collect::<Vec<_>>();
+        let mut candidates = BTreeMap::<String, Vec<usize>>::new();
+        for (index, plugin) in plugins.iter().enumerate() {
+            let identifier = invoke(plugin, "quota.identifier", json!({}))
+                .await
+                .unwrap_or(Value::Null);
+            for id in [
+                identifier["identifier"].as_str().unwrap_or(""),
+                plugin.native.id(),
+            ] {
+                let id = id.trim().to_lowercase();
+                if !id.is_empty() {
+                    candidates.entry(id).or_default().push(index);
+                }
+            }
+            if plugin.is_active() && plugin.registration.capabilities["auth_provider"] == true {
+                if let Ok(info) = invoke(plugin, "auth.identifier", json!({})).await {
+                    for id in info["identifiers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .chain(info["identifier"].as_str())
+                        .chain(
+                            info["entries"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|entry| entry["identifier"].as_str()),
+                        )
+                        .flat_map(|id| id.split(','))
+                    {
+                        let id = id.trim().to_lowercase();
+                        if !id.is_empty() {
+                            candidates.entry(id).or_default().push(index);
+                        }
+                    }
+                }
+            }
+        }
+        // Direct identifiers take precedence over every plugin's supported-provider aliases.
+        for (index, plugin) in plugins
+            .iter()
+            .enumerate()
+            .filter(|(_, plugin)| plugin.is_active())
+        {
+            if let Ok(description) = invoke(
+                plugin,
+                "quota.describe",
+                json!({"plugin":plugin.registration.metadata}),
+            )
+            .await
+            {
+                for provider in description["supported_providers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    let provider = provider.trim().to_lowercase();
+                    if !provider.is_empty() {
+                        candidates.entry(provider).or_default().push(index);
+                    }
+                }
+            }
+        }
+        candidates
+            .into_iter()
+            .filter_map(|(provider, indices)| {
+                let index = indices
+                    .into_iter()
+                    .find(|index| plugins[*index].is_active())?;
+                Some((provider, plugins[index].native.id().to_owned()))
+            })
+            .collect()
     }
     pub(super) fn models(&self, request: &Request<Body>) -> Response<Body> {
         let q = query(request);
@@ -493,11 +726,13 @@ impl AuthOperations {
         let mut deleted = Vec::new();
         let mut failed = Vec::new();
         for name in unique {
-            let result = self.remove_file(&name).await;
+            let result = self.remove_file(&name, all).await;
             match result {
-                Ok(()) => deleted.push(name),
+                Ok(true) => deleted.push(name),
+                Ok(false) => {}
                 Err((status, message)) => {
-                    if count == 1 && !all {
+                    if (all && status == StatusCode::INTERNAL_SERVER_ERROR) || (count == 1 && !all)
+                    {
                         return error(status, &message);
                     }
                     failed.push(json!({"name":name,"error":message}));
@@ -525,7 +760,7 @@ impl AuthOperations {
             )
         }
     }
-    async fn remove_file(&self, name: &str) -> Result<(), (StatusCode, String)> {
+    async fn remove_file(&self, name: &str, all: bool) -> Result<bool, (StatusCode, String)> {
         if !safe_name(name) {
             return Err((StatusCode::BAD_REQUEST, "invalid name".into()));
         }
@@ -539,38 +774,77 @@ impl AuthOperations {
         if !self.credentials().directory().join(name).is_file() {
             return Err((StatusCode::NOT_FOUND, "auth file not found".into()));
         }
-        self.credentials()
+        if let Err(err) = self
+            .credentials()
             .remove_management_authoritative(name)
             .await
-            .map_err(|err| (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
-        self.application.reload().await.map_err(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "post-auth persist hook failed".into(),
-            )
-        })
+        {
+            // CPA ignores local unlink failures in delete-all, never selected remote authority failures.
+            if all
+                && matches!(
+                    self.application.authority.as_deref(),
+                    Some(crate::runtime::backends::Authority::Local(_))
+                )
+                && matches!(&err, RuntimeError::Io(_))
+            {
+                return Ok(false);
+            }
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string()));
+        }
+        self.application
+            .reload()
+            .await
+            .map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "post-auth persist hook failed".into(),
+                )
+            })
+            .map(|()| true)
     }
     pub(super) async fn patch(&self, status: bool, request: Request<Body>) -> Response<Body> {
         let mut value = match json_body(request).await {
             Ok(value) => value,
             Err(response) => return response,
         };
-        let Some(name) = value["name"]
-            .as_str()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-        else {
+        let mut name = "";
+        let mut index = "";
+        let mut toggle = None;
+        if status {
+            for (key, field) in value.as_object().expect("object") {
+                if key.eq_ignore_ascii_case("name") || key.eq_ignore_ascii_case("auth_index") {
+                    if field.is_null() {
+                        continue;
+                    }
+                    let Some(text) = field.as_str() else {
+                        return error(StatusCode::BAD_REQUEST, "invalid request body");
+                    };
+                    if key.eq_ignore_ascii_case("name") {
+                        name = text;
+                    } else {
+                        index = text;
+                    }
+                } else if key.eq_ignore_ascii_case("disabled") {
+                    toggle = field.as_bool();
+                    if toggle.is_none() && !field.is_null() {
+                        return error(StatusCode::BAD_REQUEST, "invalid request body");
+                    }
+                }
+            }
+        } else {
+            name = value["name"].as_str().unwrap_or("");
+        }
+        let name = name.trim();
+        if name.is_empty() {
             return error(StatusCode::BAD_REQUEST, "name is required");
-        };
-        let index = value["auth_index"].as_str().unwrap_or("");
-        let Some(auth) = self.lookup(&name, if status { index } else { "" }) else {
+        }
+        if status && toggle.is_none() {
+            return error(StatusCode::BAD_REQUEST, "disabled is required");
+        }
+        let Some(auth) = self.lookup(name, index) else {
             return error(StatusCode::NOT_FOUND, "auth file not found");
         };
-        if status {
-            let Some(disabled) = value["disabled"].as_bool() else {
-                return error(StatusCode::BAD_REQUEST, "disabled is required");
-            };
+        if let Some(disabled) = toggle {
             if attr(&auth, "source").starts_with("config:") {
                 return match super::super::config_operations::ConfigOperations::new(
                     self.application.clone(),
@@ -589,7 +863,7 @@ impl AuthOperations {
                     ),
                 };
             }
-            if !virtual_source_target(&name, &auth) {
+            if !virtual_source_target(name, &auth) {
                 return error(StatusCode::CONFLICT, virtual_error());
             }
             value = json!({"disabled":disabled});
@@ -666,6 +940,7 @@ impl AuthOperations {
             .trim();
         let index = body["auth_index"]
             .as_str()
+            .filter(|value| !value.is_empty())
             .or_else(|| q.get("auth_index").map(String::as_str))
             .unwrap_or("");
         if all {
@@ -675,9 +950,9 @@ impl AuthOperations {
                 .credentials()
                 .into_iter()
                 .filter(|auth| {
-                    !auth.disabled
-                        && (!meta(auth, "refresh_token").is_empty()
-                            || !attr(auth, "virtual_source").is_empty())
+                    self.application
+                        .coordinator
+                        .management_refresh_eligible(auth)
                 })
                 .collect::<Vec<_>>();
             let mut results = stream::iter(auths.into_iter().map(|auth| async move {
@@ -688,7 +963,7 @@ impl AuthOperations {
                     .await
                 {
                     Ok(_) => json!({"id":auth.id,"success":true}),
-                    Err(err) => json!({"id":auth.id,"success":false,"error":err.message}),
+                    Err(err) => json!({"id":auth.id,"success":false,"error":sanitize_renewal_message(&err.message)}),
                 }
             }))
             .buffered(16)
@@ -709,11 +984,20 @@ impl AuthOperations {
             .management_refresh(&auth.id, CancellationToken::new())
             .await
         {
-            Ok(auth) => json_response(
-                StatusCode::OK,
-                json!({"ok":true,"auth":if v8{self.entry(&auth,true).unwrap_or(Value::Null)}else{serde_json::to_value(auth.as_ref()).expect("auth snapshot")}}),
+            Ok(auth) => {
+                let mut result = json!({"ok":true});
+                result["auth"] = if v8 {
+                    self.entry(&auth, true, Some(&self.quota_plugins().await), false)
+                        .unwrap_or(Value::Null)
+                } else {
+                    serde_json::to_value(auth.as_ref()).expect("auth snapshot")
+                };
+                json_response(StatusCode::OK, result)
+            }
+            Err(err) => error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &sanitize_renewal_message(&err.message),
             ),
-            Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.message),
         }
     }
     pub(super) async fn verify(&self, request: Request<Body>) -> Response<Body> {
@@ -722,16 +1006,30 @@ impl AuthOperations {
             Ok(body) => body,
             Err(response) => return response,
         };
+        for key in ["name", "target_auth_id", "auth_id", "auth_index", "model"] {
+            if body
+                .get(key)
+                .is_some_and(|value| !value.is_null() && !value.is_string())
+            {
+                return error(StatusCode::BAD_REQUEST, &format!("invalid {key}"));
+            }
+        }
         let get = |key: &str| {
             q.get(key)
-                .map(String::as_str)
+                .map(|value| value.trim())
                 .filter(|value| !value.is_empty())
-                .or_else(|| body[key].as_str())
+                .or_else(|| body[key].as_str().map(str::trim))
                 .unwrap_or("")
-                .trim()
         };
-        let name = [get("name"), get("target_auth_id"), get("auth_id")]
-            .into_iter()
+        let names = ["name", "target_auth_id", "auth_id"];
+        let name = names
+            .iter()
+            .filter_map(|key| q.get(*key).map(|value| value.trim()))
+            .chain(
+                names
+                    .iter()
+                    .filter_map(|key| body[*key].as_str().map(str::trim)),
+            )
             .find(|value| !value.is_empty())
             .unwrap_or("");
         let index = get("auth_index");
@@ -741,21 +1039,37 @@ impl AuthOperations {
         let Some(auth) = self.lookup(name, index) else {
             return error(StatusCode::NOT_FOUND, "auth file not found");
         };
-        match self
+        let outcome = self
             .application
             .coordinator
             .management_verify(&auth.id, get("model"), CancellationToken::new())
-            .await
-        {
-            Ok(auth) => json_response(
+            .await;
+        let (status, mut result, updated) = match outcome {
+            Ok(updated) => (
                 StatusCode::OK,
-                json!({"status":"ok","verified":true,"inference_verified":true,"credential":self.entry(&auth,true)}),
+                json!({"status":"ok","verified":attr(&updated,"inference_verified") == "true"}),
+                Some(updated),
             ),
-            Err(err) => json_response(
+            Err(err) => (
                 err.status,
-                json!({"status":"error","verified":false,"error":err.message,"credential":self.entry(&auth,true)}),
+                json!({"status":"error","verified":false,"error":sanitize_renewal_message(&err.message)}),
+                self.application.scheduler.credential(&auth.id),
             ),
+        };
+        if let Some(entry) = updated
+            .as_deref()
+            .and_then(|updated| self.entry(updated, true, None, false))
+        {
+            result["recovery_stage"] = entry["recovery_stage"].clone();
+            result["renewal_state"] = entry["renewal_state"].clone();
+            if status.is_success() {
+                result["inference_verified"] = entry["inference_verified"].clone();
+            } else {
+                result["quota_blocked"] = entry["quota_blocked"].clone();
+            }
+            result["credential"] = entry;
         }
+        json_response(status, result)
     }
     pub(super) async fn import_vertex(&self, request: Request<Body>) -> Response<Body> {
         let q = query(&request);
@@ -855,7 +1169,10 @@ impl AuthOperations {
             BTreeMap::new();
         for auth in self.application.scheduler.credentials() {
             let key = attr(&auth, "api_key").trim();
-            if key.is_empty() || attr(&auth, "auth_kind") == "oauth" {
+            if key.is_empty()
+                || crate::scheduler::auth_kind(&auth)
+                    != Some(crate::scheduler::CandidateAuthKind::ApiKey)
+            {
                 continue;
             }
             let base_url = [attr(&auth, "base_url"), attr(&auth, "base-url")]
@@ -930,6 +1247,15 @@ impl AuthOperations {
         }
     }
 }
+fn list_name(auth: &CredentialSnapshot) -> &str {
+    let name = auth.file_name.trim();
+    if name.is_empty() {
+        auth.id.trim()
+    } else {
+        name
+    }
+}
+
 fn virtual_error() -> &'static str {
     "plugin virtual auth cannot be modified directly; edit or delete the source auth file"
 }
@@ -955,19 +1281,6 @@ fn canonical(key: &str) -> &str {
         "request-scoped-errors" => "request_scoped_errors",
         "tool-prefix-disabled" => "tool_prefix_disabled",
         _ => key,
-    }
-}
-fn normalize(value: &mut Value) {
-    if let Some(object) = value.as_object_mut() {
-        let keys = object
-            .keys()
-            .filter(|key| canonical(key) != key.as_str())
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in keys {
-            let value = object.remove(&key).expect("existing key");
-            object.entry(canonical(&key).to_owned()).or_insert(value);
-        }
     }
 }
 fn validate(value: &Value) -> Result<(), String> {
@@ -1059,15 +1372,43 @@ fn apply_patch(disk: &mut Value, patch: &Value) -> crate::runtime::Result<()> {
                 return Err(RuntimeError::Invalid("weight must be an integer".into()));
             }
         }
-        if path == "model_aliases"
-            && !value.is_null()
-            && !value
-                .as_array()
-                .is_some_and(|items| items.iter().all(Value::is_object))
-        {
-            return Err(RuntimeError::Invalid(
-                "model_aliases must be an object array or null".into(),
-            ));
+        if path == "model_aliases" {
+            if value.is_null() {
+                disk.as_object_mut()
+                    .expect("credential object")
+                    .remove("model_aliases");
+            } else if let Some(entries) = value.as_array() {
+                if !entries.iter().all(Value::is_object) {
+                    return Err(RuntimeError::Invalid(
+                        "model_aliases must be an object array or null".into(),
+                    ));
+                }
+                let aliases: Vec<_> = entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let name = entry["name"].as_str()?.trim();
+                        let alias = entry["alias"].as_str()?.trim();
+                        (!name.is_empty() && !alias.is_empty() && name != alias).then(|| {
+                            let mut entry = entry.clone();
+                            entry["name"] = json!(name);
+                            entry["alias"] = json!(alias);
+                            entry
+                        })
+                    })
+                    .collect();
+                if aliases.is_empty() {
+                    disk.as_object_mut()
+                        .expect("credential object")
+                        .remove("model_aliases");
+                } else {
+                    disk["model_aliases"] = json!(aliases);
+                }
+            } else {
+                return Err(RuntimeError::Invalid(
+                    "model_aliases must be an object array or null".into(),
+                ));
+            }
+            continue;
         }
         if path == "headers"
             && value
@@ -1123,10 +1464,7 @@ pub(super) fn siwc_status(auth: &CredentialSnapshot) -> &'static str {
         return "off";
     }
     let section = auth.metadata.get("siwc").unwrap_or(&Value::Null);
-    let expiry = section["expires_at"]
-        .as_str()
-        .or_else(|| section["expired"].as_str())
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok());
+    let expiry = siwc_expiry(section, true);
     if section["access_token"]
         .as_str()
         .is_some_and(|value| !value.trim().is_empty())
@@ -1135,5 +1473,188 @@ pub(super) fn siwc_status(auth: &CredentialSnapshot) -> &'static str {
         "valid"
     } else {
         "invalid"
+    }
+}
+
+fn jwt_claims(token: &str) -> Option<Value> {
+    let mut parts = token.trim().split('.');
+    parts.next()?;
+    let payload = parts.next()?;
+    parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload)
+        .or_else(|_| URL_SAFE.decode(payload))
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
+    if let Some(value) = value.as_str() {
+        let value = value.trim();
+        if let Ok(timestamp) = DateTime::parse_from_rfc3339(value) {
+            return Some(timestamp.with_timezone(&Utc));
+        }
+        for format in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"] {
+            if let Ok(timestamp) = chrono::NaiveDateTime::parse_from_str(value, format) {
+                return Some(timestamp.and_utc());
+            }
+        }
+    }
+    let timestamp = value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|value| value as i64))
+        .or_else(|| value.as_str()?.trim().parse().ok())?;
+    if timestamp <= 0 {
+        return None;
+    }
+    if timestamp > 1_000_000_000_000 {
+        DateTime::from_timestamp_millis(timestamp)
+    } else {
+        DateTime::from_timestamp(timestamp, 0)
+    }
+}
+
+fn metadata_expiry(metadata: &Value) -> Option<DateTime<Utc>> {
+    expiry_fields(|key| metadata.get(key))
+}
+
+fn expiry_fields<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Option<DateTime<Utc>> {
+    [
+        "expired",
+        "expire",
+        "expires_at",
+        "expiresAt",
+        "expiry",
+        "expires",
+    ]
+    .iter()
+    .find_map(|key| get(key).and_then(parse_time))
+    .or_else(|| relative_expiry(&get, &["timestamp", "issued_at", "issuedAt"]))
+    .or_else(|| {
+        ["token", "Token"]
+            .iter()
+            .find_map(|key| get(key).and_then(metadata_expiry))
+    })
+}
+
+fn relative_expiry<'a>(
+    get: impl Fn(&str) -> Option<&'a Value>,
+    timestamps: &[&str],
+) -> Option<DateTime<Utc>> {
+    let seconds = ["expires_in", "expiresIn"]
+        .iter()
+        .find_map(|key| {
+            let value = get(key)?;
+            value
+                .as_i64()
+                .or_else(|| value.as_f64().map(|seconds| seconds as i64))
+                .or_else(|| value.as_str()?.trim().parse().ok())
+        })
+        .filter(|seconds| *seconds > 0)?;
+    timestamps
+        .iter()
+        .find_map(|key| get(key).and_then(parse_time))?
+        .checked_add_signed(chrono::Duration::try_seconds(seconds)?)
+}
+
+fn token_expiry(token: &str) -> Option<DateTime<Utc>> {
+    jwt_claims(token)?.get("exp").and_then(parse_time)
+}
+
+fn siwc_expiry(section: &Value, real: bool) -> Option<DateTime<Utc>> {
+    if real {
+        ["expires_at", "expiresAt"]
+            .iter()
+            .find_map(|key| section.get(*key).and_then(parse_time))
+            .or_else(|| {
+                relative_expiry(
+                    |key| section.get(key),
+                    &[
+                        "last_refresh",
+                        "lastRefresh",
+                        "timestamp",
+                        "issued_at",
+                        "issuedAt",
+                    ],
+                )
+            })
+            .or_else(|| section["access_token"].as_str().and_then(token_expiry))
+    } else {
+        metadata_expiry(section).or_else(|| section["access_token"].as_str().and_then(token_expiry))
+    }
+}
+
+pub(super) fn recovery_fields(
+    result: &mut Value,
+    auth: &CredentialSnapshot,
+    quota_blocked: bool,
+    now: DateTime<Utc>,
+) -> &'static str {
+    let requires_sign_in = attr(auth, "requires_sign_in") == "true";
+    let inference_verified = attr(auth, "inference_verified") == "true";
+    let renewal_verified = attr(auth, "renewal_verified") == "true";
+    let stage = if requires_sign_in {
+        "sign_in_required"
+    } else if quota_blocked {
+        "quota_blocked"
+    } else if renewal_verified {
+        "renewal_verified"
+    } else if inference_verified {
+        "inference_verified"
+    } else {
+        "loaded"
+    };
+    let renewal = if requires_sign_in {
+        let has_access = if auth.provider.trim().eq_ignore_ascii_case("codex") && use_siwc(auth) {
+            auth.metadata
+                .get("siwc")
+                .and_then(|section| section["access_token"].as_str())
+                .is_some_and(|token| !token.trim().is_empty())
+        } else {
+            ["access_token", "accessToken"]
+                .iter()
+                .any(|key| !meta(auth, key).trim().is_empty())
+        };
+        if !has_access || access_expiry(auth).is_some_and(|expiry| expiry <= now) {
+            "expired_sign_in_required"
+        } else {
+            "sign_in_required"
+        }
+    } else if !attr(auth, "refresh_error_code").is_empty() {
+        "retry_scheduled"
+    } else if renewal_verified {
+        "renewal_verified"
+    } else {
+        "awaiting_first_renewal"
+    };
+    result["recovery_stage"] = json!(stage);
+    result["renewal_state"] = json!(renewal);
+    result["requires_sign_in"] = json!(requires_sign_in);
+    result["inference_verified"] = json!(inference_verified);
+    result["renewal_verified"] = json!(renewal_verified);
+    result["quota_blocked"] = json!(stage == "quota_blocked");
+    stage
+}
+
+fn access_expiry(auth: &CredentialSnapshot) -> Option<DateTime<Utc>> {
+    if auth.provider.trim().eq_ignore_ascii_case("codex") && use_siwc(auth) {
+        let section = auth.metadata.get("siwc")?;
+        let token = section["access_token"]
+            .as_str()
+            .filter(|token| !token.trim().is_empty())?;
+        token_expiry(token)
+            .or_else(|| siwc_expiry(section, true))
+            .or_else(|| siwc_expiry(section, false))
+    } else {
+        let token = ["access_token", "accessToken"].iter().find_map(|key| {
+            auth.metadata
+                .get(*key)?
+                .as_str()
+                .filter(|token| !token.trim().is_empty())
+        })?;
+        token_expiry(token).or_else(|| expiry_fields(|key| auth.metadata.get(key)))
     }
 }

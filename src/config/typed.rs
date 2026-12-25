@@ -3,7 +3,7 @@ use super::ConfigError;
 use serde_json::Value;
 use std::sync::LazyLock;
 
-pub(super) static SOURCE: LazyLock<Value> = LazyLock::new(|| {
+pub(crate) static SOURCE: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("schema.json")).expect("pinned config field graph")
 });
 

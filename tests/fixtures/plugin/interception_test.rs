@@ -134,6 +134,9 @@ mod stream_interception_tests {
             translation_hooks: None,
             caller_scope: Arc::from(""),
             client_key_hash: None,
+            http_log: None,
+            plugin_nested_execution: None,
+            antigravity_credits: false,
             request_capture: None,
         })
     }
@@ -195,7 +198,7 @@ mod stream_interception_tests {
             let capture = captured.capture.unwrap();
             assert!(capture.original_request_replaced);
             assert_eq!(capture.original_request, "replaced");
-            assert_eq!(candidate.original_payload, "original");
+            assert_eq!(candidate.original_payload, "replaced");
             let after_auth = fixture.take();
             assert_eq!(after_auth.len(), 1);
             assert_eq!(after_auth[0].1["Body"], STANDARD.encode(b"same"));
@@ -231,13 +234,20 @@ mod stream_interception_tests {
                 assert_eq!(input["SourceFormat"], "responses");
                 assert_eq!(input["Model"], "model");
                 assert_eq!(input["RequestedModel"], "client-model");
-                assert_eq!(input["RequestHeaders"]["x-request"], json!(["one", "two"]));
+                assert_eq!(input["RequestHeaders"]["X-Request"], json!(["one", "two"]));
                 assert_eq!(input["Metadata"]["nested"], json!({"snapshot":true}));
             }
             assert_eq!(init["OriginalRequest"], STANDARD.encode(b"replaced"));
             assert_eq!(init["RequestBody"], STANDARD.encode(b"replaced"));
             assert_eq!(init.get("Body"), Some(&Value::Null));
-            assert_eq!(init["HistoryChunks"], json!([STANDARD.encode(b"prior")]));
+            assert_eq!(
+                init["HistoryChunks"],
+                if schema < 5 {
+                    json!([STANDARD.encode(b"prior")])
+                } else {
+                    Value::Null
+                }
+            );
             for field in ["OriginalRequest", "RequestBody"] {
                 assert_eq!(
                     payload.get(field),
@@ -304,7 +314,11 @@ mod stream_interception_tests {
                 capture.original_request.as_ref(),
                 if replaced { expected } else { b"original" }
             );
-            assert_eq!(candidate.original_payload, "original");
+            assert_eq!(
+                candidate.original_payload.as_ref(),
+                if replaced { expected } else { b"original" }
+            );
+            assert_eq!(capture.request.original_payload, candidate.original_payload);
             assert_eq!(candidate.payload, expected);
             if matches!(mode, 2 | 5) {
                 assert_eq!(capture.request.path.as_ref(), "/captured");
@@ -340,6 +354,7 @@ mod stream_interception_tests {
             .unwrap();
         assert!(terminal.credential_scoped);
         assert_eq!(candidate.payload, b"replaced".as_slice());
+        assert_eq!(candidate.original_payload, "replaced");
         assert_eq!(candidate.path.as_ref(), "/terminated");
         assert_eq!(candidate.metadata["request_path"], "/terminated");
         assert_eq!(candidate.headers["x-remove"], "old");
@@ -418,8 +433,8 @@ mod stream_interception_tests {
         );
         let last = &calls.last().unwrap().1;
         assert_eq!(last["Body"], STANDARD.encode(b"rewritten"));
-        assert_eq!(last["ResponseHeaders"]["x-step"], json!(["one"]));
-        assert_eq!(last["ResponseHeaders"]["x-list"], json!(["one", "two"]));
+        assert_eq!(last["ResponseHeaders"]["X-Step"], json!(["one"]));
+        assert_eq!(last["ResponseHeaders"]["X-List"], json!(["one", "two"]));
         assert_eq!(last.get("HistoryChunks"), Some(&Value::Null));
         stream.record_delivered(output);
         assert!(
@@ -450,7 +465,7 @@ mod stream_interception_tests {
         assert_eq!(calls.len(), 4);
         for (id, input) in calls {
             assert_eq!(input["ChunkIndex"], 2);
-            assert_eq!(input["ResponseHeaders"]["x-dropped"], json!(["yes"]));
+            assert_eq!(input["ResponseHeaders"]["X-Dropped"], json!(["yes"]));
             assert_eq!(
                 input.get("HistoryChunks"),
                 Some(&if id == "failed" {

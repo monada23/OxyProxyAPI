@@ -2,7 +2,7 @@
 use super::*;
 use super::{
     auto::Plan,
-    response::{NativeOutput, blocks_text, prepared_state, response_error, sse_frame},
+    response::{NativeOutput, prepared_state, response_error, sse_frame},
 };
 use crate::core::{ExecutionObservation, ExecutionPhase};
 use uuid::Uuid;
@@ -43,20 +43,14 @@ impl CopilotProvider {
                 .send_prepared(&prepared, &state, &context, &cancel)
                 .await
                 .inspect_err(|error| phase.observation.record_failure(Arc::new(error.clone())))?;
-            phase
-                .observation
-                .observe_response_headers(&response.headers);
             return Ok((prepared, response));
         }
         let draft_response = self
             .send_prepared(&prepared, &state, &context, &cancel)
             .await;
-        let (mut response, mut draft, mut draft_error) = match draft_response {
+        let (mut response, draft, mut draft_error) = match draft_response {
             Ok(response) => {
                 let status = response.status;
-                phase
-                    .observation
-                    .observe_response_headers(&response.headers);
                 let headers = response.headers;
                 match read_output(response.body, &state.route.format, prepared.stream, &cancel)
                     .await
@@ -105,10 +99,19 @@ impl CopilotProvider {
             }
         }
         if draft.native.tools && draft_error.is_none() {
-            let original = draft.native.message.clone();
+            let original = draft.native.message;
             let public = tool_body(&draft.body, &state.route.format, prepared.stream)?;
-            self.turns
-                .capture_reply(&state.replay, &original, &Value::Null);
+            if let Some(crate::providers::PreparedState::Copilot(state)) = &mut prepared.state {
+                let state = Arc::make_mut(state);
+                if state.route.format == "openai-response" {
+                    state.replay.draft_output = Some(original);
+                } else {
+                    self.turns
+                        .capture_reply(&state.replay, &original, &Value::Null);
+                    // The public tool-only projection must not overwrite the native draft.
+                    state.replay.prefix = Uuid::nil();
+                }
+            }
             parent.select_primary(&phase)?;
             let (status, headers) = response.take().unwrap();
             return Ok((
@@ -159,9 +162,6 @@ impl CopilotProvider {
                             .await
                         {
                             Ok(response) => {
-                                review_phase
-                                    .observation
-                                    .observe_response_headers(&response.headers);
                                 let result = read_output(
                                     response.body,
                                     &review_state.route.format,
@@ -189,6 +189,7 @@ impl CopilotProvider {
                                 reason = "judge_call_failed".into();
                             }
                         }
+                        parent.publish_phase_before(&review_phase, &phase)?;
                     }
                     Err(error) => {
                         if error.status == StatusCode::SERVICE_UNAVAILABLE {
@@ -265,12 +266,7 @@ impl CopilotProvider {
         if !buffer {
             parent.select_primary(&final_phase)?;
             return final_response
-                .map(|response| {
-                    final_phase
-                        .observation
-                        .observe_response_headers(&response.headers);
-                    (next, response)
-                })
+                .map(|response| (next, response))
                 .inspect_err(|error| {
                     final_phase
                         .observation
@@ -281,9 +277,6 @@ impl CopilotProvider {
         let final_result = match final_response {
             Ok(response) => {
                 let status = response.status;
-                final_phase
-                    .observation
-                    .observe_response_headers(&response.headers);
                 let headers = response.headers;
                 let result = read_output(
                     response.body,
@@ -325,6 +318,7 @@ impl CopilotProvider {
                         && draft_error.is_none()
                         && !cancel.is_cancelled()
                     {
+                        parent.publish_phase_before(&final_phase, &phase)?;
                         parent.select_primary(&phase)?;
                         let (status, headers) = response.take().unwrap();
                         return Ok((
@@ -349,7 +343,8 @@ impl CopilotProvider {
                     },
                 ))
             }
-            Err(error) if plan.selection.pattern == "critique" && !cancel.is_cancelled() => {
+            Err(_) if plan.selection.pattern == "critique" && !cancel.is_cancelled() => {
+                parent.publish_phase_before(&final_phase, &phase)?;
                 parent.select_primary(&phase)?;
                 let (status, headers) = response.take().unwrap();
                 Ok((
@@ -374,7 +369,12 @@ async fn begin(
 ) -> Result<ExecutionPhase, ExecutionError> {
     let phase = parent
         .begin_phase(
-            prepared.upstream_model.clone(),
+            prepared
+                .metadata
+                .get("usage_model")
+                .and_then(Value::as_str)
+                .map(Arc::from)
+                .unwrap_or_else(|| prepared.upstream_model.clone()),
             prepared.service_tier.clone(),
             prepared.operation.clone(),
         )
@@ -1275,7 +1275,7 @@ mod pinned_tests {
         ))
         .unwrap();
         let catalogs = Arc::new(Catalogs::embedded().unwrap());
-        let provider = CopilotProvider::new(
+        let mut provider = CopilotProvider::new(
             Arc::new(Transport::new(Default::default()).unwrap()),
             None,
             Arc::new(json!({})),
@@ -1301,7 +1301,19 @@ mod pinned_tests {
         )
         .unwrap();
         let route = catalog.fusion_route("claude-opus-5", &catalogs).unwrap();
-        for case in fixture["phases"].as_array().unwrap() {
+        for (home, case) in [false, true].into_iter().flat_map(|home| {
+            fixture["phases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(move |case| (home, case))
+        }) {
+            provider.home = home.then(|| {
+                crate::home::HomeClient::new(
+                    crate::home::HomeConfig::new("127.0.0.1:1".into()),
+                    Arc::new(Transport::new(Default::default()).unwrap()),
+                )
+            });
             let context = Arc::new(RequestContext {
                 request_id: Uuid::new_v4(),
                 trace_id: Arc::from("fixture"),
@@ -1318,6 +1330,9 @@ mod pinned_tests {
                 translation_hooks: None,
                 caller_scope: Arc::from(""),
                 client_key_hash: None,
+                http_log: None,
+                plugin_nested_execution: None,
+                antigravity_credits: false,
                 request_capture: None,
             });
             let request = ExecutionRequest {
@@ -1364,6 +1379,7 @@ mod pinned_tests {
                 replay: Uuid::new_v4(),
                 owner: auth.id.clone(),
                 owner_scope: Uuid::new_v4(),
+                owner_alias_scopes: Vec::new(),
                 credential: state::credential_key(&auth),
                 first_user: Uuid::nil(),
                 last_user: Uuid::nil(),
@@ -1475,7 +1491,14 @@ mod pinned_tests {
                 case["wire"].as_array().unwrap().len() - 1
             );
             for phase in observed.phases {
-                assert_eq!(phase.model.as_ref(), "claude-opus-5");
+                assert_eq!(
+                    phase.model.as_ref(),
+                    if home {
+                        "copilot/claude-opus-5"
+                    } else {
+                        "claude-opus-5"
+                    }
+                );
                 assert_eq!(phase.operation.as_ref(), "generate");
             }
         }

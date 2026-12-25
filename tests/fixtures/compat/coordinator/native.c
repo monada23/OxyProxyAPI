@@ -24,7 +24,7 @@ static int call(const char *method,const uint8_t *bytes,size_t len,buffer *out) 
  char *input=malloc(len+1); if(!input) return 1; memcpy(input,bytes,len); input[len]=0;
  int first=strstr(input,"\"selected_auth_id\":\"c1\"") || strstr(input,"\"AuthID\":\"c1\"");
  int rc=0;
- if(!strcmp(method,"plugin.register")) rc=reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"coordinator-contract\"},\"capabilities\":{\"executor\":true,\"request_interceptor\":true,\"request_lifecycle_plugin\":true}}}");
+ if(!strcmp(method,"plugin.register")) rc=reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"coordinator-contract\",\"version\":\"fixture\",\"author\":\"fixture\",\"githubrepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"executor\":true,\"executor_input_formats\":[\"openai\",\"codex\"],\"executor_output_formats\":[\"openai\",\"codex\"],\"request_interceptor\":true,\"request_lifecycle_plugin\":true}}}");
  else if(!strcmp(method,"request.intercept_before")) { atomic_fetch_add(&before_count,1); rc=reply(out,"{\"ok\":true,\"result\":{}}"); }
  else if(!strcmp(method,"request.intercept_after")) {
   atomic_fetch_add(&after_count,1);
@@ -32,7 +32,30 @@ static int call(const char *method,const uint8_t *bytes,size_t len,buffer *out) 
   if(!rc) {
    if(strstr(input,"reject-request")) rc=reply(out,"{\"ok\":true,\"result\":{\"Terminate\":true,\"TerminateScope\":\"unknown\",\"ResponseBody\":\"cmVqZWN0ZWQ=\"}}");
    else if(strstr(input,"reject-all") || (strstr(input,"reject-first") && first)) rc=reply(out,first ? "{\"ok\":true,\"result\":{\"Terminate\":true,\"TerminateScope\":\"credential\",\"ResponseBody\":\"YzEgcmVmdXNlZA==\"}}" : "{\"ok\":true,\"result\":{\"Terminate\":true,\"TerminateScope\":\"credential\",\"ResponseBody\":\"YzIgcmVmdXNlZA==\"}}");
-   else rc=reply(out,"{\"ok\":true,\"result\":{}}");
+   else if (strstr(input, "selected-after-auth") && first) {
+     rc = callback("{\"event\":\"selected-after\"}");
+     if (!rc)
+       rc =
+           reply(out, strstr(input, "selected-clear")
+                          ? "{\"ok\":true,\"result\":{\"Body\":\"e30=\"}}"
+                      : strstr(input, "selected-header")
+                          ? "{\"ok\":true,\"result\":{\"Headers\":{\"x-session-"
+                            "id\":[\"after-auth\"],\"x-parent-session-id\":["
+                            "\"after-auth-parent\"]}}}"
+                          : "{\"ok\":true,\"result\":{\"Body\":"
+                            "\"eyJzZXNzaW9uX2lkIjoiYWZ0ZXItYXV0aCIsInBhcmVudF9z"
+                            "ZXNzaW9uX2lkIjoiYWZ0ZXItYXV0aC1wYXJlbnQifQ==\"}}");
+   } else if (strstr(input, "selected-metadata")) {
+     if (!strstr(input, "canonical_session_id"))
+       rc = 1;
+     else {
+       rc = callback("{\"event\":\"selected-after\"}");
+       if (!rc)
+         rc = reply(out, "{\"ok\":true,\"result\":{\"Headers\":{\"x-selected-"
+                         "mutated\":[\"true\"]}}}");
+     }
+   } else
+     rc = reply(out, "{\"ok\":true,\"result\":{}}");
   }
  }
  else if(!strcmp(method,"request.complete")) {
@@ -45,11 +68,20 @@ static int call(const char *method,const uint8_t *bytes,size_t len,buffer *out) 
  }
  else if(!strcmp(method,"executor.execute") || !strcmp(method,"executor.count_tokens")) {
   atomic_fetch_add(first ? &c1_count : &c2_count,1);
-  if(first && strstr(input,"error-first")) rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"credential_scoped\",\"message\":\"upstream 503\",\"http_status\":503}}");
+  if(first && !strcmp(method,"executor.count_tokens") && strstr(input,"count-capability")) {
+   const char *error="{\"code\":\"not_implemented\",\"message\":\"optional endpoint\",\"http_status\":501}";
+   if(strstr(input,"implicit")) error="{\"code\":\" COUNT-TOKENS UNSUPPORTED \",\"message\":\"optional endpoint\"}";
+   else if(strstr(input,"endpoint-404")) error="{\"code\":\"not_found\",\"message\":\"Cannot POST /v1/messages/count_tokens\",\"http_status\":404}";
+   else if(strstr(input,"model-404")) error="{\"code\":\"model_not_found\",\"message\":\"model unavailable\",\"http_status\":404}";
+   else if(strstr(input,"credential-501")) error="{\"code\":\"not_implemented\",\"credential_scoped\":true,\"message\":\"credential unavailable\",\"http_status\":501}";
+   char envelope[512];snprintf(envelope,sizeof(envelope),"{\"ok\":false,\"error\":%s}",error);rc=reply(out,envelope);
+  }
+  else if(first && strstr(input,"error-first")) rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"credential_scoped\",\"message\":\"upstream 503\",\"http_status\":503}}");
+  else if(first && strstr(input,"model-not-found-first")) rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"model_not_found\",\"message\":\"model unavailable for c1\",\"http_status\":404}}");
   else if(first && strstr(input,"accepted-error")) rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"stream_truncated\",\"message\":\"accepted stream ended\",\"http_status\":502}}");
   else { rc=callback("{\"event\":\"execute\"}"); if(!rc) rc=reply(out,first ? "{\"ok\":true,\"result\":{\"Payload\":\"b2s6YzE=\"}}" : "{\"ok\":true,\"result\":{\"Payload\":\"b2s6YzI=\"}}"); }
  }
- else if(!strcmp(method,"executor.http_request")) rc=reply(out, first ? "{\"ok\":true,\"result\":{\"StatusCode\":200,\"Body\":\"aHR0cDpjMQ==\"}}" : "{\"ok\":true,\"result\":{\"StatusCode\":200,\"Body\":\"aHR0cDpjMg==\"}}");
+ else if(!strcmp(method,"executor.http_request")) rc=reply(out, first ? "{\"ok\":true,\"result\":{\"StatusCode\":0,\"Body\":\"aHR0cDpjMQ==\"}}" : "{\"ok\":true,\"result\":{\"Body\":\"aHR0cDpjMg==\"}}");
  else if(!strcmp(method,"fixture.state")) {
   char state[512]; snprintf(state,sizeof(state),"{\"ok\":true,\"result\":{\"before\":%u,\"after\":%u,\"complete\":%u,\"c1\":%u,\"c2\":%u,\"succeeded\":%u,\"rejected\":%u,\"failed\":%u,\"canceled\":%u}}",atomic_load(&before_count),atomic_load(&after_count),atomic_load(&complete_count),atomic_load(&c1_count),atomic_load(&c2_count),atomic_load(&succeeded),atomic_load(&rejected),atomic_load(&failed),atomic_load(&canceled)); rc=reply(out,state);
  }

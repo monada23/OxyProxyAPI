@@ -1,22 +1,22 @@
-use crate::common::bucket::{BucketHeader, BUCKET_HEADER_SIZE};
-use crate::common::cell::{Ref, RefMut};
-use crate::common::memory::{BCell, IsAligned};
-use crate::common::page::tree::branch::{MappedBranchPage, BRANCH_PAGE_ELEMENT_SIZE};
-use crate::common::page::tree::leaf::{
-  MappedLeafPage, BUCKET_LEAF_FLAG, LEAF_PAGE_ELEMENT_SIZE, LEAF_PAGE_FLAG,
-};
-use crate::common::page::tree::TreePage;
-use crate::common::page::{CoerciblePage, MutPage, PageHeader, RefPage, PAGE_HEADER_SIZE};
-use crate::common::{BVec, HashMap, PgId, SplitRef, ZERO_PGID};
-use crate::cursor::{CursorIApi, CursorImpl, CursorRwIApi, CursorRwImpl, InnerCursor, PageNode};
-use crate::iter::{BucketIter, BucketIterMut, EntryIter};
-use crate::node::NodeRwCell;
-use crate::tx::{TxCell, TxIApi, TxRwIApi};
 use crate::Error;
 use crate::Error::{
   BucketExists, BucketNameRequired, BucketNotFound, IncompatibleValue, KeyRequired, KeyTooLarge,
   ValueTooLarge,
 };
+use crate::common::bucket::{BUCKET_HEADER_SIZE, BucketHeader};
+use crate::common::cell::{Ref, RefMut};
+use crate::common::memory::{BCell, IsAligned};
+use crate::common::page::tree::TreePage;
+use crate::common::page::tree::branch::{BRANCH_PAGE_ELEMENT_SIZE, MappedBranchPage};
+use crate::common::page::tree::leaf::{
+  BUCKET_LEAF_FLAG, LEAF_PAGE_ELEMENT_SIZE, LEAF_PAGE_FLAG, MappedLeafPage,
+};
+use crate::common::page::{CoerciblePage, MutPage, PAGE_HEADER_SIZE, PageHeader, RefPage};
+use crate::common::{BVec, HashMap, PgId, SplitRef, ZERO_PGID};
+use crate::cursor::{CursorIApi, CursorImpl, CursorRwIApi, CursorRwImpl, InnerCursor, PageNode};
+use crate::iter::{BucketIter, BucketIterMut, EntryIter};
+use crate::node::NodeRwCell;
+use crate::tx::{TxCell, TxIApi, TxRwIApi};
 use bumpalo::Bump;
 use bytemuck::{Pod, Zeroable};
 use getset::CopyGetters;
@@ -933,7 +933,7 @@ pub(crate) trait BucketIApi<'tx> {
 
   /// See [BucketApi::for_each_bucket]
   fn api_for_each_bucket<F: FnMut(&'tx [u8]) -> crate::Result<()>>(self, f: F)
-    -> crate::Result<()>;
+  -> crate::Result<()>;
 
   /// forEachPage iterates over every page in a bucket, including inline pages.
   fn for_each_page<F: FnMut(&RefPage<'tx>, usize, &mut BVec<PgId>)>(self, f: &mut F);
@@ -1078,16 +1078,16 @@ impl<'tx> PartialEq for BucketCell<'tx> {
 impl<'tx> Eq for BucketCell<'tx> {}
 
 impl<'tx> SplitRef<BucketR<'tx>, TxCell<'tx>, BucketW<'tx>> for BucketCell<'tx> {
-  fn split_r(&self) -> Ref<BucketR<'tx>> {
+  fn split_r(&self) -> Ref<'_, BucketR<'tx>> {
     Ref::map(self.cell.borrow(), |b| &b.r)
   }
 
-  fn split_ref(&self) -> (Ref<BucketR<'tx>>, Ref<Option<BucketW<'tx>>>) {
+  fn split_ref(&self) -> (Ref<'_, BucketR<'tx>>, Ref<'_, Option<BucketW<'tx>>>) {
     let (r, w) = Ref::map_split(self.cell.borrow(), |b| (&b.r, &b.w));
     (r, w)
   }
 
-  fn split_ow(&self) -> Ref<Option<BucketW<'tx>>> {
+  fn split_ow(&self) -> Ref<'_, Option<BucketW<'tx>>> {
     Ref::map(self.cell.borrow(), |b| &b.w)
   }
 
@@ -1095,11 +1095,11 @@ impl<'tx> SplitRef<BucketR<'tx>, TxCell<'tx>, BucketW<'tx>> for BucketCell<'tx> 
     self.cell.bound()
   }
 
-  fn split_r_mut(&self) -> RefMut<BucketR<'tx>> {
+  fn split_r_mut(&self) -> RefMut<'_, BucketR<'tx>> {
     RefMut::map(self.cell.borrow_mut(), |b| &mut b.r)
   }
 
-  fn split_ow_mut(&self) -> RefMut<Option<BucketW<'tx>>> {
+  fn split_ow_mut(&self) -> RefMut<'_, Option<BucketW<'tx>>> {
     RefMut::map(self.cell.borrow_mut(), |b| &mut b.w)
   }
 }
@@ -1816,7 +1816,7 @@ impl<'tx> BucketRwIApi<'tx> for BucketCell<'tx> {
 #[cfg(test)]
 mod tests {
   use crate::bucket::MAX_VALUE_SIZE;
-  use crate::test_support::{quick_check, DummyVec, TestDb};
+  use crate::test_support::{DummyVec, TestDb, quick_check};
   use crate::{
     Bolt, BoltOptionsBuilder, BucketApi, BucketRwApi, CursorApi, DbApi, DbRwAPI, Error, TxApi,
     TxRwRefApi,
@@ -2737,7 +2737,11 @@ mod tests {
 
       //TODO: Fails if page_size != 4096? Db.Info?
       assert_eq!(0, stats.branch_alloc, "unexpected BranchAlloc");
-      assert_eq!((page_size::get() * 2) as i64, stats.leaf_alloc, "unexpected LeafAlloc");
+      assert_eq!(
+        (page_size::get() * 2) as i64,
+        stats.leaf_alloc,
+        "unexpected LeafAlloc"
+      );
 
       assert_eq!(3, stats.bucket_n, "unexpected BucketN");
       assert_eq!(1, stats.inline_bucket_n, "unexpected InlineBucketN");

@@ -2,15 +2,19 @@ pub mod coordinator;
 mod credential;
 pub mod execution;
 pub(crate) mod home_execution;
+pub(crate) mod home_session_alias;
 mod inflight;
 pub mod lifecycle;
+pub(crate) mod model_alias;
 mod observation;
 pub(crate) mod plugin_execution;
 pub mod presentation;
 pub(crate) mod request_scoped;
 pub mod stream_preparation;
 pub mod usage_publication;
-pub use observation::{AdditionalUsage, ExecutionObservation, ExecutionPhase, ObservedUsage};
+pub use observation::{
+    AdditionalUsage, ExecutionObservation, ExecutionPhase, ObservedUsage, PluginUsageAttribution,
+};
 
 use axum::body::Body;
 use bytes::Bytes;
@@ -21,7 +25,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -42,6 +46,7 @@ pub struct AccessIdentity {
     pub principal: Arc<str>,
     pub provider: Arc<str>,
     pub is_native_key: bool,
+    pub metadata: BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for AccessIdentity {
@@ -51,6 +56,7 @@ impl std::fmt::Debug for AccessIdentity {
             .field("principal", &"[REDACTED]")
             .field("provider", &self.provider)
             .field("is_native_key", &self.is_native_key)
+            .field("metadata", &"[REDACTED]")
             .finish()
     }
 }
@@ -84,7 +90,42 @@ pub struct RequestContext {
     pub translation_hooks: Option<Arc<crate::plugin::TranslationHooks>>,
     pub caller_scope: Arc<str>,
     pub client_key_hash: Option<[u8; 32]>,
+    pub plugin_nested_execution: Option<Arc<AtomicBool>>,
     pub request_capture: Option<Arc<crate::logging::RequestCapture>>,
+    pub http_log: Option<Arc<crate::logging::RequestLogState>>,
+    pub antigravity_credits: bool,
+}
+
+/// Transient native renewal result; never part of credential storage or Home/plugin wire.
+#[derive(Clone, Debug, Default)]
+pub struct CredentialRefreshOutcome {
+    pub upstream: bool,
+    pub outer_renewed: bool,
+    pub siwc_renewed: bool,
+    pub outer_rejection: Option<Arc<str>>,
+    pub siwc_rejection: Option<Arc<str>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyConnectionPoolOverride {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(rename = "idle-conn-timeout", skip_serializing_if = "String::is_empty")]
+    pub idle_conn_timeout: String,
+    #[serde(
+        rename = "max-idle-conns-per-host",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_idle_conns_per_host: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RenewalError {
+    pub code: Arc<str>,
+    pub message: Arc<str>,
+    pub http_status: u16,
+    pub occurred_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -103,12 +144,26 @@ pub struct CredentialSnapshot {
     pub disabled: bool,
     pub unavailable: bool,
     pub proxy_url: Arc<str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_connection_pool: Option<ProxyConnectionPoolOverride>,
     pub attributes: BTreeMap<String, String>,
     pub metadata: BTreeMap<String, Value>,
     pub models: Arc<[Arc<str>]>,
     pub priority: i64,
     pub weight: u32,
     pub capacity: usize,
+    #[serde(skip)]
+    pub pool_generation: u64,
+    #[serde(skip)]
+    pub refresh_outcome: Option<CredentialRefreshOutcome>,
+    #[serde(skip)]
+    pub renewal_error: Option<Arc<RenewalError>>,
+    #[serde(skip)]
+    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(skip)]
+    pub adopted_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(skip)]
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -128,11 +183,15 @@ pub struct CredentialLease {
     pub epoch: u64,
     pub version: u64,
     pub sequence: u64,
+    /// Public route identity, retained for affinity and plugin/continuity requests.
     pub model: Arc<str>,
+    /// Credential-specific cooldown key, frozen when this grant was issued.
+    pub(crate) state_model: Arc<str>,
     pub acquired_at: Instant,
+    pub(crate) affinity_keys: Vec<Arc<str>>,
+    pub(crate) lcp_binding: Option<(Arc<str>, Vec<String>, u64)>,
     pub(crate) in_flight: Arc<AtomicUsize>,
 }
-
 impl Drop for CredentialLease {
     fn drop(&mut self) {
         self.in_flight.fetch_sub(1, Ordering::AcqRel);
@@ -150,6 +209,7 @@ pub struct AttemptOutcome {
     pub count_tokens: bool,
     pub accepted: bool,
     pub credential_scoped: bool,
+    pub operator_verification: bool,
     pub error_code: Option<Arc<str>>,
     pub error_message: Option<Arc<str>>,
     pub response_headers: HeaderMap,
@@ -197,6 +257,14 @@ pub struct PreparedExecution {
     pub metadata: BTreeMap<String, Value>,
 }
 
+impl PreparedExecution {
+    pub(crate) fn observe_response_headers(&self, headers: &HeaderMap) {
+        if let Some(observation) = &self.observation {
+            observation.observe_response_headers(headers);
+        }
+    }
+}
+
 pub struct ExecutionResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
@@ -226,6 +294,8 @@ pub struct ExecutionError {
     pub transient_rate_limit: bool,
     pub accepted: bool,
     pub replay: ReplayDisposition,
+    pub home_request_retry: Option<u32>,
+    pub home_scheduler_rejected: bool,
 }
 
 impl ExecutionError {

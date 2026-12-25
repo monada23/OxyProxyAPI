@@ -214,7 +214,7 @@ pub fn execution_error(
             .filter(|value| !value.is_null())
             .and_then(|value| serde_json::to_vec(&value).ok())
             .unwrap_or_else(|| {
-                serde_json::to_vec(&error_body(error.status, &error.message, false))
+                serde_json::to_vec(&error_body(error.status, error.message.trim(), false))
                     .unwrap_or_default()
             }),
     };

@@ -23,13 +23,12 @@ use bytes::Bytes;
 pub use catalog::{Catalog, Route};
 use catalog::{array, text};
 use http::{HeaderMap, Method, StatusCode};
-use http_body_util::BodyExt;
 use serde_json::{Value, json};
 pub use state::Turn;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -47,6 +46,19 @@ pub struct PreparedState {
     pub plan: Option<Arc<auto::Plan>>,
     pub credential: Arc<CredentialSnapshot>,
 }
+pub struct ContinuationState {
+    turns: Arc<state::Turns>,
+    auto: Arc<auto::Router>,
+}
+impl Default for ContinuationState {
+    fn default() -> Self {
+        let turns = Arc::new(state::Turns::default());
+        Self {
+            turns: turns.clone(),
+            auto: Arc::new(auto::Router::new(turns)),
+        }
+    }
+}
 pub struct CopilotProvider {
     transport: Arc<Transport>,
     credentials: Option<Arc<Credentials>>,
@@ -57,6 +69,10 @@ pub struct CopilotProvider {
     turns: Arc<state::Turns>,
     auto: Arc<auto::Router>,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    #[cfg(test)]
+    http_mock: Option<
+        Arc<dyn Fn(&PreparedRequest) -> Result<TransportResponse, ExecutionError> + Send + Sync>,
+    >,
 }
 impl CopilotProvider {
     pub fn new(
@@ -66,6 +82,23 @@ impl CopilotProvider {
         catalogs: Arc<Catalogs>,
         home: Option<Arc<crate::home::HomeClient>>,
     ) -> Self {
+        Self::new_with_continuation_state(
+            transport,
+            credentials,
+            config,
+            catalogs,
+            home,
+            Arc::default(),
+        )
+    }
+    pub fn new_with_continuation_state(
+        transport: Arc<Transport>,
+        credentials: Option<Arc<Credentials>>,
+        config: Arc<Value>,
+        catalogs: Arc<Catalogs>,
+        home: Option<Arc<crate::home::HomeClient>>,
+        continuation: Arc<ContinuationState>,
+    ) -> Self {
         Self {
             transport,
             credentials,
@@ -73,9 +106,11 @@ impl CopilotProvider {
             catalogs,
             home,
             directories: Mutex::new(HashMap::new()),
-            turns: Arc::default(),
-            auto: Arc::default(),
+            turns: continuation.turns.clone(),
+            auto: continuation.auto.clone(),
             clock: Arc::new(|| chrono::Utc::now().timestamp()),
+            #[cfg(test)]
+            http_mock: None,
         }
     }
     pub fn with_clock(mut self, clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
@@ -205,6 +240,24 @@ impl CopilotProvider {
                     ));
                 }
                 let fusion = &snapshot["fusion"];
+                let aliases = fusion["aliases"]
+                    .as_object()
+                    .map(|aliases| {
+                        aliases
+                            .iter()
+                            .map(|(tier, names)| {
+                                (
+                                    tier.clone(),
+                                    array(names)
+                                        .iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_owned)
+                                        .collect(),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let catalog = Catalog {
                     models: array(&snapshot["models"]).to_vec(),
                     expires_at: expires,
@@ -215,6 +268,7 @@ impl CopilotProvider {
                         .collect(),
                     account_plan: text(&fusion["account_plan"]).into(),
                     auto_expires_at: auto::expiry(&fusion["expires_at"]).unwrap_or(0),
+                    aliases,
                 };
                 if !model.is_empty()
                     && !catalog::tier(model).is_empty()
@@ -233,6 +287,7 @@ impl CopilotProvider {
                 tiers: Vec::new(),
                 account_plan: String::new(),
                 auto_expires_at: 0,
+                aliases: BTreeMap::new(),
             }));
         }
         if let Some((key, catalog)) = self
@@ -297,7 +352,7 @@ impl CopilotProvider {
                     "copilot: unsupported Fusion request protocol",
                 ));
             }
-            self.plan_auto(request, credential.clone(), &context, tier, &cancel)
+            self.plan_auto(request, credential.clone(), &context, tier, &cancel, false)
                 .await?
         };
         request.metadata.insert(
@@ -459,11 +514,16 @@ impl CopilotProvider {
         credential: &CredentialSnapshot,
         cancel: &CancellationToken,
     ) -> Result<TransportResponse, ExecutionError> {
+        #[cfg(test)]
+        if let Some(mock) = &self.http_mock {
+            check_cancel(cancel)?;
+            return mock(request);
+        }
         let outbound = crate::transport::request_from_prepared(
             request,
             TransportProfile::Standard,
             proxy(request, credential),
-            ConnectionPool::Shared,
+            ConnectionPool::for_credential(credential),
             Vec::new(),
         );
         tokio::select! {biased;_=cancel.cancelled()=>Err(cancelled()),response=self.transport.send(outbound)=>response.map_err(|e|failure(StatusCode::BAD_GATEWAY,e.to_string()))}
@@ -621,6 +681,8 @@ pub(crate) fn failure(status: StatusCode, message: impl Into<String>) -> Executi
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn cancelled() -> ExecutionError {
@@ -634,11 +696,52 @@ fn check_cancel(cancel: &CancellationToken) -> Result<(), ExecutionError> {
     }
 }
 fn upstream_error(status: StatusCode, mut headers: HeaderMap, body: Bytes) -> ExecutionError {
-    let retry_after = headers
-        .get("retry-after")
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok())
-        .map(Duration::from_secs);
+    let retry_after = if status == StatusCode::TOO_MANY_REQUESTS {
+        headers
+            .get("retry-after")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|raw| {
+                let raw = raw.trim();
+                raw.parse::<i64>()
+                    .ok()
+                    .filter(|seconds| *seconds >= 0)
+                    .map(|seconds| {
+                        Duration::from_nanos(
+                            (seconds as u64)
+                                .saturating_mul(1_000_000_000)
+                                .min(i64::MAX as u64),
+                        )
+                    })
+                    .or_else(|| {
+                        httpdate::parse_http_date(raw).ok().map(|deadline| {
+                            deadline
+                                .duration_since(SystemTime::now())
+                                .unwrap_or_default()
+                                .min(Duration::from_nanos(i64::MAX as u64))
+                        })
+                    })
+            })
+            .or_else(|| {
+                let value: Value = serde_json::from_slice(&body).ok()?;
+                let code = value["error"]["code"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let message = value["error"]["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                (code.contains("tpmratelimitexceeded")
+                    || (message.contains("tokens per minute")
+                        && message.contains("limit")
+                        && message.contains("exceeded")))
+                .then_some(Duration::from_secs(60))
+            })
+    } else {
+        None
+    };
     headers.remove("copilot-session-token");
     ExecutionError {
         status,
@@ -652,5 +755,7 @@ fn upstream_error(status: StatusCode, mut headers: HeaderMap, body: Bytes) -> Ex
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }

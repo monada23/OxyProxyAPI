@@ -1,6 +1,10 @@
-use super::files::{siwc_eligible, siwc_status};
+use super::files::{recovery_fields, siwc_eligible, siwc_status};
 use super::*;
-use crate::{plugin::adapters::PluginAdapter, runtime::RuntimeError, transport::ProxyConfig};
+use crate::{
+    logging::sanitize_renewal_message, plugin::adapters::PluginAdapter, runtime::RuntimeError,
+    transport::ProxyConfig,
+};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -33,9 +37,75 @@ enum Progress {
     Pending,
     Exchanging,
     Committing,
-    Completed { auth_id: String, at: Instant },
-    Failed(String),
+    Completed {
+        auth_id: String,
+        at: Instant,
+        recovery: Option<Box<PluginRecovery>>,
+    },
+    Failed(String, Instant),
 }
+struct PluginPoll(Arc<Session>);
+
+impl Drop for PluginPoll {
+    fn drop(&mut self) {
+        let mut progress = self
+            .0
+            .progress
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if matches!(*progress, Progress::Exchanging) {
+            *progress = Progress::Pending;
+        }
+    }
+}
+
+struct PluginRecovery {
+    grant: Option<[u8; 32]>,
+    adopted: Option<(u64, u64)>,
+    adoption_error: &'static str,
+    verification_error: Option<String>,
+}
+
+impl PluginRecovery {
+    fn status(&mut self, application: &Application, id: &str) -> Value {
+        let mut response = json!({"status":"ok","auth_id":id,"saved":true,"adopted":false});
+        let mut adoption_error = self.adoption_error;
+        if let Some(auth) = application.scheduler.credential(id) {
+            let version = (auth.registration_epoch, auth.credential_version);
+            let matches = if let Some(grant) = self.grant {
+                let matches = oauth_grant(&auth) == Some(grant);
+                if !matches && self.adopted.is_some() {
+                    adoption_error = "Credential was replaced in active runtime after login";
+                }
+                matches
+            } else {
+                self.adopted == Some(version)
+            };
+            if matches {
+                self.adopted.get_or_insert(version);
+                self.adoption_error = "";
+                response["adopted"] = json!(true);
+                let now = chrono::Utc::now();
+                let quota_blocked = application
+                    .scheduler
+                    .auth_observation(id, std::time::Instant::now(), now)
+                    .is_some_and(|observation| observation.quota_blocked);
+                recovery_fields(&mut response, &auth, quota_blocked, now);
+            }
+        }
+        if response["adopted"] == false {
+            response["recovery_stage"] = json!("credential_saved");
+            if !adoption_error.is_empty() {
+                response["adoption_error"] = json!(adoption_error);
+            }
+        }
+        if let Some(error) = &self.verification_error {
+            response["verification_error"] = json!(error);
+        }
+        response
+    }
+}
+
 impl Session {
     fn pending(&self) -> bool {
         !self.cancel.is_cancelled()
@@ -49,21 +119,31 @@ impl Session {
             )
     }
     fn fail(&self, message: &str) {
+        let expires = if matches!(self.kind, Kind::Plugin { .. }) {
+            Instant::now() + Duration::from_secs(1800)
+        } else {
+            self.expires
+        };
         *self
             .progress
             .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Progress::Failed(message.into());
+            .unwrap_or_else(|error| error.into_inner()) = Progress::Failed(message.into(), expires);
         self.cancel.cancel();
     }
-    fn public_status(&self) -> Value {
-        match &*self
+    fn public_status(&self, application: &Application) -> Value {
+        match &mut *self
             .progress
             .lock()
             .unwrap_or_else(|error| error.into_inner())
         {
-            Progress::Completed { auth_id, at }
-                if Instant::now().duration_since(*at) < Duration::from_secs(60) =>
-            {
+            Progress::Completed {
+                auth_id,
+                at,
+                recovery,
+            } if Instant::now().duration_since(*at) < Duration::from_secs(60) => {
+                if let Some(recovery) = recovery {
+                    return recovery.status(application, auth_id);
+                }
                 let mut value = json!({"status":"ok"});
                 if self.target.is_some() {
                     value["saved"] = json!(true);
@@ -75,9 +155,10 @@ impl Session {
             Progress::Completed { .. } => {
                 json!({"status":"error","error":"unknown or expired state"})
             }
-            Progress::Failed(message) if Instant::now() < self.expires => {
+            Progress::Failed(message, expires) if Instant::now() < *expires => {
                 json!({"status":"error","error":message})
             }
+            Progress::Committing => json!({"status":"wait"}),
             _ if Instant::now() >= self.expires || self.cancel.is_cancelled() => {
                 json!({"status":"error","error":"unknown or expired state"})
             }
@@ -85,6 +166,29 @@ impl Session {
         }
     }
 }
+fn plugin_metadata(query: Option<&str>, v8: bool) -> serde_json::Map<String, Value> {
+    let mut metadata = serde_json::Map::new();
+    for (key, value) in url::form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
+        if v8 && key == "provider" {
+            continue;
+        }
+        match metadata.entry(key.into_owned()) {
+            serde_json::map::Entry::Vacant(entry) => {
+                entry.insert(json!(value));
+            }
+            serde_json::map::Entry::Occupied(mut entry) => {
+                let previous = entry.get_mut();
+                if let Value::Array(values) = previous {
+                    values.push(json!(value));
+                } else {
+                    *previous = json!([previous.take(), value]);
+                }
+            }
+        }
+    }
+    metadata
+}
+
 impl AuthOperations {
     fn session(&self, state: &str) -> Option<Arc<Session>> {
         let mut sessions = self
@@ -101,6 +205,7 @@ impl AuthOperations {
                     Instant::now().duration_since(*at) < Duration::from_secs(60)
                 }
                 Progress::Committing => true,
+                Progress::Failed(_, expires) => Instant::now() < *expires,
                 _ => Instant::now() < session.expires,
             };
             if !keep {
@@ -127,18 +232,140 @@ impl AuthOperations {
         for (state, session) in sessions {
             let _gate = session.gate.lock().await;
             if session.pending() {
-                session.fail("SIWC binding target is no longer available");
+                session.fail(if matches!(session.kind, Kind::Plugin { .. }) {
+                    "Failed to save authentication tokens"
+                } else {
+                    "SIWC binding target is no longer available"
+                });
                 self.oauth.cancel(&state);
             }
         }
     }
+    pub(super) async fn start_plugin_oauth(
+        &self,
+        provider: &str,
+        adapter: Arc<PluginAdapter>,
+        request: Request<Body>,
+    ) -> Response<Body> {
+        let cancel = self.application.tasks.cancel.child_token();
+        let (state, url, kind) = match self
+            .plugin_login(
+                provider,
+                adapter,
+                false,
+                "",
+                plugin_metadata(request.uri().query(), false),
+                cancel.clone(),
+            )
+            .await
+        {
+            Ok(login) => login,
+            Err(response) => return response,
+        };
+        let session = Arc::new(Session {
+            provider: provider.to_owned(),
+            proxy: ProxyConfig::Inherit,
+            target: None,
+            verify: None,
+            kind,
+            expires: Instant::now() + Duration::from_secs(1800),
+            cancel,
+            gate: AsyncMutex::new(()),
+            progress: Mutex::new(Progress::Pending),
+        });
+        if let Err(response) = self.register_session(state.clone(), session) {
+            return response;
+        }
+        json_response(
+            StatusCode::OK,
+            json!({"status":"ok","url":url,"state":state}),
+        )
+    }
+
+    async fn plugin_login(
+        &self,
+        provider: &str,
+        adapter: Arc<PluginAdapter>,
+        v8: bool,
+        raw_proxy: &str,
+        metadata: serde_json::Map<String, Value>,
+        cancel: CancellationToken,
+    ) -> Result<(String, String, Kind), Response<Body>> {
+        let callback = if v8 {
+            "/v8/management/oauth/callback"
+        } else {
+            "/v0/management/oauth-callback"
+        };
+        let config = self
+            .application
+            .config
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let base = format!(
+            "{}://127.0.0.1:{}{callback}",
+            if config.value.pointer("/tls/enable") == Some(&json!(true)) {
+                "https"
+            } else {
+                "http"
+            },
+            config.value["port"].as_u64().unwrap_or(8317)
+        );
+        let mut host = self.application.management_host_summary();
+        if !raw_proxy.is_empty() {
+            host["ProxyURL"] = json!(raw_proxy);
+        }
+        let response = adapter
+            .invoke(
+                cancel,
+                "auth.login.start",
+                json!({"Provider":provider,"BaseURL":base,"Host":host,"Metadata":metadata}),
+            )
+            .await
+            .map_err(|_| {
+                error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "failed to generate authorization url",
+                )
+            })?;
+        let state = response["State"].as_str().unwrap_or("").trim().to_owned();
+        if !valid_state(&state) {
+            return Err(error(StatusCode::BAD_GATEWAY, "invalid oauth state"));
+        }
+        let url = response["URL"].as_str().unwrap_or("").to_owned();
+        Ok((
+            state,
+            url,
+            Kind::Plugin {
+                adapter,
+                metadata: response["Metadata"].clone(),
+            },
+        ))
+    }
+
+    fn register_session(&self, state: String, session: Arc<Session>) -> Result<(), Response<Body>> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if sessions.contains_key(&state) {
+            self.oauth.cancel(&state);
+            return Err(error(
+                StatusCode::BAD_GATEWAY,
+                "failed to generate authorization url",
+            ));
+        }
+        sessions.insert(state, session);
+        Ok(())
+    }
+
     pub(super) async fn start_oauth(
         &self,
         builtin: Option<&str>,
         request: Request<Body>,
     ) -> Response<Body> {
         let q = query(&request);
-        let v8 = builtin.is_none();
+        let v8 = request.uri().path() == "/v8/management/oauth/auth-url";
         let method = request.method().clone();
         let uri = request.uri().clone();
         let bytes = match to_bytes(request.into_body(), usize::MAX).await {
@@ -188,6 +415,32 @@ impl AuthOperations {
                 return error(StatusCode::BAD_REQUEST, &format!("invalid {key}"));
             }
         }
+        let body_domain = if body.get("domain").is_some_and(|value| !value.is_null()) {
+            match body["domain"].as_str() {
+                Some(value) => value.trim(),
+                None => return error(StatusCode::BAD_REQUEST, "invalid domain"),
+            }
+        } else if body.get("channel").is_some_and(|value| !value.is_null()) {
+            match body["channel"].as_str() {
+                Some(value) => value.trim(),
+                None => return error(StatusCode::BAD_REQUEST, "invalid channel"),
+            }
+        } else {
+            ""
+        };
+        let body_webui = match body.get("is_webui").filter(|value| !value.is_null()) {
+            Some(value) => match bool_value(value) {
+                Some(value) => value,
+                None => return error(StatusCode::BAD_REQUEST, "invalid is_webui"),
+            },
+            None => false,
+        };
+        let webui = q
+            .get("is_webui")
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+            .map(|value| bool_value(&json!(value)) == Some(true))
+            .unwrap_or(body_webui);
         let query_provider = q.get("provider").map(|value| value.trim()).unwrap_or("");
         let body_provider = body["provider"].as_str().unwrap_or("").trim();
         if !query_provider.is_empty()
@@ -201,7 +454,17 @@ impl AuthOperations {
         } else {
             query_provider
         });
-        let mut provider = canonical_provider(provider).to_owned();
+        let mut provider = provider.trim().to_ascii_lowercase();
+        let domain = q
+            .get("domain")
+            .into_iter()
+            .chain(q.get("channel"))
+            .map(|value| value.trim())
+            .find(|value| !value.is_empty())
+            .unwrap_or(body_domain);
+        if !normalize_domain(&mut provider, domain) {
+            return error(StatusCode::BAD_REQUEST, "invalid domain");
+        }
         let mut name = String::new();
         for key in ["name", "target_auth_id", "auth_id"] {
             if name.is_empty() {
@@ -226,50 +489,76 @@ impl AuthOperations {
             let Some(auth) = self.lookup(&name, index) else {
                 return error(StatusCode::NOT_FOUND, "auth file not found");
             };
+            let portals = [
+                attr(&auth, "oauth_provider"),
+                meta(&auth, "oauth_provider"),
+                attr(&auth, "portal"),
+                meta(&auth, "portal"),
+            ]
+            .into_iter()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
             if provider.is_empty() {
-                provider = meta(&auth, "oauth_provider").to_owned();
+                for portal in portals.clone() {
+                    if self
+                        .application
+                        .management_auth_plugin(portal)
+                        .await
+                        .is_some()
+                    {
+                        provider = portal.to_ascii_lowercase();
+                        break;
+                    }
+                }
                 if provider.is_empty() {
-                    provider = auth.provider.to_string();
+                    provider = auth.provider.trim().to_ascii_lowercase();
+                }
+                if !normalize_domain(&mut provider, domain) {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        "provider does not match target credential",
+                    );
                 }
             }
             if !canonical_provider(&provider)
                 .eq_ignore_ascii_case(canonical_provider(&auth.provider))
-                && meta(&auth, "oauth_provider") != provider
-                && meta(&auth, "portal") != provider
+                && !portals
+                    .clone()
+                    .any(|portal| portal.eq_ignore_ascii_case(&provider))
             {
-                return error(
-                    StatusCode::BAD_REQUEST,
-                    "provider does not match target credential",
-                );
+                let requested = self.application.management_auth_plugin(&provider).await;
+                let mut same_plugin = false;
+                if let Some(requested) = requested {
+                    for candidate in portals.chain([auth.provider.as_ref()]) {
+                        if self
+                            .application
+                            .management_auth_plugin(candidate)
+                            .await
+                            .is_some_and(|plugin| Arc::ptr_eq(&plugin, &requested))
+                        {
+                            same_plugin = true;
+                            break;
+                        }
+                    }
+                }
+                if !same_plugin {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        "provider does not match target credential",
+                    );
+                }
             }
-            Some(auth)
+            Some(auth.clone())
         } else {
             None
         };
-        let domain = q
-            .get("domain")
-            .or_else(|| q.get("channel"))
-            .map(String::as_str)
-            .or_else(|| body["domain"].as_str())
-            .unwrap_or("");
-        if matches!(provider.as_str(), "kimi" | "kimi-ai") && !domain.is_empty() {
-            let domain = domain
-                .trim_start_matches("https://")
-                .trim_start_matches("http://")
-                .trim_end_matches('/');
-            match domain {
-                "kimi.ai" | "api.kimi.ai" | "auth.kimi.ai" => provider = "kimi-ai".into(),
-                "kimi.com" | "api.kimi.com" | "auth.kimi.com" if provider == "kimi" => {}
-                _ => return error(StatusCode::BAD_REQUEST, "invalid domain"),
-            }
-        }
         if provider.is_empty() {
             return error(StatusCode::BAD_REQUEST, "provider is required");
         }
         let snake = body["proxy_url"].as_str().unwrap_or("").trim();
         let kebab = body["proxy-url"].as_str().unwrap_or("").trim();
         if !snake.is_empty() && !kebab.is_empty() && snake != kebab {
-            return error(StatusCode::BAD_REQUEST, "conflicting proxy_url parameter");
+            return error(StatusCode::BAD_REQUEST, "invalid proxy_url");
         }
         let raw_proxy = if snake.is_empty() { kebab } else { snake }.to_owned();
         let proxy = match proxy_setting(&raw_proxy) {
@@ -278,6 +567,7 @@ impl AuthOperations {
         };
         let verify_value = body
             .get("verify")
+            .filter(|value| !value.is_null())
             .cloned()
             .or_else(|| q.get("verify").map(|value| json!(value)))
             .unwrap_or(json!(false));
@@ -352,32 +642,54 @@ impl AuthOperations {
                     );
                 }
             };
+            if webui {
+                let callback = match provider.as_str() {
+                    "codex" => Some((1455, "/codex/callback")),
+                    "claude" => Some((54545, "/anthropic/callback")),
+                    "antigravity" => Some((51121, "/antigravity/callback")),
+                    _ => None,
+                };
+                if let Some((port, path)) = callback {
+                    let Some(server_port) = config.value["port"]
+                        .as_u64()
+                        .filter(|port| *port > 0 && *port <= u16::MAX as u64)
+                    else {
+                        self.oauth.cancel(&state);
+                        return error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "callback server unavailable",
+                        );
+                    };
+                    let target = format!(
+                        "{}://127.0.0.1:{server_port}{path}",
+                        if config.value.pointer("/tls/enable") == Some(&json!(true)) {
+                            "https"
+                        } else {
+                            "http"
+                        }
+                    );
+                    if self.forwarders.start(port, &state, target).await.is_err() {
+                        self.oauth.cancel(&state);
+                        return error(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "failed to start callback server",
+                        );
+                    }
+                }
+            }
             let payload = json!({"status":"ok","url":url,"state":state});
             (state, url, Kind::Browser, 300, payload)
         } else {
+            if !provider
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            {
+                return error(StatusCode::NOT_FOUND, "provider_not_found");
+            }
             let Some(adapter) = self.application.management_auth_plugin(&provider).await else {
                 return error(StatusCode::NOT_FOUND, "provider_not_found");
             };
-            let callback = if v8 {
-                "/v8/management/oauth/callback"
-            } else {
-                "/v0/management/oauth-callback"
-            };
-            let config = self
-                .application
-                .config
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .clone();
-            let base = format!(
-                "{}://127.0.0.1:{}{callback}",
-                if config.value.pointer("/tls/enable") == Some(&json!(true)) {
-                    "https"
-                } else {
-                    "http"
-                },
-                config.value["port"].as_u64().unwrap_or(8317)
-            );
+            let mut metadata = plugin_metadata(uri.query(), v8);
             let object = body.as_object_mut().expect("object");
             for key in [
                 "provider",
@@ -393,28 +705,25 @@ impl AuthOperations {
             ] {
                 object.remove(key);
             }
-            for (key, value) in &q {
-                if key != "provider" {
-                    object.entry(key.clone()).or_insert_with(|| json!(value));
-                }
+            for (key, value) in object {
+                metadata.entry(key.clone()).or_insert_with(|| value.clone());
             }
-            let response=match adapter.invoke(session_cancel.clone(),"auth.login.start",json!({"Provider":provider,"BaseURL":base,"Host":self.application.management_host_summary(),"Metadata":body})).await{Ok(response)=>response,Err(_)=>return error(StatusCode::INTERNAL_SERVER_ERROR,"failed to generate authorization url")};
-            let state = response["State"].as_str().unwrap_or("").trim().to_owned();
-            if !valid_state(&state) {
-                return error(StatusCode::BAD_GATEWAY, "invalid oauth state");
-            }
-            let url = response["URL"].as_str().unwrap_or("").to_owned();
-            let payload = json!({"status":"ok","url":url,"state":state});
-            (
-                state,
-                url,
-                Kind::Plugin {
+            let (state, url, kind) = match self
+                .plugin_login(
+                    &provider,
                     adapter,
-                    metadata: response["Metadata"].clone(),
-                },
-                1800,
-                payload,
-            )
+                    v8,
+                    &raw_proxy,
+                    metadata,
+                    session_cancel.clone(),
+                )
+                .await
+            {
+                Ok(login) => login,
+                Err(response) => return response,
+            };
+            let payload = json!({"status":"ok","url":url,"state":state});
+            (state, url, kind, 1800, payload)
         };
         let session = Arc::new(Session {
             provider: provider.clone(),
@@ -430,19 +739,26 @@ impl AuthOperations {
         if let Some(target) = &session.target {
             payload["target_auth_id"] = json!(target.id);
         }
-        {
-            let mut sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            if sessions.contains_key(&state) {
-                self.oauth.cancel(&state);
-                return error(
-                    StatusCode::BAD_GATEWAY,
-                    "failed to generate authorization url",
-                );
-            }
-            sessions.insert(state.clone(), session.clone());
+        if let Err(response) = self.register_session(state.clone(), session.clone()) {
+            return response;
+        }
+        if matches!(session.kind, Kind::Browser) {
+            let operations = self.clone();
+            let watched = session.clone();
+            let state = state.clone();
+            self.application.tasks.spawn(async move {
+                tokio::select! {
+                    _ = watched.cancel.cancelled() => {},
+                    _ = tokio::time::sleep_until(watched.expires) => {
+                        if matches!(*watched.progress.lock().unwrap_or_else(|error| error.into_inner()), Progress::Pending | Progress::Exchanging) {
+                            watched.fail("Timeout waiting for OAuth callback");
+                        }
+                    }
+                }
+                operations.forwarders.stop(&state).await;
+                operations.oauth.cancel(&state);
+                Ok(())
+            });
         }
         if let Some(device) = device {
             let operations = self.clone();
@@ -604,77 +920,134 @@ impl AuthOperations {
         let Some(session) = self.session(state) else {
             return callback_error(StatusCode::OK, "unknown or expired state");
         };
-        if let Kind::Plugin { adapter, metadata } = &session.kind {
-            let gate = session.gate.lock().await;
-            if session.pending()
-                && matches!(
-                    *session
-                        .progress
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner()),
-                    Progress::Pending
-                )
-            {
-                *session
+        let poll = matches!(session.kind, Kind::Plugin { .. })
+            && session.gate.try_lock().is_ok_and(|_gate| {
+                let mut progress = session
                     .progress
                     .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Progress::Exchanging;
-                let response=adapter.invoke(session.cancel.clone(),"auth.login.poll",json!({"Provider":session.provider,"State":state,"Host":self.application.management_host_summary(),"Metadata":metadata})).await;
-                drop(gate);
-                match response {
-                    Ok(response) => match response["Status"].as_str().unwrap_or("") {
-                        "success" => {
-                            let records = response["Auths"]
-                                .as_array()
-                                .filter(|records| !records.is_empty())
-                                .cloned()
-                                .unwrap_or_else(|| vec![response["Auth"].clone()]);
-                            let decoded = records.iter().map(|record| crate::runtime::assembly::auth_management::decode_management_plugin_auth(record, &session.provider)).collect::<Result<Vec<_>, _>>();
-                            match decoded {
-                                Ok(auths) if !auths.is_empty() => {
-                                    self.finish_logins(
-                                        state,
-                                        &session,
-                                        auths
-                                            .into_iter()
-                                            .map(|auth| {
-                                                let mut metadata = json!(auth.metadata);
-                                                if !auth.prefix.is_empty() {
-                                                    metadata["prefix"] = json!(auth.prefix);
-                                                }
-                                                if !auth.label.is_empty() {
-                                                    metadata["label"] = json!(auth.label);
-                                                }
-                                                if !auth.proxy_url.is_empty() {
-                                                    metadata["proxy_url"] = json!(auth.proxy_url);
-                                                }
-                                                metadata["disabled"] = json!(auth.disabled);
-                                                (
-                                                    metadata,
-                                                    (!auth.file_name.is_empty())
-                                                        .then(|| auth.file_name.to_string()),
-                                                )
-                                            })
-                                            .collect(),
-                                    )
-                                    .await
-                                }
-                                _ => session.fail("Authentication failed"),
-                            }
-                        }
-                        "error" => session.fail("Authentication failed"),
-                        _ => {
-                            *session
-                                .progress
-                                .lock()
-                                .unwrap_or_else(|error| error.into_inner()) = Progress::Pending
-                        }
-                    },
-                    Err(_) => session.fail("Authentication failed"),
+                    .unwrap_or_else(|error| error.into_inner());
+                if !matches!(*progress, Progress::Pending)
+                    || session.cancel.is_cancelled()
+                    || Instant::now() >= session.expires
+                {
+                    return false;
                 }
-            }
+                *progress = Progress::Exchanging;
+                true
+            });
+        if poll {
+            self.poll_plugin(state, PluginPoll(session.clone())).await;
         }
-        json_response(StatusCode::OK, session.public_status())
+        json_response(StatusCode::OK, session.public_status(&self.application))
+    }
+
+    async fn poll_plugin(&self, state: &str, claim: PluginPoll) {
+        let session = &claim.0;
+        let Kind::Plugin { adapter, metadata } = &session.kind else {
+            unreachable!()
+        };
+        let mut host = self.application.management_host_summary();
+        if let ProxyConfig::Explicit(proxy) = &session.proxy {
+            host["ProxyURL"] = json!(proxy);
+        }
+        let response = tokio::select! {
+            _ = session.cancel.cancelled() => return,
+            _ = tokio::time::sleep_until(session.expires) => return,
+            response = adapter.invoke(
+                session.cancel.clone(),
+                "auth.login.poll",
+                json!({"Provider":session.provider,"State":state,"Host":host,"Metadata":metadata}),
+            ) => response,
+        };
+        let gate = session.gate.lock().await;
+        if !session.pending() {
+            return;
+        }
+        let response = match response {
+            Ok(response) if response["Status"] == "success" => response,
+            Ok(response) if response["Status"] == "error" => {
+                fail_plugin_poll(session, response["Message"].as_str().unwrap_or(""));
+                return;
+            }
+            Err(crate::plugin::PluginError::Closed) => return,
+            Err(error) => {
+                fail_plugin_poll(session, &error.to_string());
+                return;
+            }
+            _ => return,
+        };
+        let records = response["Auths"]
+            .as_array()
+            .filter(|records| !records.is_empty())
+            .map_or_else(|| std::slice::from_ref(&response["Auth"]), Vec::as_slice);
+        let targeted = session.target.is_some();
+        let multi_portal = self
+            .application
+            .management_plugin_has_multiple_auth_portals(adapter);
+        let decoded = records
+            .iter()
+            .map(|record| {
+                if !record.as_object().is_some_and(|record| !record.is_empty()) {
+                    return Err(RuntimeError::Invalid("missing login credential".into()));
+                }
+                let mut auth =
+                    crate::runtime::assembly::auth_management::decode_management_plugin_auth(
+                        record,
+                        &session.provider,
+                    )?;
+                if multi_portal || auth.provider.as_ref() != session.provider {
+                    auth.metadata
+                        .entry("oauth_provider".into())
+                        .or_insert_with(|| json!(session.provider));
+                }
+                if let ProxyConfig::Explicit(proxy) = &session.proxy {
+                    auth.proxy_url = proxy.clone();
+                }
+                Ok(auth)
+            })
+            .collect::<crate::runtime::Result<Vec<_>>>();
+        let Ok(mut auths) = decoded else {
+            session.fail("Authentication failed");
+            return;
+        };
+        if targeted && auths.len() != 1 {
+            session.fail(ACCOUNT_MISMATCH);
+            return;
+        }
+        let adapter = adapter.clone();
+        drop(gate);
+        // A disconnected status request cannot abandon a save in progress.
+        let (done, completion) = tokio::sync::oneshot::channel();
+        let operations = self.clone();
+        let state = state.to_owned();
+        self.application.tasks.spawn(async move {
+            if targeted {
+                operations
+                    .finish_plugin_recovery(&claim.0, &adapter, auths.pop().unwrap())
+                    .await;
+            } else {
+                let credentials = auths
+                    .into_iter()
+                    .map(|mut auth| {
+                        let name = (!auth.file_name.is_empty()).then(|| auth.file_name.to_string());
+                        apply_plugin_fields(&mut auth);
+                        if !auth.label.is_empty() {
+                            auth.metadata.insert("label".into(), json!(auth.label));
+                        }
+                        auth.metadata
+                            .insert("disabled".into(), json!(auth.disabled));
+                        (Value::Object(auth.metadata.into_iter().collect()), name)
+                    })
+                    .collect();
+                operations
+                    .finish_logins(&state, &claim.0, credentials)
+                    .await;
+            }
+            drop(claim);
+            let _ = done.send(());
+            Ok(())
+        });
+        let _ = completion.await;
     }
     pub(super) async fn cancel_session(&self, request: Request<Body>) -> Response<Body> {
         let state = query(&request).get("state").cloned().unwrap_or_default();
@@ -693,6 +1066,7 @@ impl AuthOperations {
         if cancelled {
             session.cancel.cancel();
             self.oauth.cancel(state);
+            self.forwarders.stop(state).await;
             self.sessions
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -707,8 +1081,15 @@ impl AuthOperations {
             .collect::<Vec<_>>();
         let mut parameters = BTreeMap::new();
         for (key, value) in pairs {
-            if parameters.insert(key, value).is_some() && v8 {
-                return callback_error(StatusCode::BAD_REQUEST, "conflicting callback parameters");
+            if v8 {
+                if parameters.insert(key, value).is_some() {
+                    return callback_error(
+                        StatusCode::BAD_REQUEST,
+                        "conflicting callback parameters",
+                    );
+                }
+            } else {
+                parameters.entry(key).or_insert(value);
             }
         }
         if method == http::Method::POST {
@@ -781,13 +1162,14 @@ impl AuthOperations {
         };
         let _gate = session.gate.lock().await;
         if !session.pending()
-            || !matches!(
-                *session
-                    .progress
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()),
-                Progress::Pending
-            )
+            || (!matches!(session.kind, Kind::Plugin { .. })
+                && !matches!(
+                    *session
+                        .progress
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()),
+                    Progress::Pending
+                ))
         {
             return callback_error(StatusCode::CONFLICT, "oauth flow is already completed");
         }
@@ -795,7 +1177,12 @@ impl AuthOperations {
             .get("provider")
             .filter(|provider| !provider.is_empty())
         {
-            if canonical_provider(provider) != canonical_provider(&session.provider) {
+            let matches = if matches!(session.kind, Kind::Plugin { .. }) {
+                provider.trim().eq_ignore_ascii_case(&session.provider)
+            } else {
+                canonical_provider(provider) == canonical_provider(&session.provider)
+            };
+            if !matches {
                 return callback_error(StatusCode::BAD_REQUEST, "provider does not match state");
             }
         }
@@ -851,7 +1238,7 @@ impl AuthOperations {
             return callback_error(StatusCode::BAD_REQUEST, "code or error is required");
         }
         if let Kind::Plugin { .. } = session.kind {
-            let provider = canonical_callback(&session.provider);
+            let provider = &session.provider;
             let path = self
                 .credentials()
                 .directory()
@@ -876,6 +1263,8 @@ impl AuthOperations {
             } else {
                 "OAuth authorization rejected"
             });
+            self.oauth.cancel(&state);
+            self.forwarders.stop(&state).await;
             return json_response(StatusCode::OK, json!({"status":"ok"}));
         }
         *session
@@ -888,6 +1277,126 @@ impl AuthOperations {
         self.application.tasks.spawn(async move{let result=tokio::select!{_=flow.cancel.cancelled()=>return Ok(()),_=tokio::time::sleep_until(flow.expires)=>{flow.fail("Authentication failed");return Ok(());},result=operations.oauth.callback_parameters(&state_clone,&parameters,flow.proxy.clone())=>result};match result{Ok(value)=>operations.finish_login(&state_clone,&flow,value).await,Err(_)=>flow.fail("Failed to exchange authorization code for tokens")};Ok(())});
         json_response(StatusCode::OK, json!({"status":"ok"}))
     }
+    async fn finish_plugin_recovery(
+        &self,
+        session: &Session,
+        adapter: &Arc<PluginAdapter>,
+        mut auth: CredentialSnapshot,
+    ) {
+        let _mutation = self.mutation.lock().await;
+        let _gate = session.gate.lock().await;
+        if !session.pending() {
+            return;
+        }
+        *session
+            .progress
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Progress::Committing;
+        let result = async {
+            let target = session.target.as_ref().expect("targeted plugin login");
+            let current = self
+                .application
+                .scheduler
+                .credential(&target.id)
+                .filter(|current| current.registration_epoch == target.registration_epoch)
+                .ok_or(RuntimeError::StaleCredential)?;
+            if !self
+                .application
+                .management_auth_plugin(&session.provider)
+                .await
+                .is_some_and(|owner| Arc::ptr_eq(&owner, adapter))
+            {
+                return Err(RuntimeError::StaleCredential);
+            }
+            let mut previous = Value::Null;
+            let mut grant = None;
+            let previous_source = current.attributes.get("source_sha256").cloned();
+            auth.metadata.insert("oauth_provider".into(), json!(session.provider));
+            apply_plugin_fields(&mut auth);
+            let stored = self.credentials().mutate_authoritative(current, |disk| {
+                if !matches_plugin_target(target, disk, &session.provider, &auth) {
+                    return Err(RuntimeError::Invalid(ACCOUNT_MISMATCH.into()));
+                }
+                let options = disk.as_object().ok_or_else(|| RuntimeError::Invalid("invalid target credential".into()))?;
+                for (key, value) in options {
+                    if !matches!(key.trim().to_ascii_lowercase().as_str(),
+                        "access_token" | "refresh_token" | "id_token" | "session_id" |
+                        "expired" | "last_refresh" | "expires_in" | "timestamp" | "token_type" |
+                        "user_code" | "verification_uri" | "verification_uri_complete" | "portal"
+                    ) && !auth.metadata.contains_key(key) {
+                        auth.metadata.insert(key.clone(), value.clone());
+                    }
+                }
+                grant = oauth_grant(&auth);
+                previous = std::mem::replace(disk, Value::Object(auth.metadata.into_iter().collect()));
+                Ok(())
+            }).await?;
+            if let Err(error) = self.application.reload().await {
+                let source = stored.attributes.get("source_sha256");
+                let published = source != previous_source.as_ref()
+                    && self.application.scheduler.credential(&target.id)
+                        .is_some_and(|runtime| runtime.attributes.get("source_sha256") == source);
+                // Restore the previous credential only if a newer write hasn't replaced this save.
+                let restored = self.credentials().mutate_authoritative(stored, |disk| {
+                    *disk = previous;
+                    Ok(())
+                }).await;
+                if restored.is_err() || (published && self.application.reload().await.is_err()) {
+                    tracing::warn!("failed to roll back targeted plugin OAuth save");
+                }
+                return Err(error);
+            }
+
+            let mut recovery = PluginRecovery { grant, adopted: None, adoption_error: "", verification_error: None };
+            match self.application.scheduler.credential(&target.id) {
+                Some(runtime) if oauth_grant(&runtime) == grant => {
+                    recovery.adopted = Some((runtime.registration_epoch, runtime.credential_version));
+                    if let Some(model) = &session.verify {
+                        match self
+                            .application
+                            .coordinator
+                            .management_verify(&target.id, model, session.cancel.clone())
+                            .await
+                        {
+                            Ok(verified) if verified.registration_epoch == runtime.registration_epoch => {
+                                recovery.grant = oauth_grant(&verified);
+                                recovery.adopted = Some((verified.registration_epoch, verified.credential_version));
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                recovery.verification_error = Some(sanitize_renewal_message(error.message.trim()));
+                            }
+                        }
+                    }
+                }
+                Some(_) => {
+                    recovery.adoption_error = "Credential saved to storage, but runtime did not adopt the new credential version";
+                }
+                None => {
+                    recovery.adoption_error = "Credential saved to storage, but was not registered in active runtime";
+                }
+            }
+            Ok((target.id.to_string(), recovery))
+        }.await;
+        match result {
+            Ok((auth_id, recovery)) => {
+                *session
+                    .progress
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()) = Progress::Completed {
+                    auth_id,
+                    at: Instant::now(),
+                    recovery: Some(Box::new(recovery)),
+                };
+                session.cancel.cancel();
+            }
+            Err(RuntimeError::Invalid(message)) if message == ACCOUNT_MISMATCH => {
+                session.fail(ACCOUNT_MISMATCH)
+            }
+            Err(_) => session.fail("Failed to save authentication tokens"),
+        }
+    }
+
     async fn finish_login(&self, state: &str, session: &Session, credential: Value) {
         self.finish_logins(state, session, vec![(credential, None)])
             .await;
@@ -1050,8 +1559,10 @@ impl AuthOperations {
                     .unwrap_or_else(|error| error.into_inner()) = Progress::Completed {
                     auth_id: auth_ids.join(","),
                     at: Instant::now(),
+                    recovery: None,
                 };
                 self.oauth.cancel(state);
+                session.cancel.cancel();
             }
             Err(RuntimeError::StaleCredential) => {
                 session.fail("Failed to save authentication tokens; the target may have changed")
@@ -1065,6 +1576,133 @@ impl AuthOperations {
         }
     }
 }
+const ACCOUNT_MISMATCH: &str = "Authenticated account does not match target credential";
+const ACCOUNT_IDS: &[&str] = &["account_id", "account_uuid", "sub", "user_id", "user_name"];
+
+fn identity<'a>(auth: &'a CredentialSnapshot, disk: &'a Value, keys: &[&str]) -> &'a str {
+    keys.iter()
+        .map(|key| {
+            auth.metadata
+                .get(*key)
+                .or_else(|| disk.get(*key))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        })
+        .chain(keys.iter().map(|key| attr(auth, key)))
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .unwrap_or("")
+}
+
+fn matches_plugin_target(
+    target: &CredentialSnapshot,
+    disk: &Value,
+    portal: &str,
+    auth: &CredentialSnapshot,
+) -> bool {
+    let email = identity(target, disk, &["email", "account_email"]);
+    let account = identity(target, disk, ACCOUNT_IDS);
+    let org = identity(target, disk, &["organization_uuid"]);
+    let got_email = identity(auth, &Value::Null, &["email", "account_email"]);
+    let got_account = identity(auth, &Value::Null, ACCOUNT_IDS);
+    if !org.is_empty()
+        && !identity(auth, &Value::Null, &["organization_uuid"]).eq_ignore_ascii_case(org)
+    {
+        return false;
+    }
+    if email.is_empty() && account.is_empty() {
+        if got_email.is_empty() && got_account.is_empty() {
+            return matches!(portal, "kimi" | "kimi-ai");
+        }
+        let candidate = if auth.file_name.is_empty() {
+            auth.id.trim()
+        } else {
+            auth.file_name.as_ref()
+        };
+        return candidate == target.file_name.as_ref() || candidate == target.id.as_ref();
+    }
+    (email.is_empty() || email.eq_ignore_ascii_case(got_email))
+        && (account.is_empty() || account.eq_ignore_ascii_case(got_account))
+}
+
+fn apply_plugin_fields(auth: &mut CredentialSnapshot) {
+    if !auth.prefix.is_empty() {
+        auth.metadata.insert("prefix".into(), json!(auth.prefix));
+    }
+    if !auth.label.is_empty() && auth.label != auth.provider {
+        auth.metadata.insert("label".into(), json!(auth.label));
+    }
+    if !auth.proxy_url.is_empty() {
+        auth.metadata
+            .insert("proxy_url".into(), json!(auth.proxy_url));
+    }
+    if auth.disabled {
+        auth.metadata.insert("disabled".into(), json!(true));
+    }
+}
+
+fn oauth_grant(auth: &CredentialSnapshot) -> Option<[u8; 32]> {
+    let access = [
+        meta(auth, "access_token"),
+        meta(auth, "api_key"),
+        meta(auth, "session_token"),
+        attr(auth, "api_key"),
+        attr(auth, "session_token"),
+    ]
+    .into_iter()
+    .map(str::trim)
+    .find(|value| !value.is_empty())
+    .unwrap_or("");
+    let refresh = meta(auth, "refresh_token").trim();
+    if access.is_empty() && refresh.is_empty() {
+        return None;
+    }
+    let email = identity(auth, &Value::Null, &["email", "account_email"]).to_lowercase();
+    let account = identity(auth, &Value::Null, &["account_id"]).to_lowercase();
+    let mut hash = Sha256::new();
+    hash.update(access);
+    for part in [refresh, &email, &account] {
+        hash.update([0]);
+        hash.update(part);
+    }
+    Some(hash.finalize().into())
+}
+
+fn fail_plugin_poll(session: &Session, message: &str) {
+    let message = message.trim();
+    if message.is_empty() {
+        session.fail("Authentication failed");
+        return;
+    }
+    if let ProxyConfig::Explicit(proxy) = &session.proxy
+        && let Ok(mut url) = url::Url::parse(proxy)
+        && (!url.username().is_empty() || url.password().is_some())
+    {
+        let username = url.username().to_owned();
+        let password = url.password().map(str::to_owned);
+        let _ = url.set_username("redacted");
+        let _ = url.set_password(None);
+        let mut redacted = message.replace(proxy.as_ref(), url.as_str().trim_end_matches('/'));
+        let user_info = match &password {
+            Some(password) => format!("{username}:{password}"),
+            None => username,
+        };
+        if !user_info.is_empty() {
+            redacted = redacted.replace(&user_info, "redacted");
+        }
+        if let Some(password) = password.filter(|password| !password.is_empty()) {
+            redacted = redacted.replace(&password, "redacted");
+            if password.contains('%') {
+                let decoded = super::super::plugin_operations::percent_decode(&password);
+                redacted = redacted.replace(&decoded, "redacted");
+            }
+        }
+        session.fail(&redacted);
+    } else {
+        session.fail(message);
+    }
+}
+
 fn valid_state(state: &str) -> bool {
     !state.is_empty()
         && state.len() <= 128
@@ -1074,21 +1712,44 @@ fn valid_state(state: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 fn canonical_provider(provider: &str) -> &str {
-    match provider.trim() {
-        "anthropic" => "claude",
-        "openai" => "codex",
-        "anti-gravity" => "antigravity",
-        "x-ai" | "x.ai" | "grok" => "xai",
-        "cognition" => "devin",
-        "muse" => "meta",
-        provider => provider,
+    let trimmed = provider.trim();
+    for (alias, canonical) in [
+        ("anthropic", "claude"),
+        ("claude", "claude"),
+        ("openai", "codex"),
+        ("codex", "codex"),
+        ("anti-gravity", "antigravity"),
+        ("antigravity", "antigravity"),
+        ("x-ai", "xai"),
+        ("x.ai", "xai"),
+        ("grok", "xai"),
+        ("xai", "xai"),
+        ("cognition", "devin"),
+        ("devin", "devin"),
+        ("muse", "meta"),
+        ("meta", "meta"),
+        ("kimi", "kimi"),
+        ("kimi-ai", "kimi-ai"),
+        ("copilot", "copilot"),
+    ] {
+        if trimmed.eq_ignore_ascii_case(alias) {
+            return canonical;
+        }
     }
+    trimmed
 }
-fn canonical_callback(provider: &str) -> &str {
-    if canonical_provider(provider) == "claude" {
-        "anthropic"
+fn normalize_domain(provider: &mut String, domain: &str) -> bool {
+    if domain.is_empty() || !matches!(provider.as_str(), "kimi" | "kimi-ai") {
+        return true;
+    }
+    let domain = domain.trim().to_ascii_lowercase();
+    if matches!(domain.as_str(), "kimi.ai" | "ai" | "kimi-ai") || domain.ends_with(".kimi.ai") {
+        *provider = "kimi-ai".into();
+        true
     } else {
-        canonical_provider(provider)
+        provider.as_str() == "kimi"
+            && (matches!(domain.as_str(), "kimi.com" | "com" | "kimi")
+                || domain.ends_with(".kimi.com"))
     }
 }
 fn bool_value(value: &Value) -> Option<bool> {
@@ -1146,6 +1807,38 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+    #[tokio::test(start_paused = true)]
+    async fn webui_forwarder_expires_without_a_status_poll() {
+        let directory = tempfile::tempdir().unwrap();
+        let app = application(directory.path()).await;
+        let operations = AuthOperations::new(app.clone());
+        let response = operations
+            .start_oauth(
+                None,
+                Request::builder()
+                    .method("POST")
+                    .uri("/v8/management/oauth/auth-url")
+                    .body(Body::from(r#"{"provider":"codex","is_webui":true}"#))
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(301)).await;
+        let mut released = None;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+            if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:1455").await {
+                released = Some(listener);
+                break;
+            }
+        }
+        assert!(
+            released.is_some(),
+            "expired session retained the callback port"
+        );
+        app.shutdown().await.unwrap();
     }
     #[tokio::test]
     async fn loopback_exchange_commits_selected_store_and_public_status_is_token_free() {
@@ -1293,7 +1986,10 @@ mod tests {
             .lock()
             .unwrap()
             .insert("virtual-state".into(), session.clone());
-        assert_eq!(session.public_status(), json!({"status":"wait"}));
+        assert_eq!(
+            session.public_status(&operations.application),
+            json!({"status":"wait"})
+        );
         let response = operations
             .cancel_session(
                 Request::builder()
@@ -1374,14 +2070,19 @@ mod tests {
             .unwrap();
         app.reload().await.unwrap();
         operations.finish_login("siwc-success", &session, json!({"access_token":"siwc-access","refresh_token":"siwc-refresh","client_id":"issued-client","expires_at":"2099-01-01T00:00:00Z"})).await;
-        let status = session.public_status();
+        let status = session.public_status(&operations.application);
         assert_eq!(status["status"], "ok", "{status}");
         let auth = app.scheduler.credential("target.json").unwrap();
         assert_eq!(auth.metadata["access_token"], "outer-after");
         assert_eq!(auth.metadata["siwc"]["access_token"], "siwc-access");
         assert_eq!(auth.metadata["unknown"]["keep"], true);
         assert_eq!(siwc_status(&auth), "valid");
-        assert!(!session.public_status().to_string().contains("siwc-access"));
+        assert!(
+            !session
+                .public_status(&operations.application)
+                .to_string()
+                .contains("siwc-access")
+        );
         app.shutdown().await.unwrap();
     }
 }

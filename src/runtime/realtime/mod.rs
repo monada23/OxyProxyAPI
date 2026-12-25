@@ -3,12 +3,7 @@ use base64::Engine;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-use tokio_util::sync::CancellationToken;
+use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 mod calls;
 pub mod media;
@@ -123,6 +118,15 @@ impl ClientSecrets {
 }
 
 pub fn selection_model(model: &str) -> String {
-    let model = model.trim(); let lower = model.to_ascii_lowercase();
-    if lower.is_empty() || lower == "gpt-realtime" || lower.starts_with("gpt-realtime-") || lower.contains("realtime-preview") { "gpt-live-1-codex".into() } else { model.into() }
+    let model = model.trim();
+    let lower = model.to_ascii_lowercase();
+    if lower.is_empty()
+        || lower == "gpt-realtime"
+        || lower.starts_with("gpt-realtime-")
+        || lower.contains("realtime-preview")
+    {
+        "gpt-live-1-codex".into()
+    } else {
+        model.into()
+    }
 }

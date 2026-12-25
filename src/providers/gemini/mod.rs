@@ -1,8 +1,12 @@
 pub(crate) mod capture;
+pub(crate) mod continuation;
 pub(crate) mod hooks;
 mod images;
 mod normalize;
+mod retry;
+pub(crate) mod semantics;
 pub(crate) mod streaming;
+pub(crate) mod usage;
 pub mod vertex;
 // Gemini, native Interactions, Vertex and AI Studio executors.
 use crate::{
@@ -15,7 +19,7 @@ use crate::{
     translate::{
         common::{
             payload::{self, PayloadInput},
-            summary, thinking,
+            thinking,
             thinking_pipeline::{self, ThinkingInput},
         },
         gemini, interactions,
@@ -93,6 +97,15 @@ impl GeminiProvider {
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
+        if request.operation.as_ref() != "count_tokens"
+            && (request.metadata.get("alt").and_then(Value::as_str) == Some("responses/compact")
+                || request.path.ends_with("/responses/compact"))
+        {
+            return Err(failure(
+                StatusCode::NOT_IMPLEMENTED,
+                "/responses/compact not supported",
+            ));
+        }
         if credential.provider.as_ref() == "vertex"
             && vertex::openapi_enabled(
                 &self.config,
@@ -165,7 +178,19 @@ impl GeminiProvider {
         }
         let current_source: Value = serde_json::from_slice(&request.payload)
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
-        thinking_pipeline::apply(
+        let summary = super::request_summary::request_summary(
+            &body,
+            &current_source,
+            if request.original_payload == request.payload {
+                &[]
+            } else {
+                &request.original_payload
+            },
+            source,
+            target,
+            info.as_deref(),
+        );
+        thinking_pipeline::apply_with_plugins(
             &mut body,
             ThinkingInput {
                 model: &request.model,
@@ -174,18 +199,42 @@ impl GeminiProvider {
                 provider,
                 model_info: info.as_deref(),
                 source: Some(&current_source),
-                summary: summary::extract(&current_source, source, false),
+                summary,
                 configuration_updates_changed: translated.configuration_updates_changed,
             },
+            context.translation_hooks.as_deref(),
+            cancel.clone(),
         )
+        .await
         .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
-        body["model"] = json!(model);
+        if !(target == "interactions" && body.get("model").is_none()) {
+            body["model"] = json!(model);
+        }
         if target == "interactions" {
-            interactions::sanitize_input(&mut body, provider == "vertex");
+            let allow_vertex_signatures = credential
+                .attributes
+                .get("allow_vertex_signatures")
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                || credential.metadata.get("allow_vertex_signatures") == Some(&Value::Bool(true));
+            interactions::sanitize_input(
+                &mut body,
+                provider == "vertex" || allow_vertex_signatures,
+            );
         } else {
+            if provider == "vertex"
+                && matches!(
+                    source,
+                    "openai" | "openai-response" | "openai-responses" | "codex"
+                )
+            {
+                strip_openai_tool_ids(&mut body);
+            }
             normalize::request(&mut body, &credential, info.as_deref(), count);
             images::aspect_ratio(&model, &mut body)?;
         }
+        let continuation = (target == "interactions")
+            .then(|| continuation::prepare(&mut body, &model, &credential, &context))
+            .flatten();
         if count {
             for key in [
                 "tools",
@@ -248,6 +297,11 @@ impl GeminiProvider {
             serde_json::to_vec(&body)
                 .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?,
         );
+        let explicit_alt = request
+            .metadata
+            .get("alt")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
         let url = if provider == "vertex" {
             self.vertex_url(
                 &credential,
@@ -255,6 +309,7 @@ impl GeminiProvider {
                 action,
                 native_interactions,
                 streaming,
+                explicit_alt,
             )?
         } else if target == "interactions" {
             let base = base_url(&credential, GEMINI_BASE);
@@ -267,15 +322,10 @@ impl GeminiProvider {
                 path_model(&upstream_model)
             ))
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
-            if streaming {
-                url.query_pairs_mut().append_pair("alt", "sse");
-            } else if let Some(alt) = request
-                .metadata
-                .get("alt")
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-            {
+            if let Some(alt) = explicit_alt {
                 url.query_pairs_mut().append_pair("$alt", alt);
+            } else if streaming {
+                url.query_pairs_mut().append_pair("alt", "sse");
             }
             url
         };
@@ -333,7 +383,11 @@ impl GeminiProvider {
                 );
             }
         }
-        let response_format = request.response_format;
+        let response_format = if request.response_format.is_empty() {
+            request.source_format
+        } else {
+            request.response_format
+        };
         let original_payload = request.original_payload;
         let operation = request_operation(&request.operation, action);
         let proxy_override = request.proxy_override;
@@ -344,6 +398,7 @@ impl GeminiProvider {
             body: body_bytes,
             proxy_override,
         };
+        let metadata = BTreeMap::new();
         Ok(PreparedExecution {
             translated_payload: prepared_request.body.clone(),
             request: prepared_request,
@@ -355,8 +410,9 @@ impl GeminiProvider {
             stream: streaming,
             original_payload,
             observation: None,
-            state: None,
-            metadata: BTreeMap::new(),
+            state: continuation
+                .map(|tracker| crate::providers::PreparedState::Gemini(Arc::new(tracker))),
+            metadata,
         })
     }
     pub async fn execute(
@@ -391,6 +447,7 @@ impl GeminiProvider {
             let response = tokio::select! {biased;_ = cancel.cancelled()=>return Err(cancelled()),r=self.transport.send(request_transport(&prepared.request,&credential,&self.config))=>r.map_err(|error| { if let Some(capture) = &capture { let _ = capture.record_error(&error.to_string()); } transport_error(error) })?};
             (response.status, response.headers, response.body)
         };
+        prepared.observe_response_headers(&headers);
         let body = capture::response(capture, status, &headers, body);
         if !status.is_success() {
             return Err(upstream_error(
@@ -461,17 +518,29 @@ impl GeminiProvider {
         }
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?;
-        let mut detail = json!({});
-        streaming::observe(
-            prepared.observation.as_ref(),
-            if prepared.target_format.as_ref() == "interactions" {
-                "interactions"
-            } else {
-                &credential.provider
-            },
-            &value,
-            &mut detail,
-        );
+        if let Some(observation) = &prepared.observation
+            && let Some(detail) = usage::nonstream_usage(
+                if prepared.target_format.as_ref() == "interactions" {
+                    "interactions"
+                } else {
+                    &credential.provider
+                },
+                &value,
+                &prepared.translated_payload,
+            )
+        {
+            observation.replace_primary_detail(detail);
+        }
+        if prepared.target_format.as_ref() != "interactions" {
+            if let Some(message) =
+                semantics::check_nonstream(&value, &prepared.source_format, false)
+            {
+                return Err(semantics::error(message));
+            }
+            if let Some(message) = semantics::prompt_block(&value) {
+                return Err(semantics::error(message));
+            }
+        }
         let bytes = hooks::before(&prepared, &context, bytes, &cancel).await;
         let native = if prepared.target_format.as_ref() == "interactions" {
             interactions::Pair::from_format(&prepared.source_format, "interactions").is_some()
@@ -508,6 +577,9 @@ impl GeminiProvider {
             if streaming::terminal(&value, &prepared.target_format) {
                 obs.mark_terminal();
             }
+        }
+        if let Some(mut tracker) = continuation::Tracker::from_prepared(prepared.state.as_ref()) {
+            tracker.observe(&value);
         }
         headers.remove(http::header::CONTENT_LENGTH);
         Ok(ExecutionResponse {
@@ -688,9 +760,10 @@ impl GeminiProvider {
         action: &str,
         interactions: bool,
         streaming: bool,
+        explicit_alt: Option<&str>,
     ) -> Result<url::Url, ExecutionError> {
-        let attrs = &credential.attributes;
-        let api_base = attrs
+        let api_base = credential
+            .attributes
             .get("base_url")
             .map(String::as_str)
             .unwrap_or("")
@@ -757,7 +830,9 @@ impl GeminiProvider {
             url::Url::parse(&format!("{}{suffix}", base.trim_end_matches('/')))
                 .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?
         };
-        if streaming {
+        if let Some(alt) = explicit_alt {
+            url.query_pairs_mut().append_pair("$alt", alt);
+        } else if streaming {
             url.query_pairs_mut().append_pair("alt", "sse");
         }
         Ok(url)
@@ -873,7 +948,7 @@ impl GeminiProvider {
             profile: TransportProfile::Standard,
             proxy: proxy_config(None, credential, &self.config),
             tls: None,
-            pool: ConnectionPool::Credential(credential.id.clone()),
+            pool: ConnectionPool::for_credential(credential),
             timeout: Some(Duration::from_secs(30)),
         };
         let response = tokio::select! {_ = cancel.cancelled()=>return Err(cancelled()),r=self.transport.send(request)=>r.map_err(transport_error)?};
@@ -936,7 +1011,7 @@ pub(crate) fn request_transport(
         profile: TransportProfile::Standard,
         proxy: proxy_config(request.proxy_override.as_deref(), credential, config),
         tls: None,
-        pool: ConnectionPool::Credential(credential.id.clone()),
+        pool: ConnectionPool::for_credential(credential),
         timeout: None,
     }
 }
@@ -1005,6 +1080,31 @@ fn native_interactions_enabled(credential: &CredentialSnapshot) -> bool {
         .is_some_and(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"))
         || credential.metadata.get("interactions") == Some(&Value::Bool(true))
         || credential.metadata.get("native_interactions") == Some(&Value::Bool(true))
+}
+fn strip_openai_tool_ids(body: &mut Value) {
+    for content in body
+        .get_mut("contents")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        for part in content
+            .get_mut("parts")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(call) = part.get_mut("functionCall").and_then(Value::as_object_mut) {
+                call.remove("id");
+            }
+            if let Some(response) = part
+                .get_mut("functionResponse")
+                .and_then(Value::as_object_mut)
+            {
+                response.remove("id");
+            }
+        }
+    }
 }
 fn path_model(model: &str) -> String {
     model.strip_prefix("gemini/").unwrap_or(model).to_owned()
@@ -1086,6 +1186,8 @@ pub(crate) fn failure(status: StatusCode, message: impl Into<String>) -> Executi
         transient_rate_limit: status == StatusCode::TOO_MANY_REQUESTS,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn transport_error(error: crate::transport::TransportError) -> ExecutionError {
@@ -1095,11 +1197,7 @@ fn transport_error(error: crate::transport::TransportError) -> ExecutionError {
 }
 fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> ExecutionError {
     let message = String::from_utf8_lossy(&body).into_owned();
-    let retry_after = headers
-        .get(http::header::RETRY_AFTER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-        .map(Duration::from_secs);
+    let retry_after = retry::google_retry_after(status, &headers, &body, SystemTime::now());
     ExecutionError {
         status,
         message: message.into(),
@@ -1112,6 +1210,8 @@ fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> Execut
         transient_rate_limit: status == StatusCode::TOO_MANY_REQUESTS,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn relay_error(error: wsrelay::RelayError) -> ExecutionError {

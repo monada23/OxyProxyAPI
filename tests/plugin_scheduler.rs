@@ -97,7 +97,7 @@ impl Fixture {
         )
         .unwrap();
         native.rpc::<Value>(CancellationToken::new(), "fixture.registration", &json!({"ok":true,"result":{
-            "schema_version":schema,"metadata":{"name":id,"version":"fixture"},"capabilities":caps
+            "schema_version":schema,"metadata":{"name":id,"version":"fixture","author":"fixture","githubrepository":"https://example.invalid/fixture"},"capabilities":caps
         }})).await.unwrap();
         let adapter = PluginAdapter::register(native, CancellationToken::new(), b"{}")
             .await
@@ -140,6 +140,9 @@ fn context() -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: Arc::from(""),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -223,7 +226,7 @@ async fn ordered_priority_chain_safe_projection_and_accumulated_exclusions() {
         for (index, (_, value, bound)) in observations.iter().enumerate() {
             assert_eq!(*bound, Some(context.request_id));
             assert_eq!(
-                value["Plugin"]["name"],
+                value["Plugin"]["Name"],
                 if index == 0 { "z-first" } else { "a-second" }
             );
             assert_eq!(value["Providers"], json!(["codex", "other"]));
@@ -521,10 +524,11 @@ async fn continuity_is_bound_to_first_active_scheduler_and_preserves_wire_contra
     assert_eq!(observations.len(), 5);
     for (id, value, bound) in observations.iter() {
         assert_eq!(id, "second");
-        assert_eq!(*bound, Some(context.request_id));
+        // Continuity uses CPA's direct SDK RPC shape.
+        assert_eq!(*bound, None);
         assert_eq!(
             value["plugin"],
-            json!({"name":"second","version":"fixture"})
+            json!({"Name":"second","Version":"fixture","Author":"fixture","GitHubRepository":"https://example.invalid/fixture","Logo":"","ConfigFields":null})
         );
         assert_eq!(value["request_id"], input.request_id);
         assert_eq!(value["canonical_session_id"], "canonical");
@@ -541,6 +545,7 @@ async fn continuity_is_bound_to_first_active_scheduler_and_preserves_wire_contra
             json!({"id":"cooled","provider":"codex","priority":4,"status":"active","in_cooldown":true,"cooldown_reason":"credential_quota","cooldown_until":"2026-01-01T00:00:00Z","attributes":{"route":"safe"}})
         );
         assert!(value.get("Plugin").is_none());
+        assert!(value.get("host_callback_id").is_none());
     }
 }
 
@@ -865,17 +870,17 @@ async fn local_public_codex_continuity_waits_then_reselects_current_candidates()
             scheduler.register(Arc::new(CredentialSnapshot {
                 id:id.into(), provider:"codex".into(), prefix:"team".into(), status:"active".into(), priority,
                 disabled:id == "c2",
-                capacity:1, proxy_url:"direct".into(), models:vec![Arc::from("gpt-5.4")].into(),
+                capacity:1, proxy_url:"direct".into(), models:vec![Arc::from("team/gpt-5.4")].into(),
                 attributes:BTreeMap::from([("api_key".into(),format!("secret-{id}")), ("base_url".into(),base.clone())]),
                 metadata:if request_retry == 0 {
                     BTreeMap::from([("request_retry".into(), json!(1))])
                 } else { BTreeMap::new() },
                 ..Default::default()
             })).unwrap();
-            registry.register(id.into(), "codex".into(), vec![Arc::new(ModelInfo { id:"gpt-5.4".into(), ..Default::default() })].into());
+            registry.register(id.into(), "codex".into(), vec![Arc::new(ModelInfo { id:"team/gpt-5.4".into(), ..Default::default() })].into());
         }
         if pre_admission {
-            let lease = scheduler.acquire(&SelectionRequest { provider:"codex".into(), model:"gpt-5.4".into(),
+            let lease = scheduler.acquire(&SelectionRequest { provider:"codex".into(), model:"team/gpt-5.4".into(),
                 pinned:Some("c1".into()), ..Default::default() }, Instant::now()).unwrap();
             scheduler.complete(lease, AttemptOutcome { status:Some(429), credential_scoped:true,
                 retry_after:Some(Duration::from_secs(60)), ..Default::default() });
@@ -939,17 +944,26 @@ async fn local_public_codex_continuity_waits_then_reselects_current_candidates()
         }
         let observations = observed.lock().unwrap();
         let gates: Vec<_> = observations.iter().filter(|(_, value, _)| value.get("phase").is_some()).collect();
+        let pick_binding = observations
+            .iter()
+            .find(|(_, value, _)| value.get("phase").is_none())
+            .map(|(_, _, bound)| *bound)
+            .expect("scheduler pick observation");
+        assert!(pick_binding.is_some());
         assert_eq!(gates.len(), 2);
         assert_eq!(gates[0].1["attempt"], Value::Null);
         assert_eq!(gates[1].1["attempt"], 1);
         assert!(!gates[1].1["candidates"].as_array().unwrap().is_empty());
         for (_, value, bound) in observations.iter() {
-            assert_eq!(*bound, gates[0].2);
             if value.get("phase").is_some() {
+                // Continuity uses CPA's direct SDK RPC shape.
+                assert_eq!(*bound, None);
                 assert_eq!(value["request_id"], gates[0].1["request_id"]);
-                assert_eq!(value["model"], "gpt-5.4");
+                assert_eq!(value["model"], "team/gpt-5.4");
                 assert_eq!(value["requested_model"], "team/gpt-5.4");
                 assert!(!value["candidates"].to_string().contains("secret-"));
+            } else {
+                assert_eq!(*bound, pick_binding);
             }
         }
         drop(observations);

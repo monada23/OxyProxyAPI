@@ -74,6 +74,7 @@ impl Delivery {
         }
     }
 
+    // Keep empty writes: they carry explicit flushes through the HTTP body stream.
     async fn write(&mut self, bytes: Bytes) -> bool {
         if let Some(capture) = &self.capture
             && let Err(error) = capture.append_response_chunk(&bytes)
@@ -141,7 +142,7 @@ pub(crate) async fn relay(
                 if delivery.sender.is_none() {
                     delivery.commit(StatusCode::OK, presentation.headers.clone(), false, BTreeMap::new());
                 }
-                if !delivery.write(presentation.heartbeat.clone()).await {
+                if !delivery.write(presentation.heartbeat.clone()).await || !delivery.write(Bytes::new()).await {
                     break run.as_mut().await;
                 }
                 wait_heartbeat.as_mut().reset(Instant::now() + wait_interval);
@@ -150,7 +151,7 @@ pub(crate) async fn relay(
                 if delivery.sender.is_none() {
                     delivery.commit(StatusCode::OK, presentation.headers.clone(), false, BTreeMap::new());
                 }
-                if !delivery.write(presentation.heartbeat.clone()).await {
+                if !delivery.write(presentation.heartbeat.clone()).await || !delivery.write(Bytes::new()).await {
                     break run.as_mut().await;
                 }
                 heartbeat.as_mut().reset(Instant::now() + presentation.interval);
@@ -210,6 +211,8 @@ pub(crate) async fn relay(
                                 request_scoped: true, credential_scoped: false,
                                 stream_truncated: true, transient_rate_limit: false, accepted: true,
                                 replay: Default::default(),
+                                home_request_retry: None,
+                                home_scheduler_rejected: false,
                             };
                             (presentation.error_frame)(&error)
                         }
@@ -227,7 +230,7 @@ pub(crate) async fn relay(
                         let (status, headers, incomplete, metadata) = pending.take().expect("pending response");
                         delivery.commit(status, headers, incomplete, metadata);
                     }
-                    if !delivery.write(presentation.heartbeat.clone()).await { break; }
+                    if !delivery.write(presentation.heartbeat.clone()).await || !delivery.write(Bytes::new()).await { break; }
                     heartbeat.as_mut().reset(Instant::now() + presentation.interval);
                 }
             }
@@ -307,6 +310,8 @@ mod tests {
             transient_rate_limit: false,
             accepted: false,
             replay: Default::default(),
+            home_request_retry: None,
+            home_scheduler_rejected: false,
         }
     }
     fn error_response(error: &ExecutionError) -> ExecutionResponse {

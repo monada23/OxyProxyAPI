@@ -6,7 +6,10 @@ use crate::{
     },
     transport::TransportRequest,
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
+};
 use http::{HeaderName, HeaderValue};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -33,22 +36,8 @@ pub(super) fn use_siwc_for_request(auth: &CredentialSnapshot, headers: &HeaderMa
 pub(super) fn is_codex_client(headers: &HeaderMap) -> bool {
     headers
         .get(http::header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            let v = v.trim().to_lowercase();
-            [
-                "codex-desktop",
-                "codex desktop",
-                "codex-rs",
-                "codex_cli_rs",
-                "codex-tui",
-                "codex_exec",
-                "codex-acp",
-                "codex_acp",
-            ]
-            .iter()
-            .any(|name| v.contains(name))
-        })
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(crate::http::common::is_codex_client_user_agent)
 }
 pub(super) fn is_api_key(auth: &CredentialSnapshot) -> bool {
     auth.attributes
@@ -168,9 +157,12 @@ struct RefreshGrant<'a> {
 impl CodexProvider {
     pub async fn refresh(
         &self,
-        credential: Arc<CredentialSnapshot>,
+        mut credential: Arc<CredentialSnapshot>,
         cancel: CancellationToken,
     ) -> Result<Arc<CredentialSnapshot>, ExecutionError> {
+        if credential.refresh_outcome.is_some() {
+            Arc::make_mut(&mut credential).refresh_outcome = None;
+        }
         if let Some(home) = &self.home {
             return home.refresh_credential(credential, &cancel).await;
         }
@@ -204,7 +196,7 @@ impl CodexProvider {
             .filter(|_| !credential.file_name.is_empty())
         {
             validate_file_name(&credential.file_name).map_err(runtime_error)?;
-            let path = store.directory().join(credential.file_name.as_ref());
+            let path = store.source_path(&credential).map_err(runtime_error)?;
             let lock = crate::runtime::secure_options()
                 .create(true)
                 .read(true)
@@ -241,6 +233,7 @@ impl CodexProvider {
         });
         let mut outer = outer_rotated;
         let mut siwc = siwc_rotated;
+        let mut renewal = crate::core::CredentialRefreshOutcome::default();
         let mut errors = Vec::new();
         if outer_due || (explicit && !outer_rotated) {
             if let Some(refresh) = current
@@ -264,9 +257,20 @@ impl CodexProvider {
                 {
                     Ok(token) => {
                         merge_token(&mut current, &token, false)?;
+                        renewal.upstream = true;
+                        renewal.outer_renewed = true;
                         outer = true
                     }
-                    Err(error) => errors.push(error),
+                    Err(error) => {
+                        renewal.outer_rejection =
+                            crate::runtime::credentials::terminal_renewal_code(
+                                "codex",
+                                error.status.as_u16(),
+                                &error.message,
+                            )
+                            .map(Arc::from);
+                        errors.push(error);
+                    }
                 }
             }
         }
@@ -301,15 +305,38 @@ impl CodexProvider {
                         let mut nested = siwc_before.clone();
                         merge_token(&mut nested, &token, true)?;
                         current["siwc"] = nested;
+                        renewal.upstream = true;
+                        renewal.siwc_renewed = true;
                         siwc = true
                     }
-                    Err(error) => errors.push(error),
+                    Err(error) => {
+                        renewal.siwc_rejection =
+                            crate::runtime::credentials::terminal_renewal_code(
+                                "codex",
+                                error.status.as_u16(),
+                                &error.message,
+                            )
+                            .map(Arc::from);
+                        errors.push(error);
+                    }
                 }
             }
         }
         drop(file_lock);
         if !outer && !siwc {
-            if let Some(error) = errors.into_iter().next() {
+            if let Some(mut error) = errors.into_iter().next() {
+                let classifications: Vec<_> = [
+                    ("outer", renewal.outer_rejection.as_ref()),
+                    ("siwc", renewal.siwc_rejection.as_ref()),
+                ]
+                .into_iter()
+                .filter_map(|(partition, code)| {
+                    code.map(|code| format!("{partition}_refresh_error={code}"))
+                })
+                .collect();
+                if !classifications.is_empty() {
+                    error.message = classifications.join("; ").into();
+                }
                 return Err(error);
             }
             return Ok(credential);
@@ -326,10 +353,31 @@ impl CodexProvider {
             .as_ref()
             .filter(|_| !credential.file_name.is_empty())
         {
-            return store
-                .apply_codex_patch(&credential.file_name, &patch)
+            let mut updated = store
+                .apply_codex_patch(&credential, &patch)
                 .await
-                .map_err(runtime_error);
+                .map_err(runtime_error)?;
+            let adopted = raw_metadata(&updated);
+            let outer_matches = ["access_token", "refresh_token", "id_token"]
+                .iter()
+                .all(|key| current.get(*key) == adopted.get(*key));
+            let siwc_matches = ["access_token", "refresh_token", "id_token", "client_id"]
+                .iter()
+                .all(|key| {
+                    current.get("siwc").and_then(|value| value.get(*key))
+                        == adopted.get("siwc").and_then(|value| value.get(*key))
+                });
+            renewal.outer_renewed &= outer_matches;
+            renewal.siwc_renewed &= siwc_matches;
+            if !outer_matches {
+                renewal.outer_rejection = None;
+            }
+            if !siwc_matches {
+                renewal.siwc_rejection = None;
+            }
+            renewal.upstream = renewal.outer_renewed || renewal.siwc_renewed;
+            Arc::make_mut(&mut updated).refresh_outcome = Some(renewal);
+            return Ok(updated);
         }
         let mut updated = (*credential).clone();
         updated.metadata = patch
@@ -343,6 +391,7 @@ impl CodexProvider {
             .collect();
         updated.generation += 1;
         updated.credential_version += 1;
+        updated.refresh_outcome = Some(renewal);
         Ok(Arc::new(updated))
     }
     async fn refresh_grant(
@@ -606,8 +655,18 @@ fn parse_time(v: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
         })
 }
 fn jwt(token: &str) -> Option<Value> {
-    let payload = token.split('.').nth(1)?;
-    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+    let mut parts = token.split('.');
+    parts.next()?;
+    let payload = parts.next()?;
+    parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(payload)
+        .or_else(|_| URL_SAFE.decode(payload))
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 fn expiration(v: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
     v.get("access_token")
@@ -842,9 +901,10 @@ fn normalize_token(
             .unwrap_or(json!(""));
         token["plan_type"] = claims
             .pointer("/https:~1~1api.openai.com~1auth/chatgpt_plan_type")
-            .cloned()
-            .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
-            .unwrap_or(json!("free"));
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|plan| !plan.is_empty())
+            .map_or_else(|| json!("free"), |plan| json!(plan));
         token["type"] = json!("codex");
     }
     let fields = if siwc {
@@ -1075,6 +1135,17 @@ mod tests {
                 assert_eq!(receipt["stage"], stage)
             }
             task.abort();
+        }
+    }
+    #[test]
+    fn refreshed_identity_accepts_padded_claims_and_normalizes_plan() {
+        let claims = json!({"email":"refresh@example.invalid","https://api.openai.com/auth":{"chatgpt_account_id":"account","chatgpt_plan_type":" plus "}});
+        for encoder in [URL_SAFE_NO_PAD, URL_SAFE] {
+            let payload = encoder.encode(serde_json::to_vec(&claims).unwrap());
+            let token = normalize_token(json!({"access_token":"new","refresh_token":"rotated","expires_in":3600,"id_token":format!("e30.{payload}.signature")}), "client", None, false).unwrap();
+            assert_eq!(token["email"], "refresh@example.invalid");
+            assert_eq!(token["account_id"], "account");
+            assert_eq!(token["plan_type"], "plus");
         }
     }
     #[test]

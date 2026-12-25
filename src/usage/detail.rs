@@ -57,10 +57,18 @@ const TOKEN_FIELDS: &[&str] = &[
 fn select_fields(value: &Value, names: &[&str]) -> Value {
     let mut out = Map::new();
     for name in names {
-        if let Some(v) = value
-            .get(*name)
-            .filter(|v| v.is_number() || v.is_string() || v.is_boolean())
-        {
+        if let Some(v) = value.get(*name).filter(|v| match *name {
+            "type" | "model" | "quality" | "size" | "resolution" | "image_size"
+            | "aspect_ratio" | "background" | "output_format" | "response_format" | "mime_type"
+            | "input_fidelity" | "mode" | "ttl" | "retention" => v.is_string(),
+            "is_byok" => v.is_boolean(),
+            "cost"
+            | "audio_seconds"
+            | "upstream_inference_cost"
+            | "upstream_inference_prompt_cost"
+            | "upstream_inference_completions_cost" => v.is_number(),
+            _ => v.is_i64(),
+        }) {
             out.insert((*name).into(), v.clone());
         }
     }
@@ -71,7 +79,7 @@ fn select_fields(value: &Value, names: &[&str]) -> Value {
 pub fn sanitize_detail(detail: &Value) -> Value {
     let mut out = Map::new();
     for key in TOKEN_FIELDS {
-        if let Some(v) = detail.get(*key).filter(|v| v.is_number()) {
+        if let Some(v) = detail.get(*key).filter(|v| v.is_i64()) {
             out.insert((*key).into(), v.clone());
         }
     }
@@ -261,31 +269,28 @@ pub(super) fn copy_structured_usage(out: &mut Map<String, Value>, usage: &Value)
     if let Value::Object(fields) = sanitize_detail(usage) {
         out.extend(fields);
     }
-    let mut costs = usage
-        .get("cost_details")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    for key in ["cost", "cost_in_usd_ticks", "is_byok"] {
-        if let Some(v) = usage.get(key) {
+    // Provider cost/BYOK observations live at the usage root, not in cost_details.
+    out.remove("cost_details");
+    let mut costs = Map::new();
+    for key in [
+        "upstream_inference_cost",
+        "upstream_inference_prompt_cost",
+        "upstream_inference_completions_cost",
+    ] {
+        if let Some(v) = usage["cost_details"].get(key).filter(|v| v.is_number()) {
             costs.insert(key.into(), v.clone());
         }
     }
+    for key in ["cost", "cost_in_usd_ticks"] {
+        if let Some(v) = usage.get(key).filter(|v| v.is_number()) {
+            costs.insert(key.into(), v.clone());
+        }
+    }
+    if let Some(v) = usage.get("is_byok").filter(|v| v.is_boolean()) {
+        costs.insert("is_byok".into(), v.clone());
+    }
     if !costs.is_empty() {
-        out.insert(
-            "cost_details".into(),
-            select_fields(
-                &Value::Object(costs),
-                &[
-                    "cost",
-                    "cost_in_usd_ticks",
-                    "is_byok",
-                    "upstream_inference_cost",
-                    "upstream_inference_prompt_cost",
-                    "upstream_inference_completions_cost",
-                ],
-            ),
-        );
+        out.insert("cost_details".into(), Value::Object(costs));
     }
     let mut tools = out
         .get("tool_usage_details")
@@ -408,7 +413,7 @@ pub(super) fn apply_cache_metadata(out: &mut Map<String, Value>, root: &Value, u
     }
 }
 
-fn inconsistent(total: i64, fallback: i64) -> TokenBreakdown {
+pub(super) fn inconsistent(total: i64, fallback: i64) -> TokenBreakdown {
     let resolved = if total > 0 { total } else { fallback.max(0) };
     TokenBreakdown {
         schema_version: 2,
@@ -577,6 +582,15 @@ fn first<'a>(node: &'a Value, keys: &[&str]) -> Option<&'a Value> {
 fn count(node: &Value, keys: &[&str]) -> i64 {
     first(node, keys).and_then(Value::as_i64).unwrap_or(0)
 }
+fn safe_usage_token_sum(values: &[i64]) -> Option<i64> {
+    values.iter().try_fold(0_i64, |sum, value| {
+        if *value < 0 {
+            None
+        } else {
+            sum.checked_add(*value)
+        }
+    })
+}
 fn modalities(out: &mut Map<String, Value>, list: Option<&Value>, kind: &str) {
     if let Some(list) = list.and_then(Value::as_array) {
         for entry in list {
@@ -664,16 +678,7 @@ fn gemini_detail(node: &Value, interactions: bool) -> Option<Value> {
                     "total_thought_tokens",
                 ],
             ),
-            count(
-                node,
-                &[
-                    "cache_read_tokens",
-                    "cacheReadTokens",
-                    "cached_tokens",
-                    "cachedContentTokenCount",
-                    "total_cached_tokens",
-                ],
-            ),
+            count(node, &["cache_read_tokens", "cacheReadTokens"]),
             count(
                 node,
                 &[
@@ -702,26 +707,59 @@ fn gemini_detail(node: &Value, interactions: bool) -> Option<Value> {
             count(node, &["totalTokenCount", "total_token_count"]),
         )
     };
-    let input = prompt.checked_add(tool).unwrap_or(-1);
-    let output_total = output.checked_add(reasoning).unwrap_or(-1);
-    let total = if total == 0 {
-        input.checked_add(output_total).unwrap_or(-1)
+    let cached = if interactions {
+        count(
+            node,
+            &[
+                "cached_tokens",
+                "cachedContentTokenCount",
+                "total_cached_tokens",
+            ],
+        )
     } else {
-        total
+        read
     };
-    let b = subset_breakdown(input, read, write, output_total, reasoning, total, false);
+    let input_sum = safe_usage_token_sum(&[prompt, tool]);
+    let input = input_sum.unwrap_or(0);
+    let read = if interactions
+        && input_sum.is_some()
+        && first(node, &["cache_read_tokens", "cacheReadTokens"]).is_none()
+        && cached > 0
+    {
+        cached
+    } else {
+        read
+    };
+    let total_sum = if input_sum.is_some() && total == 0 {
+        safe_usage_token_sum(&[input, output, reasoning])
+    } else {
+        Some(total)
+    };
+    let total = total_sum.unwrap_or(0);
+    let b = if input_sum.is_none() || total_sum.is_none() {
+        inconsistent(total, 0)
+    } else if safe_usage_token_sum(&[read, write]).is_none_or(|cache| cache > input) {
+        inconsistent(total, 0)
+    } else if let Some(output_total) = safe_usage_token_sum(&[output, reasoning]) {
+        subset_breakdown(input, read, write, output_total, reasoning, total, false)
+    } else {
+        inconsistent(total, input)
+    };
     for (key, value) in [
         ("input_tokens", input),
         ("output_tokens", output),
         ("reasoning_tokens", reasoning),
         ("cache_read_tokens", read),
-        ("cached_tokens", read),
+        ("cached_tokens", cached),
         ("cache_creation_tokens", write),
         ("total_tokens", total),
     ] {
         out.insert(key.into(), Value::from(value));
     }
     out.insert("token_breakdown".into(), serde_json::to_value(b).ok()?);
+    if input_sum.is_none() || total_sum.is_none() {
+        return Some(Value::Object(out));
+    }
     if !interactions && tool > 0 {
         out.entry("tool_usage_details")
             .or_insert_with(|| serde_json::json!({}))
@@ -769,14 +807,24 @@ fn gemini_detail(node: &Value, interactions: bool) -> Option<Value> {
     ] {
         modalities(&mut out, first(node, keys), kind);
     }
-    if let Some(tier) = first(node, &["serviceTier", "service_tier"]) {
-        out.insert("response_service_tier".into(), tier.clone());
-        out.insert("upstream_service_tier".into(), tier.clone());
+    if let Some(tier) = ["serviceTier", "service_tier"]
+        .iter()
+        .filter_map(|key| node.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|tier| !tier.is_empty())
+    {
+        out.insert("response_service_tier".into(), Value::from(tier));
+        out.insert("upstream_service_tier".into(), Value::from(tier));
     }
-    if let Some(traffic) = first(node, &["trafficType", "traffic_type"]) {
-        out.insert("upstream_service_tier".into(), traffic.clone());
+    if let Some(traffic) = ["trafficType", "traffic_type"]
+        .iter()
+        .filter_map(|key| node.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|tier| !tier.is_empty())
+    {
+        out.insert("upstream_service_tier".into(), Value::from(traffic));
         out.entry("response_service_tier")
-            .or_insert_with(|| traffic.clone());
+            .or_insert_with(|| Value::from(traffic));
     }
     Some(Value::Object(out))
 }
@@ -807,13 +855,20 @@ pub fn parse_interactions(response: &Value) -> Option<Value> {
         node,
         node.get("promptTokenCount").is_none() && node.get("candidatesTokenCount").is_none(),
     )?;
-    if let Some(tier) = response
-        .get("service_tier")
-        .or_else(|| response.pointer("/response/service_tier"))
+    detail.as_object_mut()?.remove("response_service_tier");
+    if let Some(tier) = [
+        "/response/service_tier",
+        "/service_tier",
+        "/interaction/service_tier",
+    ]
+    .iter()
+    .filter_map(|path| response.pointer(path).and_then(Value::as_str))
+    .map(str::trim)
+    .find(|tier| !tier.is_empty())
     {
         detail
             .as_object_mut()?
-            .insert("response_service_tier".into(), tier.clone());
+            .insert("response_service_tier".into(), Value::from(tier));
     }
     Some(detail)
 }

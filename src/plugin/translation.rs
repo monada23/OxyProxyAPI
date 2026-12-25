@@ -1,7 +1,11 @@
 use super::adapters::PluginAdapter;
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine,
+    alphabet::STANDARD as BASE64_ALPHABET,
+    engine::general_purpose::{GeneralPurpose, PAD, STANDARD},
+};
 use bytes::Bytes;
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{fmt, sync::Arc};
 use tokio_util::sync::CancellationToken;
@@ -19,8 +23,8 @@ pub struct TranslationInput<'a> {
 
 #[derive(Clone)]
 pub struct TranslationHooks {
-    active: Arc<[Arc<PluginAdapter>]>,
-    skip_origin: Arc<str>,
+    pub(super) active: Arc<[Arc<PluginAdapter>]>,
+    pub(super) skip_origin: Arc<str>,
 }
 
 impl fmt::Debug for TranslationHooks {
@@ -49,6 +53,40 @@ impl TranslationHooks {
         }
     }
 
+    pub fn has_response_translator(&self) -> bool {
+        self.active.iter().any(|adapter| {
+            adapter.is_available()
+                && adapter.native.id() != self.skip_origin.as_ref()
+                && adapter
+                    .registration
+                    .capabilities
+                    .get("response_translator")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+        })
+    }
+
+    pub fn has_response_hooks(&self) -> bool {
+        self.active.iter().any(|adapter| {
+            adapter.is_available()
+                && adapter.native.id() != self.skip_origin.as_ref()
+                && [
+                    "response_before_translator",
+                    "response_translator",
+                    "response_after_translator",
+                ]
+                .iter()
+                .any(|capability| {
+                    adapter
+                        .registration
+                        .capabilities
+                        .get(capability)
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                })
+        })
+    }
+
     pub(crate) fn has_request_normalizer(&self) -> bool {
         // Activity may change after this query, so inspect registration only.
         self.active.iter().any(|adapter| {
@@ -64,10 +102,9 @@ impl TranslationHooks {
 
     pub async fn normalize_request(
         &self,
-        mut input: TranslationInput<'_>,
+        input: TranslationInput<'_>,
         cancel: CancellationToken,
     ) -> Bytes {
-        input.to = input.from;
         self.normalize(input, cancel, "request.normalize", false)
             .await
     }
@@ -83,10 +120,9 @@ impl TranslationHooks {
 
     pub async fn normalize_response_before(
         &self,
-        mut input: TranslationInput<'_>,
+        input: TranslationInput<'_>,
         cancel: CancellationToken,
     ) -> Bytes {
-        input.to = input.from;
         self.normalize(input, cancel, "response.normalize_before", true)
             .await
     }
@@ -102,24 +138,22 @@ impl TranslationHooks {
 
     pub async fn normalize_response_after(
         &self,
-        mut input: TranslationInput<'_>,
+        input: TranslationInput<'_>,
         cancel: CancellationToken,
     ) -> Bytes {
-        input.from = input.to;
         self.normalize(input, cancel, "response.normalize_after", true)
             .await
     }
 
     async fn normalize(
         &self,
-        input: TranslationInput<'_>,
+        mut input: TranslationInput<'_>,
         cancel: CancellationToken,
         method: &'static str,
         response: bool,
     ) -> Bytes {
-        let mut body = input.body.clone();
         for adapter in self.active.iter() {
-            if !adapter.is_active()
+            if !adapter.is_available()
                 || adapter.native.id() == self.skip_origin.as_ref()
                 || adapter
                     .registration
@@ -135,15 +169,11 @@ impl TranslationHooks {
                 continue;
             }
             match adapter
-                .invoke(
-                    cancel.clone(),
-                    method,
-                    transform_request(&input, &body, response),
-                )
+                .invoke(cancel.clone(), method, transform_request(&input, response))
                 .await
             {
                 Ok(value) => match decode_body(value) {
-                    Ok(Some(next)) => body = next,
+                    Ok(Some(next)) => input.body = next,
                     Ok(None) => {}
                     Err(error) => {
                         tracing::warn!(plugin = adapter.native.id(), %error, "invalid plugin translation response")
@@ -152,7 +182,7 @@ impl TranslationHooks {
                 Err(error) => adapter.report_failure(&error),
             }
         }
-        body
+        input.body
     }
 
     async fn translate(
@@ -163,7 +193,7 @@ impl TranslationHooks {
         response: bool,
     ) -> Option<Bytes> {
         for adapter in self.active.iter() {
-            if !adapter.is_active()
+            if !adapter.is_available()
                 || adapter.native.id() == self.skip_origin.as_ref()
                 || adapter
                     .registration
@@ -179,11 +209,7 @@ impl TranslationHooks {
                 continue;
             }
             match adapter
-                .invoke(
-                    cancel.clone(),
-                    method,
-                    transform_request(&input, &input.body, response),
-                )
+                .invoke(cancel.clone(), method, transform_request(&input, response))
                 .await
             {
                 Ok(value) => match decode_body(value) {
@@ -200,46 +226,91 @@ impl TranslationHooks {
     }
 }
 
-fn transform_request(input: &TranslationInput<'_>, body: &[u8], response: bool) -> Value {
+fn transform_request(input: &TranslationInput<'_>, response: bool) -> Value {
+    let encode = |raw: &[u8]| (!raw.is_empty()).then(|| STANDARD.encode(raw));
+    let mut request = json!({
+        "FromFormat": input.from,
+        "ToFormat": input.to,
+        "Model": input.model,
+        "Stream": input.stream,
+        "Body": encode(&input.body),
+    });
     if response {
-        json!({
-            "FromFormat": input.from,
-            "ToFormat": input.to,
-            "Model": input.model,
-            "Stream": input.stream,
-            "OriginalRequest": STANDARD.encode(input.original_request),
-            "TranslatedRequest": STANDARD.encode(input.request),
-            "Body": STANDARD.encode(body),
-        })
-    } else {
-        json!({
-            "FromFormat": input.from,
-            "ToFormat": input.to,
-            "Model": input.model,
-            "Stream": input.stream,
-            "Body": STANDARD.encode(body),
-        })
+        request["OriginalRequest"] = json!(encode(input.original_request));
+        request["TranslatedRequest"] = json!(encode(input.request));
     }
+    request
 }
 
-#[derive(Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
-struct PayloadResponse {
-    body: String,
+pub(super) fn decode_body(value: Value) -> Result<Option<Bytes>, String> {
+    let fields = match value {
+        Value::Object(fields) => fields,
+        Value::Null => return Ok(None),
+        _ => return Err("plugin payload response must be an object".into()),
+    };
+    let Some((_, field)) = fields
+        .into_iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case("Body"))
+    else {
+        return Ok(None);
+    };
+    decode_bytes(field)
 }
-impl Default for PayloadResponse {
-    fn default() -> Self {
-        Self {
-            body: String::new(),
+
+pub(super) fn deserialize_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Bytes>, D::Error> {
+    decode_bytes(Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+}
+
+fn decode_bytes(field: Value) -> Result<Option<Bytes>, String> {
+    let body = match field {
+        Value::Null => return Ok(None),
+        Value::String(encoded) => {
+            const GO_BASE64: GeneralPurpose =
+                GeneralPurpose::new(&BASE64_ALPHABET, PAD.with_decode_allow_trailing_bits(true));
+            let encoded = if encoded.contains(['\r', '\n']) {
+                std::borrow::Cow::Owned(encoded.replace(['\r', '\n'], ""))
+            } else {
+                std::borrow::Cow::Borrowed(encoded.as_str())
+            };
+            GO_BASE64
+                .decode(encoded.as_bytes())
+                .map_err(|error| error.to_string())?
         }
-    }
+        Value::Array(bytes) => bytes
+            .into_iter()
+            .map(|byte| {
+                if byte.is_null() {
+                    return Ok(0);
+                }
+                byte.as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(|| "plugin payload response contains an invalid byte".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => return Err("plugin payload response body must contain bytes".into()),
+    };
+    Ok((!body.is_empty()).then(|| Bytes::from(body)))
 }
 
-fn decode_body(value: Value) -> Result<Option<Bytes>, String> {
-    let response: PayloadResponse =
-        serde_json::from_value(value).map_err(|error| error.to_string())?;
-    let body = STANDARD
-        .decode(response.body)
-        .map_err(|error| error.to_string())?;
-    Ok((!body.is_empty()).then(|| Bytes::from(body)))
+pub(super) fn decode_wire_response<T: DeserializeOwned>(
+    value: Value,
+) -> Result<T, super::PluginError> {
+    // Go's JSON decoder matches struct fields case-insensitively and accepts null structs.
+    let value = match value {
+        Value::Null => json!({}),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(mut name, value)| {
+                    name.make_ascii_lowercase();
+                    (name, value)
+                })
+                .collect(),
+        ),
+        value => value,
+    };
+    Ok(serde_json::from_value(value)?)
 }

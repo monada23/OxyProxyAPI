@@ -385,7 +385,7 @@ opaque: "second Ω"
 	run("DELETE", "/v8/management/config/plugins/configs/custom/config/obsolete/only", "", afterDeleteETag)
 	run("DELETE", "/v8/management/config/plugins/configs/custom/config/empty/missing", "")
 	run("DELETE", "/v8/management/config/access/api-keys/0", "")
-	run("DELETE", "/v8/management/config", "")
+	run("DELETE", "/v8/management/config/", "")
 	run("DELETE", "/v8/management/config/plugins/configs/custom/config/keep", "")
 	replacement := `# retained Ω
 config-version: 8

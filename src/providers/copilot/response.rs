@@ -394,6 +394,16 @@ impl CopilotProvider {
         cancel: &CancellationToken,
     ) -> Result<TransportResponse, ExecutionError> {
         check_cancel(cancel)?;
+        if let Some(observation) = &prepared.observation {
+            observation.observe_reasoning_effort(
+                prepared
+                    .metadata
+                    .get("reasoning_effort")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .into(),
+            );
+        }
         if let Some(plan) = &state.plan {
             if (self.clock)() >= plan.selection.expires_at {
                 return Err(failure(
@@ -413,6 +423,7 @@ impl CopilotProvider {
                 }
                 error
             })?;
+        prepared.observe_response_headers(&response.headers);
         if let Some(attempt) = &attempt {
             let _ = attempt.response_metadata(response.status.as_u16(), &response.headers);
         }

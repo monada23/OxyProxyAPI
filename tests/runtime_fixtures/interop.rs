@@ -60,6 +60,51 @@ async fn home_subscription_dispatch_and_cumulative_release_wire() {
 }
 
 #[tokio::test]
+async fn home_fractional_expiry_and_nullable_plugin_tasks_match_wire_contract() {
+    use std::time::Duration;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = HomeClient::new(
+        HomeConfig::new(listener.local_addr().unwrap().to_string()),
+        transport(),
+    );
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut connection = Connection::new(stream);
+        for seconds in ["0", "1", "1", "2"] {
+            assert_eq!(
+                args(connection.receive().await.unwrap()),
+                vec![
+                    Bytes::from_static(b"EXPIRE"),
+                    Bytes::from_static(b"cache"),
+                    Bytes::copy_from_slice(seconds.as_bytes())
+                ]
+            );
+            connection.stream.write_all(b":1\r\n").await.unwrap();
+        }
+        assert_eq!(
+            args(connection.receive().await.unwrap()),
+            vec![
+                Bytes::from_static(b"GET"),
+                Bytes::from_static(b"plugin-tasks")
+            ]
+        );
+        connection.stream.write_all(&bulk(b"null")).await.unwrap();
+    });
+    let cancel = CancellationToken::new();
+    for ttl in [
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::from_millis(1500),
+        Duration::from_millis(2500),
+    ] {
+        assert!(client.kv_expire("cache", ttl, &cancel).await.unwrap());
+    }
+    assert!(client.plugin_tasks(&cancel).await.unwrap().is_empty());
+    peer.await.unwrap();
+    client.close();
+}
+
+#[tokio::test]
 async fn home_ambiguous_dispatch_fences_no_retry() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = HomeClient::new(
@@ -97,6 +142,9 @@ struct ObjectPeer {
     next: u64,
     requests: Vec<(Method, String, HeaderMap)>,
     omit_put_etag: bool,
+    put_etag: Option<HeaderValue>,
+    changed: Arc<tokio::sync::Notify>,
+    pause_config_put: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 fn sigv4_encode(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
@@ -193,62 +241,82 @@ async fn object_request(State(state): State<Arc<Mutex<ObjectPeer>>>, request: Re
         u8::from_str_radix(&signature[index * 2..index * 2 + 2], 16).unwrap()
     });
     assert_eq!(received, expected, "S3 signature for {method} {uri}");
-    let mut state = state.lock().unwrap();
-    let path = uri.path().to_owned();
-    state
-        .requests
-        .push((method.clone(), path.clone(), headers.clone()));
-    let mut response = Response::new(Body::empty());
-    if path == "/bucket/" || path == "/bucket" {
-        if method == Method::GET {
-            let prefix = query.get("prefix").unwrap();
-            let items=state.objects.iter().filter(|(key,_)|key.strip_prefix("/bucket/").is_some_and(|key|key.starts_with(prefix))).map(|(key,_)|format!("<Contents><Key>{}</Key><LastModified>2026-01-01T00:00:00Z</LastModified><ETag>fixture</ETag><Size>1</Size><StorageClass>STANDARD</StorageClass></Contents>",key.trim_start_matches("/bucket/"))).collect::<String>();
-            *response.body_mut() = Body::from(format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>bucket</Name><Prefix>{prefix}</Prefix><KeyCount>0</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>{items}</ListBucketResult>"
-            ));
-        }
-        return response;
-    }
-    match method {
-        Method::GET | Method::HEAD => {
-            if let Some((etag, bytes)) = state.objects.get(&path) {
-                response
-                    .headers_mut()
-                    .insert(http::header::ETAG, HeaderValue::from_str(etag).unwrap());
-                if method == Method::GET {
-                    *response.body_mut() = Body::from(bytes.clone());
-                }
-            } else {
-                *response.status_mut() = StatusCode::NOT_FOUND;
+    let (response, pause) = {
+        let mut state = state.lock().unwrap();
+        let path = uri.path().to_owned();
+        state
+            .requests
+            .push((method.clone(), path.clone(), headers.clone()));
+        let mut response = Response::new(Body::empty());
+        if path == "/bucket/" || path == "/bucket" {
+            if method == Method::GET {
+                let prefix = query.get("prefix").unwrap();
+                let items=state.objects.iter().filter(|(key,_)|key.strip_prefix("/bucket/").is_some_and(|key|key.starts_with(prefix))).map(|(key,_)|format!("<Contents><Key>{}</Key><LastModified>2026-01-01T00:00:00Z</LastModified><ETag>fixture</ETag><Size>1</Size><StorageClass>STANDARD</StorageClass></Contents>",key.trim_start_matches("/bucket/"))).collect::<String>();
+                *response.body_mut() = Body::from(format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>bucket</Name><Prefix>{prefix}</Prefix><KeyCount>0</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>{items}</ListBucketResult>"
+                ));
             }
+            return response;
         }
-        Method::PUT => {
-            let exists = state.objects.get(&path);
-            if headers
-                .get(http::header::IF_NONE_MATCH)
-                .is_some_and(|value| value == "*")
-                && exists.is_some()
-                || headers.get(http::header::IF_MATCH).is_some_and(|value| {
-                    exists.is_none_or(|(etag, _)| value.as_bytes() != etag.as_bytes())
-                })
-            {
-                *response.status_mut() = StatusCode::PRECONDITION_FAILED;
-            } else {
-                state.next += 1;
-                let etag = format!("\"{}\"", state.next);
-                state.objects.insert(path, (etag.clone(), body));
-                if !state.omit_put_etag {
+        match method {
+            Method::GET | Method::HEAD => {
+                if let Some((etag, bytes)) = state.objects.get(&path) {
                     response
                         .headers_mut()
-                        .insert(http::header::ETAG, HeaderValue::from_str(&etag).unwrap());
+                        .insert(http::header::ETAG, HeaderValue::from_str(etag).unwrap());
+                    if method == Method::GET {
+                        *response.body_mut() = Body::from(bytes.clone());
+                    }
+                } else {
+                    *response.status_mut() = StatusCode::NOT_FOUND;
                 }
             }
+            Method::PUT => {
+                let exists = state.objects.get(&path);
+                if headers
+                    .get(http::header::IF_NONE_MATCH)
+                    .is_some_and(|value| value == "*")
+                    && exists.is_some()
+                    || headers.get(http::header::IF_MATCH).is_some_and(|value| {
+                        exists.is_none_or(|(etag, _)| value.as_bytes() != etag.as_bytes())
+                    })
+                {
+                    *response.status_mut() = StatusCode::PRECONDITION_FAILED;
+                } else {
+                    state.next += 1;
+                    let etag = format!("\"{}\"", state.next);
+                    state.objects.insert(path, (etag.clone(), body));
+                    if !state.omit_put_etag {
+                        response.headers_mut().insert(
+                            http::header::ETAG,
+                            state
+                                .put_etag
+                                .clone()
+                                .unwrap_or_else(|| HeaderValue::from_str(&etag).unwrap()),
+                        );
+                    }
+                }
+            }
+            Method::DELETE => {
+                state.objects.remove(&path);
+                *response.status_mut() = StatusCode::NO_CONTENT;
+            }
+            _ => panic!("unexpected S3 operation"),
         }
-        Method::DELETE => {
-            state.objects.remove(&path);
-            *response.status_mut() = StatusCode::NO_CONTENT;
-        }
-        _ => panic!("unexpected S3 operation"),
+        let pause = if method == Method::PUT
+            && uri.path().ends_with("config.yaml")
+            && response.status().is_success()
+        {
+            state.pause_config_put.take()
+        } else {
+            None
+        };
+        state.changed.notify_one();
+        (response, pause)
+    };
+    if let Some((published, resume)) = pause {
+        published.notify_one();
+        resume.notified().await;
     }
     response
 }
@@ -305,9 +373,15 @@ async fn s3_real_http_conditionals_mirror_and_refresh_journal() {
     store.save_config(b"port: 8318\n").await.unwrap();
     assert!(store.save_auth("invalid.json", &json!([])).await.is_err());
     assert!(store.save_config(b"port: [\n").await.is_err());
+    let last_published = std::fs::read(&store.mirror.config_path).unwrap();
     state.lock().unwrap().omit_put_etag = true;
-    store.save_config(b"port: 8318\n").await.unwrap();
-    assert!(store.save_config(b"port: 8320\n").await.is_err());
+    let error = store.save_config(b"port: 8320\n").await.unwrap_err();
+    assert!(error.to_string().contains("version is unknown"));
+    assert_eq!(
+        std::fs::read(&store.mirror.config_path).unwrap(),
+        last_published
+    );
+    assert!(store.save_config(b"port: 8321\n").await.is_err());
     state.lock().unwrap().omit_put_etag = false;
     store.bootstrap(None).await.unwrap();
     let last_published = std::fs::read(&store.mirror.config_path).unwrap();
@@ -390,12 +464,10 @@ fn git_conflict_preserves_local_file_and_unrelated_staged_index() {
             .id,
         staged
     );
-    assert!(
-        two.save_auth("stale.json", &json!({"type":"codex"}))
-            .is_err()
-    );
-    assert!(!two.mirror.auth_dir.join("stale.json").exists());
-    two.sync().unwrap();
+    two.save_auth("stale.json", &json!({"type":"codex"}))
+        .unwrap();
+    assert!(two.mirror.auth_dir.join("stale.json").exists());
+    assert!(two.mirror.auth_dir.join("second.json").exists());
     two.save_auth("fresh.json", &json!({"type":"codex"}))
         .unwrap();
     one.sync().unwrap();
@@ -560,6 +632,334 @@ async fn s3_cloud_standby_never_uploads_invalid_local_config_and_mirrors_remote_
         .unwrap();
     assert_eq!(headers[http::header::IF_MATCH], "\"remote-standby\"");
     drop(state);
+    stop.cancel();
+    server.await.unwrap();
+}
+#[tokio::test]
+async fn s3_application_watcher_publishes_edits_and_deletes_without_mirror_loops() {
+    use oxyproxy_api::{
+        config::Config,
+        runtime::{
+            assembly::{Application, ApplicationOptions},
+            backends::{Authority, BackendConfig},
+            credentials::Credentials,
+        },
+    };
+    use std::time::Duration;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new(Mutex::new(ObjectPeer::default()));
+    let peer = state.clone();
+    let stop = CancellationToken::new();
+    let stopped = stop.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            axum::Router::new()
+                .fallback(object_request)
+                .with_state(peer),
+        )
+        .with_graceful_shutdown(stopped.cancelled_owned())
+        .await
+        .unwrap();
+    });
+    let root = tempfile::tempdir().unwrap();
+    let raw = b"{\n  \"type\": \"codex\", \"access_token\": \"first\", \"number\": 1.00\n}\n";
+    {
+        let mut peer = state.lock().unwrap();
+        for (name, bytes) in [
+            ("codex.json", raw.as_slice()),
+            ("deleted.json", raw.as_slice()),
+            ("broken.json", b"{broken".as_slice()),
+            ("array.json", b"[]".as_slice()),
+        ] {
+            peer.objects.insert(
+                format!("/bucket/tenant/auths/{name}"),
+                ("\"seed\"".into(), Bytes::copy_from_slice(bytes)),
+            );
+        }
+    }
+    let backend = |name: &str| BackendConfig::S3 {
+        endpoint: endpoint.clone(),
+        bucket: "bucket".into(),
+        access_key: "fixture".into(),
+        secret_key: "fixture-secret".into(),
+        region: "us-east-1".into(),
+        prefix: "tenant".into(),
+        path_style: true,
+        local_path: root.path().join(name),
+    };
+    let seed = b"port: 8317\nserver: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n";
+    let app = Application::open(
+        Config::parse_yaml(seed).unwrap(),
+        backend("one"),
+        ApplicationOptions {
+            seed: Some(seed.to_vec()),
+            local_model: true,
+            watch_interval: Duration::from_secs(60),
+            log_directory: Some(root.path().join("logs")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let authority = app.authority.as_ref().unwrap();
+    assert_eq!(
+        std::fs::read(authority.auth_dir().join("codex.json")).unwrap(),
+        raw
+    );
+    assert_eq!(app.credentials.as_ref().unwrap().snapshot().len(), 2);
+    // Complete the initial immediate watcher tick before advancing its next deadline.
+    tokio::task::yield_now().await;
+    app.reload().await.unwrap();
+    let changed = state.lock().unwrap().changed.clone();
+    let edited = b"{ \"access_token\": \"second\", \"type\": \"codex\", \"n\": 1.00 }\n";
+    tokio::time::pause();
+    std::fs::write(
+        authority.config_path(),
+        b"port: 8318\nserver: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n",
+    )
+    .unwrap();
+    std::fs::remove_file(authority.auth_dir().join("deleted.json")).unwrap();
+    std::fs::write(authority.auth_dir().join("codex.json"), edited).unwrap();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::resume();
+    loop {
+        let notified = changed.notified();
+        let done = {
+            let peer = state.lock().unwrap();
+            peer.objects
+                .get("/bucket/tenant/config/config.yaml")
+                .is_some_and(|(_, bytes)| bytes.starts_with(b"port: 8318"))
+                && !peer
+                    .objects
+                    .contains_key("/bucket/tenant/auths/deleted.json")
+                && peer
+                    .objects
+                    .get("/bucket/tenant/auths/codex.json")
+                    .is_some_and(|(_, bytes)| bytes.as_ref() == edited)
+        };
+        if done {
+            break;
+        }
+        notified.await;
+    }
+    app.reload().await.unwrap();
+    assert_eq!(app.config.read().unwrap().value["port"], 8318);
+    let follower = Authority::open(backend("two"), transport(), Default::default(), None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        std::fs::read(follower.auth_dir().join("codex.json")).unwrap(),
+        edited
+    );
+    assert!(!follower.auth_dir().join("deleted.json").exists());
+    assert_eq!(
+        std::fs::read(follower.auth_dir().join("broken.json")).unwrap(),
+        b"{broken"
+    );
+    assert_eq!(
+        Credentials::open(follower.auth_dir().into())
+            .unwrap()
+            .snapshot()
+            .len(),
+        1
+    );
+    state.lock().unwrap().requests.clear();
+    app.reload().await.unwrap();
+    app.reload().await.unwrap();
+    assert!(
+        state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .all(|(method, _, _)| *method != Method::PUT && *method != Method::DELETE)
+    );
+    authority
+        .save_auth_bytes("uploaded.json", raw)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(authority.auth_dir().join("uploaded.json")).unwrap(),
+        raw
+    );
+    state.lock().unwrap().requests.clear();
+    app.reload().await.unwrap();
+    assert!(
+        state.lock().unwrap().requests.is_empty(),
+        "authority mirror writes must not publish themselves"
+    );
+    // A stale watcher may keep its local edit but must never overwrite a peer's remote config.
+    state.lock().unwrap().objects.insert(
+        "/bucket/tenant/config/config.yaml".into(),
+        (
+            "\"peer-winner\"".into(),
+            Bytes::from_static(b"port: 9000\n"),
+        ),
+    );
+    std::fs::write(
+        authority.config_path(),
+        b"port: 8319\nserver: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n",
+    )
+    .unwrap();
+    app.reload().await.unwrap();
+    assert_eq!(app.config.read().unwrap().value["port"], 8319);
+    assert_eq!(
+        state.lock().unwrap().objects["/bucket/tenant/config/config.yaml"].1,
+        b"port: 9000\n".as_slice()
+    );
+    app.shutdown().await.unwrap();
+    stop.cancel();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn s3_successful_publication_retains_concurrent_edit_and_recovers_baseline() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new(Mutex::new(ObjectPeer::default()));
+    let peer = state.clone();
+    let stop = CancellationToken::new();
+    let stopped = stop.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            axum::Router::new()
+                .fallback(object_request)
+                .with_state(peer),
+        )
+        .with_graceful_shutdown(stopped.cancelled_owned())
+        .await
+        .unwrap();
+    });
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        S3Store::new(
+            S3Config {
+                endpoint,
+                bucket: "bucket".into(),
+                access_key: "fixture".into(),
+                secret_key: "fixture-secret".into(),
+                region: "us-east-1".into(),
+                prefix: "tenant".into(),
+                path_style: true,
+                local_path: root.path().into(),
+            },
+            transport(),
+        )
+        .unwrap(),
+    );
+    store.bootstrap(Some(b"port: 8317\n")).await.unwrap();
+    let published = Arc::new(tokio::sync::Notify::new());
+    let resume = Arc::new(tokio::sync::Notify::new());
+    state.lock().unwrap().pause_config_put = Some((published.clone(), resume.clone()));
+    let writer = store.clone();
+    let saving = tokio::spawn(async move { writer.save_config(b"port: 8318\n").await });
+    published.notified().await;
+    let concurrent = b"port: 8319\nserver: {server-id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}\n";
+    std::fs::write(&store.mirror.config_path, concurrent).unwrap();
+    resume.notify_one();
+    assert!(saving.await.unwrap().is_err());
+    assert_eq!(
+        std::fs::read(&store.mirror.config_path).unwrap(),
+        concurrent
+    );
+    store.save_config(concurrent).await.unwrap();
+    assert_eq!(
+        state.lock().unwrap().objects["/bucket/tenant/config/config.yaml"].1,
+        concurrent.as_slice()
+    );
+    stop.cancel();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn s3_config_put_requires_its_own_strong_etag() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new(Mutex::new(ObjectPeer::default()));
+    let peer = state.clone();
+    let stop = CancellationToken::new();
+    let stopped = stop.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            axum::Router::new()
+                .fallback(object_request)
+                .with_state(peer),
+        )
+        .with_graceful_shutdown(stopped.cancelled_owned())
+        .await
+        .unwrap();
+    });
+    let root = tempfile::tempdir().unwrap();
+    let store = S3Store::new(
+        S3Config {
+            endpoint,
+            bucket: "bucket".into(),
+            access_key: "fixture".into(),
+            secret_key: "fixture-secret".into(),
+            region: "us-east-1".into(),
+            prefix: "tenant".into(),
+            path_style: true,
+            local_path: root.path().into(),
+        },
+        transport(),
+    )
+    .unwrap();
+    let key = "/bucket/tenant/config/config.yaml";
+    store.bootstrap(Some(b"port: 8317\n")).await.unwrap();
+    let previous_etag = state.lock().unwrap().objects[key].0.clone();
+    state.lock().unwrap().requests.clear();
+    store.save_config(b"port: 8318\n").await.unwrap();
+    let published = std::fs::read(&store.mirror.config_path).unwrap();
+    assert_eq!(store.mirror.observed_config().unwrap(), published);
+    let new_etag = {
+        let peer = state.lock().unwrap();
+        assert_eq!(peer.requests.len(), 1);
+        assert_eq!(peer.requests[0].0, Method::PUT);
+        assert_eq!(peer.requests[0].2[http::header::IF_MATCH], previous_etag);
+        assert_eq!(peer.objects[key].1.as_ref(), published);
+        assert_ne!(peer.objects[key].0, previous_etag);
+        peer.objects[key].0.clone()
+    };
+    for etag in [None, Some(""), Some("W/\"weak\""), Some("\"bad tag\"")] {
+        {
+            let mut peer = state.lock().unwrap();
+            peer.requests.clear();
+            peer.omit_put_etag = etag.is_none();
+            peer.put_etag = etag.map(|value| HeaderValue::from_static(value));
+        }
+        let error = store.save_config(b"port: 8320\n").await.unwrap_err();
+        assert!(error.to_string().contains("version is unknown"));
+        assert_eq!(std::fs::read(&store.mirror.config_path).unwrap(), published);
+        assert_eq!(store.mirror.observed_config().unwrap(), published);
+        {
+            let peer = state.lock().unwrap();
+            assert_eq!(
+                peer.requests.len(),
+                1,
+                "must not GET after a successful PUT"
+            );
+            assert_eq!(peer.requests[0].0, Method::PUT);
+            assert_eq!(peer.requests[0].2[http::header::IF_MATCH], new_etag);
+            assert_ne!(peer.objects[key].1.as_ref(), published);
+        }
+        assert!(store.save_config(b"port: 8321\n").await.is_err());
+        {
+            let mut peer = state.lock().unwrap();
+            assert_eq!(peer.requests.len(), 2);
+            assert_eq!(peer.requests[1].0, Method::PUT);
+            assert_eq!(peer.requests[1].2[http::header::IF_MATCH], new_etag);
+            // Reset only the fixture's remote version for the next invalid header.
+            peer.objects.insert(
+                key.into(),
+                (new_etag.clone(), Bytes::copy_from_slice(&published)),
+            );
+        }
+    }
     stop.cancel();
     server.await.unwrap();
 }

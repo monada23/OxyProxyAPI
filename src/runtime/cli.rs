@@ -647,7 +647,7 @@ pub(crate) fn parse_duration(raw: &str) -> Option<i64> {
     }
 }
 
-fn format_duration(value: i64) -> String {
+pub(crate) fn format_duration(value: i64) -> String {
     if value == 0 {
         return "0s".into();
     }

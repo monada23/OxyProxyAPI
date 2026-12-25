@@ -2,12 +2,19 @@
 mod auth;
 mod capture;
 mod errors;
-mod prepare;
+mod hooks;
 mod images;
+mod prepare;
+mod quota;
+pub(crate) use quota::is_quota_header;
 mod realtime;
+mod reasoning;
 mod search;
+mod session_instructions;
+mod tool_schema;
 pub use search::{alpha_search_allowed, prepare_alpha_search};
 mod streaming;
+pub(crate) use streaming::token_event;
 mod tokens;
 mod websocket;
 use crate::{
@@ -43,7 +50,21 @@ pub struct PreparedState {
     pub http_uncompressed_request: Option<PreparedRequest>,
     pub websocket_request: Option<PreparedRequest>,
     pub http_payload: Bytes,
+    pub(crate) context: Arc<RequestContext>,
+    pub(crate) instruction_turn: session_instructions::Turn,
+    pub(crate) reasoning_scope: Option<reasoning::Scope>,
+    pub(crate) model_level_cooling: bool,
+    pub(crate) bootstrap_buffering: bool,
+    pub(crate) bootstrap_timeout: Duration,
+    pub(crate) compaction: bool,
+    pub(crate) compaction_stream: bool,
+    pub(crate) visible_commentary: bool,
     pub(crate) session_runtime: Option<Arc<crate::core::coordinator::session_turn::SessionRuntime>>,
+}
+#[derive(Default)]
+pub(crate) struct SessionStore {
+    sessions: Mutex<HashMap<Arc<str>, Arc<websocket::Session>>>,
+    instructions: Arc<session_instructions::LocalStore>,
 }
 pub struct CodexProvider {
     transport: Arc<Transport>,
@@ -52,9 +73,11 @@ pub struct CodexProvider {
     config: Arc<Value>,
     catalogs: Arc<Catalogs>,
     home: Option<Arc<crate::home::HomeClient>>,
+    session_instructions: Arc<session_instructions::Store>,
+    reasoning: Arc<reasoning::Store>,
     refresh_receipts: Mutex<HashMap<String, Vec<u8>>>,
     refresh_gates: Mutex<HashMap<Arc<str>, Arc<AsyncMutex<()>>>>,
-    sessions: Mutex<HashMap<Arc<str>, Arc<websocket::Session>>>,
+    session_store: Arc<SessionStore>,
 }
 impl CodexProvider {
     pub fn new(
@@ -65,7 +88,31 @@ impl CodexProvider {
         catalogs: Arc<Catalogs>,
         home: Option<Arc<crate::home::HomeClient>>,
     ) -> Self {
+        Self::new_with_session_store(
+            transport,
+            credentials,
+            refresh_journal,
+            config,
+            catalogs,
+            home,
+            Arc::new(SessionStore::default()),
+        )
+    }
+    pub(crate) fn new_with_session_store(
+        transport: Arc<Transport>,
+        credentials: Option<Arc<Credentials>>,
+        refresh_journal: Option<Arc<RefreshJournal>>,
+        config: Arc<Value>,
+        catalogs: Arc<Catalogs>,
+        home: Option<Arc<crate::home::HomeClient>>,
+        session_store: Arc<SessionStore>,
+    ) -> Self {
         Self {
+            session_instructions: Arc::new(session_instructions::Store::new(
+                home.clone(),
+                session_store.instructions.clone(),
+            )),
+            reasoning: Arc::new(reasoning::Store::new(home.clone())),
             transport,
             credentials,
             refresh_journal,
@@ -74,7 +121,7 @@ impl CodexProvider {
             home,
             refresh_receipts: Mutex::new(HashMap::new()),
             refresh_gates: Mutex::new(HashMap::new()),
-            sessions: Mutex::new(HashMap::new()),
+            session_store,
         }
     }
     pub async fn execute(
@@ -112,14 +159,24 @@ impl CodexProvider {
         context: Arc<RequestContext>,
         cancel: CancellationToken,
     ) -> Result<ExecutionResponse, ExecutionError> {
+        let managed = if let Some(crate::providers::PreparedState::Codex(state)) = &prepared.state {
+            state.instruction_turn.check_http()?;
+            state.instruction_turn.managed()
+        } else {
+            false
+        };
         let request = crate::transport::request_from_prepared(
             &prepared.request,
             TransportProfile::Chrome133,
-            proxy(&prepared.request, &credential),
-            ConnectionPool::Credential(credential.id.clone()),
+            proxy(&prepared.request, &credential, &self.config),
+            ConnectionPool::for_credential(&credential),
             vec!["Host".into(), "Connection".into(), "Content-Length".into()],
         );
-        let mut attempt = capture::begin(&context, &prepared.request, &credential, false, None);
+        let mut attempt = if managed {
+            None
+        } else {
+            capture::begin(&context, &prepared.request, &credential, false, None)
+        };
         let response = tokio::select! {biased;
             _ = cancel.cancelled() => {
                 capture::error(attempt.as_ref(), "Codex HTTP request cancelled");
@@ -146,12 +203,16 @@ impl CodexProvider {
                     let plain = crate::transport::request_from_prepared(
                         uncompressed,
                         TransportProfile::Chrome133,
-                        proxy(uncompressed, &credential),
-                        ConnectionPool::Credential(credential.id.clone()),
+                        proxy(uncompressed, &credential, &self.config),
+                        ConnectionPool::for_credential(&credential),
                         vec!["Host".into(), "Connection".into(), "Content-Length".into()],
                     );
                     drop(response);
-                    attempt = capture::begin(&context, uncompressed, &credential, false, None);
+                    attempt = if managed {
+                        None
+                    } else {
+                        capture::begin(&context, uncompressed, &credential, false, None)
+                    };
                     let retried = tokio::select! {
                         _ = cancel.cancelled() => {
                             capture::error(attempt.as_ref(), "Codex HTTP retry cancelled");
@@ -166,6 +227,7 @@ impl CodexProvider {
                 }
             }
         }
+        prepared.observe_response_headers(&response.headers);
         if !response.status.is_success() {
             let status = response.status;
             let headers = response.headers;
@@ -173,7 +235,14 @@ impl CodexProvider {
                 capture::error(attempt.as_ref(), "Codex HTTP error response read failed");
                 error
             })?;
-            return Err(upstream_error(status, headers, body));
+            let error = errors::upstream(
+                status,
+                headers,
+                body,
+                streaming::model_level_cooling(&prepared),
+            );
+            streaming::invalidate_replay(&prepared, &error, &cancel).await?;
+            return Err(error);
         }
         if prepared.operation.as_ref() == "images" {
             return images::response(prepared, response, cancel, attempt, context).await;
@@ -209,8 +278,8 @@ impl CodexProvider {
         let transport = crate::transport::request_from_prepared(
             &request,
             TransportProfile::Chrome133,
-            proxy(&request, &credential),
-            ConnectionPool::Credential(credential.id.clone()),
+            proxy(&request, &credential, &self.config),
+            ConnectionPool::for_credential(&credential),
             vec![],
         );
         let response = tokio::select! {_ = cancel.cancelled()=>return Err(cancelled()),r=self.transport.send(transport)=>r.map_err(transport_error)?};
@@ -223,13 +292,33 @@ impl CodexProvider {
         })
     }
 }
-fn proxy(request: &PreparedRequest, credential: &CredentialSnapshot) -> ProxyConfig {
-    match request.proxy_override.as_deref() {
-        Some("") | Some("none") | Some("direct") => ProxyConfig::Direct,
-        Some(value) => ProxyConfig::Explicit(Arc::from(value)),
-        None if credential.proxy_url.is_empty() => ProxyConfig::Inherit,
-        None if matches!(credential.proxy_url.as_ref(), "none" | "direct") => ProxyConfig::Direct,
-        None => ProxyConfig::Explicit(credential.proxy_url.clone()),
+pub(crate) fn terminal_error(
+    prepared: &PreparedExecution,
+    value: &Value,
+) -> Option<ExecutionError> {
+    errors::terminal(value, streaming::model_level_cooling(prepared))
+}
+fn proxy(
+    request: &PreparedRequest,
+    credential: &CredentialSnapshot,
+    config: &Value,
+) -> ProxyConfig {
+    let value = request
+        .proxy_override
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            (!credential.proxy_url.trim().is_empty()).then_some(credential.proxy_url.as_ref())
+        })
+        .or_else(|| config["proxy-url"].as_str())
+        .unwrap_or("")
+        .trim();
+    if value.is_empty() {
+        ProxyConfig::Inherit
+    } else if value.eq_ignore_ascii_case("direct") || value.eq_ignore_ascii_case("none") {
+        ProxyConfig::Direct
+    } else {
+        ProxyConfig::Explicit(Arc::from(value))
     }
 }
 async fn collect(body: Body, cancel: &CancellationToken) -> Result<Bytes, ExecutionError> {
@@ -250,13 +339,20 @@ fn request_error(status: StatusCode, message: impl Into<String>) -> ExecutionErr
         transient_rate_limit: status == StatusCode::TOO_MANY_REQUESTS,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn cancelled() -> ExecutionError {
     request_error(StatusCode::REQUEST_TIMEOUT, "request cancelled")
 }
-fn upstream_error(status: StatusCode, headers: HeaderMap, body: Bytes) -> ExecutionError {
-    errors::upstream(status, headers, body)
+fn upstream_error(
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+    model_level_cooling: bool,
+) -> ExecutionError {
+    errors::upstream(status, headers, body, model_level_cooling)
 }
 fn transport_error(error: TransportError) -> ExecutionError {
     let mut error = request_error(StatusCode::BAD_GATEWAY, error.to_string());

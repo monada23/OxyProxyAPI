@@ -289,9 +289,13 @@ impl ResponseTools {
             by_local: BTreeMap::new(),
         };
         for d in super::request::declarations(original) {
-            index.by_raw.entry(super::request::qualified_tool_name(&d.namespace, &d.name))
+            index
+                .by_raw
+                .entry(super::request::qualified_tool_name(&d.namespace, &d.name))
                 .or_insert_with(|| d.chat_name.clone());
-            index.by_local.entry(d.name.clone())
+            index
+                .by_local
+                .entry(d.name.clone())
                 .and_modify(|name| name.clear())
                 .or_insert_with(|| d.chat_name.clone());
             index.by_chat.insert(d.chat_name.clone(), d);
@@ -330,13 +334,24 @@ const INVALID_SHELL_ACTION: &str =
 fn shell_failure(id: &str) -> Value {
     json!({"id":id,"object":"response","status":"failed","error":{"type":"server_error","code":"invalid_tool_arguments","message":INVALID_SHELL_ACTION,"param":null}})
 }
-fn response_tool(tools: &ResponseTools, name: &str, args: &str, id: &str, status: &str) -> Result<Value, ()> {
+fn response_tool(
+    tools: &ResponseTools,
+    name: &str,
+    args: &str,
+    id: &str,
+    status: &str,
+) -> Result<Value, ()> {
     let canonical = tools.canonical_name(name);
     let declaration = tools.by_chat.get(&canonical);
-    let (name, namespace, custom, ty) = declaration.map_or(
-        (canonical.trim(), "", false, ""),
-        |d| (d.name.as_str(), d.namespace.as_str(), d.custom, kind(&d.tool).trim()),
-    );
+    let (name, namespace, custom, ty) =
+        declaration.map_or((canonical.trim(), "", false, ""), |d| {
+            (
+                d.name.as_str(),
+                d.namespace.as_str(),
+                d.custom,
+                kind(&d.tool).trim(),
+            )
+        });
     if ty == "shell" {
         let action = if status == "in_progress" {
             json!({"commands":[]})
@@ -345,11 +360,15 @@ fn response_tool(tools: &ResponseTools, name: &str, args: &str, id: &str, status
             let object = action.as_object().ok_or(())?;
             let commands = action["commands"].as_array().ok_or(())?;
             if commands.is_empty()
-                || commands.iter().any(|c| c.as_str().is_none_or(|s| s.trim().is_empty()))
+                || commands
+                    .iter()
+                    .any(|c| c.as_str().is_none_or(|s| s.trim().is_empty()))
                 || object.iter().any(|(key, value)| match key.as_str() {
                     "commands" => false,
-                    "timeout_ms" | "max_output_length" => !value.is_null()
-                        && value.as_f64().is_none_or(|n| n <= 0.0 || n.fract() != 0.0),
+                    "timeout_ms" | "max_output_length" => {
+                        !value.is_null()
+                            && value.as_f64().is_none_or(|n| n <= 0.0 || n.fract() != 0.0)
+                    }
                     _ => true,
                 })
             {
@@ -357,19 +376,33 @@ fn response_tool(tools: &ResponseTools, name: &str, args: &str, id: &str, status
             }
             action
         };
-        return Ok(json!({"id":format!("sh_{id}"),"type":"shell_call","status":status,"call_id":id,"action":action}));
+        return Ok(
+            json!({"id":format!("sh_{id}"),"type":"shell_call","status":status,"call_id":id,"action":action}),
+        );
     }
     if ty == "tool_search" {
-        let args = serde_json::from_str::<Value>(args).ok().filter(Value::is_object);
-        let status = if status == "completed" && args.is_none() { "incomplete" } else { status };
-        return Ok(json!({"id":format!("tsc_{id}"),"type":"tool_search_call","status":status,"execution":"client","call_id":id,"arguments":args.unwrap_or_else(|| json!({}))}));
+        let args = serde_json::from_str::<Value>(args)
+            .ok()
+            .filter(Value::is_object);
+        let status = if status == "completed" && args.is_none() {
+            "incomplete"
+        } else {
+            status
+        };
+        return Ok(
+            json!({"id":format!("tsc_{id}"),"type":"tool_search_call","status":status,"execution":"client","call_id":id,"arguments":args.unwrap_or_else(|| json!({}))}),
+        );
     }
     let mut item = if custom && name.trim() != "apply_patch" {
-        let parsed = serde_json::from_str::<BTreeMap<String, &serde_json::value::RawValue>>(args).ok();
+        let parsed =
+            serde_json::from_str::<BTreeMap<String, &serde_json::value::RawValue>>(args).ok();
         let input = parsed.as_ref().and_then(|v| v.get("input"));
-        let input = input.map_or_else(|| args.to_owned(), |raw| {
-            serde_json::from_str::<String>(raw.get()).unwrap_or_else(|_| raw.get().to_owned())
-        });
+        let input = input.map_or_else(
+            || args.to_owned(),
+            |raw| {
+                serde_json::from_str::<String>(raw.get()).unwrap_or_else(|_| raw.get().to_owned())
+            },
+        );
         json!({"id":format!("ctc_{id}"),"type":"custom_tool_call","status":status,"input":input,"call_id":id,"name":name})
     } else {
         json!({"id":format!("fc_{id}"),"type":"function_call","status":status,"arguments":args,"call_id":id,"name":name})
@@ -501,7 +534,11 @@ fn translate_nonstream_inner(
             out
         }
         _ => {
-            let response_tools = ResponseTools::new(if original.is_null() { &request } else { &original });
+            let response_tools = ResponseTools::new(if original.is_null() {
+                &request
+            } else {
+                &original
+            });
             let id = root["id"]
                 .as_str()
                 .filter(|s| !s.is_empty())
@@ -548,7 +585,13 @@ fn translate_nonstream_inner(
                         .as_str()
                         .filter(|s| !s.is_empty())
                         .map_or_else(|| format!("call_{id}_{index}_{ti}"), str::to_owned);
-                    match response_tool(&response_tools, text(&t["function"]["name"]), text(&t["function"]["arguments"]), &call_id, status) {
+                    match response_tool(
+                        &response_tools,
+                        text(&t["function"]["name"]),
+                        text(&t["function"]["arguments"]),
+                        &call_id,
+                        status,
+                    ) {
                         Ok(item) => items.push(item),
                         Err(()) => return Ok(encode(&shell_failure(&id))),
                     }
@@ -587,6 +630,7 @@ pub struct ResponseState {
     pub usage: Value,
     original: Bytes,
     started: bool,
+    estimate_claude_input_tokens: bool,
     done: bool,
     next: usize,
     block: Option<(usize, bool)>,
@@ -645,6 +689,10 @@ pub fn translate_nonstream(
     ))
 }
 impl ResponseState {
+    pub fn with_claude_input_tokens(mut self) -> Self {
+        self.estimate_claude_input_tokens = true;
+        self
+    }
     pub fn finish_patch_stream(&mut self) -> Result<(), ExecutionError> {
         if let Some(bridge) = &mut self.patch_bridge {
             bridge.finish_stream()?;
@@ -675,6 +723,7 @@ impl ResponseState {
             response_tools: BTreeMap::new(),
             original,
             started: false,
+            estimate_claude_input_tokens: false,
             done: false,
             next: 0,
             block: None,
@@ -890,7 +939,9 @@ fn translate_response_inner(
     };
     if matches!(source, "openai-response" | "openai-responses")
         && (!root["choices"].is_array()
-            || root["object"].as_str().is_some_and(|s| !s.is_empty() && s != "chat.completion.chunk"))
+            || root["object"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && s != "chat.completion.chunk"))
     {
         return Ok(Vec::new());
     }
@@ -920,7 +971,18 @@ fn claude_stream(root: &Value, state: &mut ResponseState) -> Result<Vec<Bytes>, 
     let mut out = Vec::new();
     if let Some(delta) = root.pointer("/choices/0/delta") {
         if !state.started {
-            out.push(event("message_start",&json!({"type":"message_start","message":{"id":state.id,"type":"message","role":"assistant","model":state.model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}})));
+            let input_tokens = if state.estimate_claude_input_tokens {
+                match crate::providers::meta::tokens::count_claude_input(&state.original) {
+                    Ok(count) => count,
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to estimate Claude input tokens");
+                        0
+                    }
+                }
+            } else {
+                0
+            };
+            out.push(event("message_start",&json!({"type":"message_start","message":{"id":state.id,"type":"message","role":"assistant","model":state.model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":input_tokens,"output_tokens":0}}})));
             state.started = true;
         }
         for s in object_reasoning(delta) {
@@ -1235,7 +1297,8 @@ fn responses_tool_events(
     if t.done || (!t.started && !finish && (t.id.is_empty() || t.name.is_empty())) {
         return;
     }
-    if finish && state.finish_reason.is_empty()
+    if finish
+        && state.finish_reason.is_empty()
         && (t.args.is_empty() || serde_json::from_str::<Value>(&t.args).is_err())
     {
         return;
@@ -1244,7 +1307,11 @@ fn responses_tool_events(
         t.id = format!("call_{}_{}_{}", state.id, key.0, key.1);
     }
     if t.name.is_empty() {
-        t.name = state.tool_index.single_custom_name().unwrap_or("").to_owned();
+        t.name = state
+            .tool_index
+            .single_custom_name()
+            .unwrap_or("")
+            .to_owned();
     }
     let index = t.output.unwrap();
     let id = t.id.clone();
@@ -1279,7 +1346,10 @@ fn responses_tool_events(
     } else {
         "completed"
     };
-    let args = if full.is_empty() && matches!(state.finish_reason.as_str(), "tool_calls" | "stop") && !bridged {
+    let args = if full.is_empty()
+        && matches!(state.finish_reason.as_str(), "tool_calls" | "stop")
+        && !bridged
+    {
         "{}"
     } else {
         &full
@@ -1305,7 +1375,10 @@ fn responses_tool_events(
         out.push(state.response_event(event, done));
     }
     // The upstream completed snapshot retains raw arguments, even when the done event supplies {}.
-    state.response_items.insert(index, response_tool(&state.tool_index, &name, &full, &id, status).unwrap());
+    state.response_items.insert(
+        index,
+        response_tool(&state.tool_index, &name, &full, &id, status).unwrap(),
+    );
     state.response_tools.get_mut(&key).unwrap().done = true;
     out.push(state.response_event(
         "response.output_item.done",
@@ -1428,11 +1501,16 @@ fn responses_stream(root: &Value, state: &mut ResponseState) -> Vec<Bytes> {
             responses_close_reasoning(state, &mut out);
             responses_close_message(state, &mut out);
             let key = (number(&c["index"]), number(&tc["index"]));
-            let name = state.tool_index.canonical_name(text(&tc["function"]["name"]));
+            let name = state
+                .tool_index
+                .canonical_name(text(&tc["function"]["name"]));
             let t = state.response_tools.entry(key).or_insert_with(|| {
                 let index = state.next;
                 state.next += 1;
-                Tool { output: Some(index), ..Default::default() }
+                Tool {
+                    output: Some(index),
+                    ..Default::default()
+                }
             });
             if t.id.is_empty() && !text(&tc["id"]).is_empty() {
                 t.id = text(&tc["id"]).into();

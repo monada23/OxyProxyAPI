@@ -24,6 +24,7 @@ pub use request::PreparedState;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio_util::sync::CancellationToken;
+pub(crate) use wire::{STATUS_PATH, build_status_request, parse_status_response};
 
 pub struct DevinProvider {
     transport: Arc<Transport>,
@@ -98,7 +99,7 @@ impl DevinProvider {
             &req,
             TransportProfile::Standard,
             proxy(&req, &credential),
-            ConnectionPool::Credential(credential.id.clone()),
+            ConnectionPool::Shared,
             vec!["Host".into(), "Connection".into(), "Content-Length".into()],
         );
         let response = tokio::select! {biased;_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),r=self.transport.send(transport)=>r.map_err(|e|transport_error(e.to_string()))?};
@@ -223,7 +224,7 @@ impl DevinProvider {
             &request,
             TransportProfile::Standard,
             proxy(&request, &credential),
-            ConnectionPool::Credential(credential.id.clone()),
+            ConnectionPool::Shared,
             vec![],
         );
         let response = tokio::select! {biased;_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),r=self.transport.send(transport)=>r.map_err(|e|transport_error(e.to_string()))?};
@@ -271,6 +272,8 @@ fn failure(status: StatusCode, message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn transport_error(message: String) -> ExecutionError {

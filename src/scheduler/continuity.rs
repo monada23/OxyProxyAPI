@@ -82,8 +82,13 @@ impl Scheduler {
             if runtime.terminal {
                 continue;
             }
-            let cooldown = runtime.blocked_until(model, now);
-            if !runtime.quota_only_block(model, now) {
+            let (cooldown, quota_only) = self.with_state_model(credential, &request.model, |key| {
+                (
+                    runtime.blocked_until(key, now),
+                    runtime.quota_only_block(key, now),
+                )
+            });
+            if !quota_only {
                 continue;
             }
             if cooldown.is_none() && credential.unavailable && runtime.models.is_empty() {
@@ -134,7 +139,7 @@ impl ContinuityObservationOptions {
     }
 }
 
-fn auth_kind(credential: &CredentialSnapshot) -> Option<CandidateAuthKind> {
+pub(crate) fn auth_kind(credential: &CredentialSnapshot) -> Option<CandidateAuthKind> {
     if siwc_enabled(credential) {
         return Some(CandidateAuthKind::OAuth);
     }

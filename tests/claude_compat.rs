@@ -28,6 +28,9 @@ fn context(source: &str) -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: Arc::from(""),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -572,4 +575,108 @@ fn patch_eof_fails_once_without_synthesized_completion() {
         "invalid_tool_arguments"
     );
     assert!(state.finalize_tool_input().is_empty());
+}
+
+#[tokio::test]
+async fn mid_system_rebuild_applies_to_generation_and_count_before_first_party_validation() {
+    let directory = tempfile::tempdir().unwrap();
+    let kv = Arc::new(
+        oxyproxy_api::runtime::kv::BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+    );
+    let transport = Arc::new(Transport::new(TransportConfig::default()).unwrap());
+    let catalogs = Arc::new(Catalogs::embedded().unwrap());
+    for option in ["attribute", "config", "disabled"] {
+        let config = if option == "config" {
+            json!({"claude-api-key":[
+                {"api-key":"fixture-key","base-url":"https://other.invalid","rebuild-mid-system-message":true},
+                {"api-key":" FIXTURE-KEY ","base-url":"https://api.anthropic.com","rebuild-mid-system-message":true}
+            ]})
+        } else {
+            json!({})
+        };
+        let provider = ClaudeProvider::new(
+            transport.clone(),
+            None,
+            Arc::new(config),
+            catalogs.clone(),
+            oxyproxy_api::providers::claude::ClaudeState::Local(kv.clone()),
+        );
+        let mut credential = CredentialSnapshot {
+            provider: "claude".into(),
+            ..Default::default()
+        };
+        credential
+            .attributes
+            .insert("api_key".into(), "fixture-key".into());
+        credential
+            .attributes
+            .insert("base_url".into(), "https://api.anthropic.com".into());
+        credential
+            .attributes
+            .insert("cloak_mode".into(), "never".into());
+        if option == "attribute" {
+            credential
+                .attributes
+                .insert("rebuild_mid_system_message".into(), " TRUE ".into());
+        }
+        let credential = Arc::new(credential);
+        for operation in ["generate", "count_tokens"] {
+            let request = ExecutionRequest {
+                model:"claude-3-5-sonnet-20241022".into(),
+                original_payload:Bytes::new(),
+                payload:Bytes::from(json!({
+                    "model":"claude-3-5-sonnet-20241022", "max_tokens":10,
+                    "system":["top", {"type":"text","text":"top block","future":true}, {"type":"image","source":{"type":"base64","data":"ignored"}}],
+                    "messages":[
+                        {"role":"user","content":"hello"},
+                        {"role":"assistant","content":"hi"},
+                        {"role":"system","content":["middle", {"type":"text","text":"middle block","future":true}, {"type":"image","source":{"type":"base64","data":"ignored"}}]},
+                        {"role":"system","content":"   "},
+                        {"role":"user","content":"continue"}
+                    ]
+                }).to_string()),
+                source_format:"claude".into(), response_format:"claude".into(), stream:false,
+                operation:operation.into(), method:Method::POST, path:"/v1/messages".into(),
+                headers:HeaderMap::new(), query:vec![], metadata:BTreeMap::new(), proxy_override:None,
+            };
+            let prepared = provider
+                .prepare(
+                    request,
+                    credential.clone(),
+                    context("claude"),
+                    CancellationToken::new(),
+                )
+                .await;
+            if option == "disabled" {
+                let error = prepared.unwrap_err();
+                assert_eq!(error.status, http::StatusCode::BAD_REQUEST);
+                assert!(error.message.contains("mid-conversation system"));
+                continue;
+            }
+            let prepared = prepared.unwrap();
+            let body: Value = serde_json::from_slice(&prepared.request.body).unwrap();
+            let messages = body["messages"].as_array().unwrap();
+            assert_eq!(messages.len(), 3, "{option}/{operation}");
+            assert_eq!(messages[0]["content"], "hello");
+            assert_eq!(messages[1]["content"], "hi");
+            let last = &messages[2]["content"];
+            assert_eq!(
+                last.as_str()
+                    .or_else(|| last.pointer("/0/text").and_then(Value::as_str)),
+                Some("continue")
+            );
+            let system = body["system"].as_array().unwrap();
+            let texts: Vec<_> = system
+                .iter()
+                .map(|part| part["text"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                texts,
+                ["top", "top block", "middle", "middle block"],
+                "{option}/{operation}"
+            );
+            assert_eq!(system[1]["future"], true);
+            assert_eq!(system[3]["future"], true);
+        }
+    }
 }

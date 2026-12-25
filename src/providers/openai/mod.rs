@@ -1,7 +1,7 @@
 // Native named OpenAI-compatible executor, ported from CLIProxyAPI (MIT).
 pub mod compaction;
 mod hooks;
-mod reasoning;
+pub(crate) mod reasoning;
 pub use hooks::translate_request_with_hooks;
 pub(crate) mod media;
 pub(crate) mod streaming;
@@ -17,7 +17,7 @@ use crate::{
     translate::{
         common::{
             payload::{self, PayloadInput},
-            summary, thinking,
+            thinking,
             thinking_pipeline::{self, ThinkingInput},
         },
         openai,
@@ -100,10 +100,21 @@ impl OpenAiCompatProvider {
     }
     pub async fn prepare(
         &self,
+        request: ExecutionRequest,
+        credential: Arc<CredentialSnapshot>,
+        context: Arc<RequestContext>,
+        cancel: CancellationToken,
+    ) -> Result<PreparedExecution, ExecutionError> {
+        self.prepare_with_credentials(request, credential, context, cancel, None)
+            .await
+    }
+    pub(crate) async fn prepare_with_credentials(
+        &self,
         mut request: ExecutionRequest,
         credential: Arc<CredentialSnapshot>,
         context: Arc<RequestContext>,
         cancel: CancellationToken,
+        resolved: Option<(&str, &str)>,
     ) -> Result<PreparedExecution, ExecutionError> {
         cancelled(&cancel)?;
         let count = request.operation.as_ref() == "count_tokens";
@@ -144,17 +155,19 @@ impl OpenAiCompatProvider {
             .get("base_url")
             .map(|s| s.trim())
             .unwrap_or("");
-        if base.is_empty() && !count {
+        if base.is_empty() && !count && resolved.is_none() {
             return Err(failure(
                 StatusCode::UNAUTHORIZED,
                 "missing provider baseURL",
             ));
         }
-        let bearer = credential
-            .attributes
-            .get("api_key")
-            .map(|s| s.trim())
-            .unwrap_or("");
+        let bearer = resolved.map(|(_, bearer)| bearer).unwrap_or_else(|| {
+            credential
+                .attributes
+                .get("api_key")
+                .map(|s| s.trim())
+                .unwrap_or("")
+        });
         let native = self.request_to_format(&request);
         let is_media = matches!(request.operation.as_ref(), "images" | "audio" | "video");
         let suffix = if is_media {
@@ -164,7 +177,9 @@ impl OpenAiCompatProvider {
         } else {
             "/chat/completions".into()
         };
-        let endpoint = if base.is_empty() {
+        let endpoint = if let Some((endpoint, _)) = resolved {
+            endpoint.to_owned()
+        } else if base.is_empty() {
             "http://localhost/chat/completions".into()
         } else {
             format!("{}{suffix}", base.trim_end_matches('/'))
@@ -179,8 +194,20 @@ impl OpenAiCompatProvider {
         } else {
             request.original_payload.clone()
         };
+        let source_changed = request.payload != original;
         let wire_stream = request.stream;
         let compat = resolve_compat(&self.provider, &credential, &self.config, &request);
+        let models = compat
+            .as_ref()
+            .and_then(|c| c.get("models"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let selected = model_options(models, base_model, &context.requested_model);
+        let is_compat = selected.is_some_and(|m| m["is-compat"] == true || m["is_compat"] == true);
+        let supports_cache_key = compat.as_ref().is_some_and(|c| {
+            c["support-prompt-cache-key"] == true || c["support_prompt_cache_key"] == true
+        });
         let parse_once = !is_media
             && source.as_ref() == "openai"
             && native == "openai"
@@ -189,6 +216,23 @@ impl OpenAiCompatProvider {
                 .translation_hooks
                 .as_ref()
                 .is_none_or(|hooks| !hooks.has_request_normalizer());
+        let working_source = if !is_media
+            && !parse_once
+            && (source.as_ref() == "openai-response" || supports_cache_key)
+        {
+            serde_json::from_slice::<Value>(&request.payload).ok()
+        } else {
+            None
+        };
+        let summary_source = if !is_media
+            && !parse_once
+            && working_source.is_none()
+            && (source.as_ref() != native || source_changed)
+        {
+            serde_json::from_slice::<Value>(&request.payload).ok()
+        } else {
+            None
+        };
         let (baseline, parsed) = if parse_once {
             let mut body: Value = serde_json::from_slice(&request.payload)
                 .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
@@ -206,6 +250,7 @@ impl OpenAiCompatProvider {
                 base_model,
                 original.clone(),
                 wire_stream,
+                is_compat,
                 &context,
                 cancel.clone(),
             )
@@ -228,6 +273,7 @@ impl OpenAiCompatProvider {
                         base_model,
                         request.payload.clone(),
                         wire_stream,
+                        is_compat,
                         &context,
                         cancel.clone(),
                     )
@@ -280,12 +326,40 @@ impl OpenAiCompatProvider {
                 };
                 (body, Some(baseline))
             };
-            let summary = summary::extract(baseline.as_ref().unwrap_or(&body), &source, false);
-            let supports_cache_key = compat.as_ref().is_some_and(|c| {
-                c["support-prompt-cache-key"] == true || c["support_prompt_cache_key"] == true
-            });
-            let explicit_cache_key = if parse_once && baseline.is_none() && supports_cache_key {
-                body["prompt_cache_key"].as_str().map(str::to_owned)
+            let info = self.catalogs.lookup_in(base_model, &self.provider);
+            let summary = super::request_summary::request_summary(
+                &body,
+                working_source
+                    .as_ref()
+                    .or(summary_source.as_ref())
+                    .unwrap_or(&body),
+                if source_changed { &original } else { &[] },
+                &source,
+                native,
+                info.as_deref(),
+            );
+            let explicit_cache_key = if supports_cache_key && native == "openai" && !count {
+                working_source
+                    .as_ref()
+                    .or_else(|| parse_once.then_some(&body))
+                    .and_then(|source| source.get("prompt_cache_key"))
+                    .and_then(Value::as_str)
+                    .filter(|key| !key.trim().is_empty())
+                    .map(|key| key.trim().to_owned())
+                    .or_else(|| {
+                        serde_json::from_slice::<Value>(&original)
+                            .ok()?
+                            .get("prompt_cache_key")?
+                            .as_str()
+                            .filter(|key| !key.trim().is_empty())
+                            .map(|key| key.trim().to_owned())
+                    })
+                    .or_else(|| {
+                        body["prompt_cache_key"]
+                            .as_str()
+                            .filter(|key| !key.trim().is_empty())
+                            .map(|key| key.trim().to_owned())
+                    })
             } else {
                 None
             };
@@ -294,8 +368,7 @@ impl OpenAiCompatProvider {
             {
                 body["model"] = json!(base_model);
             }
-            let info = self.catalogs.lookup_in(base_model, &self.provider);
-            thinking_pipeline::apply(
+            thinking_pipeline::apply_with_plugins(
                 &mut body,
                 ThinkingInput {
                     model: &model,
@@ -303,21 +376,16 @@ impl OpenAiCompatProvider {
                     target_format: native,
                     provider: &self.provider,
                     model_info: info.as_deref(),
-                    // Native OpenAI thinking reads the unchanged body when no baseline is needed.
-                    source: baseline.as_ref(),
+                    source: working_source.as_ref(),
                     summary,
                     configuration_updates_changed: false,
                 },
+                context.translation_hooks.as_deref(),
+                cancel.clone(),
             )
+            .await
             .map_err(|e| failure(StatusCode::BAD_REQUEST, e.to_string()))?;
             if native == "openai" && !count {
-                let models = compat
-                    .as_ref()
-                    .and_then(|c| c.get("models"))
-                    .and_then(Value::as_array)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let selected = model_options(models, base_model, &context.requested_model);
                 normalize_max_tokens(
                     &mut body,
                     selected.is_some_and(|m| {
@@ -340,20 +408,8 @@ impl OpenAiCompatProvider {
                     text_only_tool_results(&mut body);
                 }
                 if supports_cache_key {
-                    let explicit = if parse_once {
-                        baseline
-                            .as_ref()
-                            .and_then(|v| v["prompt_cache_key"].as_str())
-                            .or(explicit_cache_key.as_deref())
-                            .map(Cow::Borrowed)
-                    } else {
-                        serde_json::from_slice::<Value>(&original)
-                            .ok()
-                            .and_then(|v| v["prompt_cache_key"].as_str().map(str::to_owned))
-                            .map(Cow::Owned)
-                    };
-                    if let Some(key) = explicit.filter(|s| !s.trim().is_empty()) {
-                        body["prompt_cache_key"] = json!(key.trim());
+                    if let Some(key) = explicit_cache_key {
+                        body["prompt_cache_key"] = json!(key);
                     } else if body["prompt_cache_key"]
                         .as_str()
                         .is_none_or(|s| s.trim().is_empty())
@@ -625,6 +681,15 @@ pub async fn execute_compatible_request(
     credential: Arc<CredentialSnapshot>,
     cancel: CancellationToken,
 ) -> Result<ExecutionResponse, ExecutionError> {
+    execute_request(transport, prepared, credential, cancel, false).await
+}
+pub(crate) async fn execute_request(
+    transport: &Transport,
+    prepared: PreparedExecution,
+    credential: Arc<CredentialSnapshot>,
+    cancel: CancellationToken,
+    kimi: bool,
+) -> Result<ExecutionResponse, ExecutionError> {
     cancelled(&cancel)?;
     let state = match &prepared.state {
         Some(crate::providers::PreparedState::OpenAi(state)) => state.clone(),
@@ -660,6 +725,11 @@ pub async fn execute_compatible_request(
             metadata: BTreeMap::new(),
         });
     }
+    let image_request = if state.media && prepared.operation.as_ref() == "images" {
+        Some(media::image_observation_request(&prepared.request, &cancel).await?)
+    } else {
+        None
+    };
     let attempt = state.context.request_capture.as_ref().and_then(|capture| {
         capture
             .record_api_request(crate::logging::UpstreamRequest {
@@ -686,10 +756,16 @@ pub async fn execute_compatible_request(
         &prepared.request,
         TransportProfile::Standard,
         proxy(&prepared.request, &credential),
-        ConnectionPool::Credential(credential.id.clone()),
+        ConnectionPool::for_credential(&credential),
         Vec::new(),
     );
     let mut response = tokio::select! {biased;_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),response=transport.send_with_dispatch(outbound)=>match response{Ok(r)=>r,Err(e)=>{let mut err=failure(StatusCode::BAD_GATEWAY,e.to_string());err.accepted=e.dispatch==DispatchStatus::MayHaveDispatched;if err.accepted&&let Some(observation)=&prepared.observation{observation.mark_accepted();}return Err(err);}}};
+    prepared.observe_response_headers(&response.headers);
+    if !prepared.stream || state.compaction {
+        if let Some(observation) = &prepared.observation {
+            observation.observe_first_byte();
+        }
+    }
     if let Some(attempt) = &attempt {
         let _ = attempt.response_metadata(response.status.as_u16(), &response.headers);
     }
@@ -706,7 +782,15 @@ pub async fn execute_compatible_request(
         observation.mark_accepted();
     }
     if prepared.stream && !state.compaction {
-        return streaming::response(prepared, state, response, cancel, attempt);
+        return streaming::response_with_policy(
+            prepared,
+            state,
+            response,
+            cancel,
+            attempt,
+            kimi,
+            image_request,
+        );
     }
     if state.media
         && matches!(prepared.operation.as_ref(), "audio" | "video")
@@ -730,9 +814,12 @@ pub async fn execute_compatible_request(
     }
     if let Ok(value) = serde_json::from_slice::<Value>(&raw) {
         if let Some(observation) = &prepared.observation {
+            streaming::observe_response_model(observation, &value);
             let detail = if prepared.operation.as_ref() == "images" {
-                let request = serde_json::from_slice(&prepared.request.body).unwrap_or(Value::Null);
-                crate::usage::parse_openai_image(&value, &request)
+                crate::usage::parse_openai_image(
+                    &value,
+                    image_request.as_ref().unwrap_or(&Value::Null),
+                )
             } else if state.native_format.as_ref() == "openai-response" {
                 crate::usage::parse_codex(&value)
             } else {
@@ -744,7 +831,10 @@ pub async fn execute_compatible_request(
             observation.mark_terminal();
         }
     }
-    let raw = if state.media {
+    let passthrough = kimi
+        && state.native_format.as_ref() == "openai-response"
+        && state.native_format == state.response_format;
+    let raw = if state.media || passthrough {
         raw
     } else {
         hooks::response_before(&state, &prepared, raw, cancel.clone()).await
@@ -820,7 +910,7 @@ pub async fn execute_compatible_request(
             None,
         )?
     };
-    let body = if state.media {
+    let body = if state.media || passthrough {
         body
     } else {
         hooks::response_after(&state, &prepared, body, native_response, cancel).await
@@ -858,7 +948,7 @@ pub(crate) async fn send_raw(
         &request,
         TransportProfile::Standard,
         proxy(&request, &credential),
-        ConnectionPool::Credential(credential.id.clone()),
+        ConnectionPool::for_credential(&credential),
         Vec::new(),
     );
     let response = tokio::select! {_ = cancel.cancelled()=>return Err(failure(StatusCode::REQUEST_TIMEOUT,"request cancelled")),r=transport.send(outbound)=>r.map_err(|e|failure(StatusCode::BAD_GATEWAY,e.to_string()))?};
@@ -982,6 +1072,8 @@ pub(crate) fn failure(status: StatusCode, message: impl Into<String>) -> Executi
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 pub fn upstream_error(
@@ -1040,6 +1132,8 @@ pub fn upstream_error(
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn resolve_compat<'a>(
@@ -1086,7 +1180,7 @@ fn resolve_compat<'a>(
             credential
                 .attributes
                 .get("source")
-                .is_some_and(|s| s == "config")
+                .is_some_and(|s| s == "config" || s.starts_with("config:"))
                 || credential
                     .attributes
                     .get("auth_source")

@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
@@ -197,12 +197,25 @@ pub fn format_app_entry(entry: &AppEntry<'_>) -> String {
 /// Writable path has priority; otherwise source falls back to auth-dir only if ./logs is not writable.
 pub fn resolve_log_directory(writable_path: Option<&Path>, auth_directory: &Path) -> PathBuf {
     if let Some(path) = writable_path.filter(|path| !path.as_os_str().is_empty()) {
-        return path.join("logs");
+        let mut directory = PathBuf::new();
+        for component in path.join("logs").components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir if directory.file_name().is_some_and(|name| name != "..") => {
+                    directory.pop();
+                }
+                Component::ParentDir if directory.has_root() => {}
+                component => directory.push(component.as_os_str()),
+            }
+        }
+        return directory;
     }
     let logs = PathBuf::from("logs");
     let test = logs.join(format!(".writable-{}", uuid::Uuid::new_v4()));
-    if fs::create_dir_all(&logs)
-        .and_then(|_| OpenOptions::new().create_new(true).write(true).open(&test))
+    if OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&test)
         .is_ok()
     {
         let _ = fs::remove_file(test);
@@ -369,7 +382,7 @@ impl AppLogger {
         enforce_size_limit(
             &state.directory,
             state.max_bytes,
-            state.file.as_ref().map(|_| Path::new("main.log")),
+            state.to_file.then_some(Path::new("main.log")),
         )
     }
 }

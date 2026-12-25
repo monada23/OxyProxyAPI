@@ -3,7 +3,7 @@ use crate::translate::{
     codex,
     common::{
         payload::{self, PayloadInput},
-        summary, thinking,
+        thinking,
         thinking_pipeline::{self, ThinkingInput},
     },
 };
@@ -26,6 +26,15 @@ impl CodexProvider {
             ));
         }
         let original = body.clone();
+        if let Some(crate::providers::PreparedState::Codex(state)) = parent.state.as_ref() {
+            if !state.instruction_turn.allows_control(request, context) {
+                return Err(request_error(
+                    StatusCode::BAD_REQUEST,
+                    "session instructions do not match the active turn",
+                ));
+            }
+        }
+        session_instructions::strip(&mut body, &request.source_format);
         if auth::use_siwc_for_request(credential, &request.headers) {
             crate::translate::common::thinking_fields::collapse_updates(&mut body, true);
         }
@@ -48,6 +57,7 @@ impl CodexProvider {
                 tracked_paths: &[],
             },
         );
+        session_instructions::validate_final(&body, &request.source_format)?;
         body["type"] = json!("response.steer");
         serde_json::to_vec(&body)
             .map(Bytes::from)
@@ -64,10 +74,14 @@ impl CodexProvider {
             return Err(cancelled());
         }
         if request.source_format.as_ref() == "openai-image"
-            && (request.path.ends_with("/images/generations") || request.path.ends_with("/images/edits")) {
+            && (request.path.ends_with("/images/generations")
+                || request.path.ends_with("/images/edits"))
+        {
             return images::prepare(self, request, credential, context, cancel).await;
         }
-        let mut prepared = self.prepare_request(request.clone(), &credential, &context, true)?;
+        let mut prepared = self
+            .prepare_request(request.clone(), &credential, &context, true, cancel.clone())
+            .await?;
         let state = match prepared.state.as_ref() {
             Some(crate::providers::PreparedState::Codex(state)) => state.clone(),
             _ => {
@@ -77,8 +91,12 @@ impl CodexProvider {
                 ));
             }
         };
-        if state.websocket_request.is_some() {
-            let fallback = self.prepare_request(request, &credential, &context, false)?;
+        if state.websocket_request.is_some()
+            && !(state.instruction_turn.managed() && state.instruction_turn.incremental())
+        {
+            let fallback = self
+                .prepare_request(request, &credential, &context, false, cancel)
+                .await?;
             if fallback.upstream_model != prepared.upstream_model
                 || fallback.service_tier != prepared.service_tier
                 || fallback.operation != prepared.operation
@@ -102,23 +120,118 @@ impl CodexProvider {
                     http_request: fallback.request,
                     http_uncompressed_request: fallback_state.http_uncompressed_request.clone(),
                     websocket_request: state.websocket_request.clone(),
-                    http_payload: fallback.translated_payload,
+                    http_payload: fallback_state.http_payload.clone(),
                     session_runtime: None,
+                    context: state.context.clone(),
+                    instruction_turn: state.instruction_turn.clone(),
+                    reasoning_scope: state.reasoning_scope.clone(),
+                    model_level_cooling: state.model_level_cooling,
+                    bootstrap_buffering: state.bootstrap_buffering,
+                    bootstrap_timeout: state.bootstrap_timeout,
+                    visible_commentary: state.visible_commentary,
+                    compaction: state.compaction,
+                    compaction_stream: state.compaction_stream,
                 },
             )));
         }
         Ok(prepared)
     }
-    fn prepare_request(
+    async fn prepare_request(
         &self,
-        request: ExecutionRequest,
+        mut request: ExecutionRequest,
         credential: &CredentialSnapshot,
         context: &RequestContext,
         allow_websocket: bool,
+        cancel: CancellationToken,
     ) -> Result<PreparedExecution, ExecutionError> {
+        let base_model = thinking::parse_suffix(&request.model)
+            .model
+            .trim()
+            .to_owned();
+        let base = base_model.as_str();
+        let source_format = request.source_format.clone();
+        let source = source_format.as_ref();
+        let count = request.operation.as_ref() == "count_tokens";
+        let compact = request.path.ends_with("/responses/compact")
+            || request.metadata.get("alt").and_then(Value::as_str) == Some("responses/compact");
+        if compact && request.stream {
+            return Err(request_error(
+                StatusCode::BAD_REQUEST,
+                "streaming not supported for /responses/compact",
+            ));
+        }
+        let model_info = self.catalogs.lookup(base);
+        let is_compat = selected_model_is_compat(
+            &self.config,
+            credential,
+            base,
+            &context.requested_model,
+            model_info.as_deref(),
+        );
+        let compaction_stream = request.stream;
+        {
+            let preserve_foreign = source != codex::OPENAI_RESPONSE || !is_compat || compact;
+            request.payload =
+                crate::providers::openai::compaction::expand(&request.payload, preserve_foreign)?;
+            if !request.original_payload.is_empty() {
+                request.original_payload = crate::providers::openai::compaction::expand(
+                    &request.original_payload,
+                    preserve_foreign,
+                )?;
+            }
+        }
+        let compaction = !count
+            && !compact
+            && is_compat
+            && source == codex::OPENAI_RESPONSE
+            && (crate::providers::openai::compaction::triggered(&request.payload)
+                || crate::providers::openai::compaction::triggered(&request.original_payload));
+        if compaction {
+            let source_payload =
+                if !crate::providers::openai::compaction::triggered(&request.payload)
+                    && crate::providers::openai::compaction::triggered(&request.original_payload)
+                {
+                    &request.original_payload
+                } else {
+                    &request.payload
+                };
+            let source_body: Value = serde_json::from_slice(source_payload)
+                .map_err(|e| request_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+            if source_body.get("input").is_none_or(|input| {
+                input.as_str().is_none_or(|text| text.trim().is_empty())
+                    && input.as_array().is_none_or(|items| {
+                        items.iter().all(|item| {
+                            matches!(
+                                item["type"].as_str(),
+                                Some(
+                                    "compaction_trigger"
+                                        | "configuration_update"
+                                        | "additional_tools"
+                                )
+                            )
+                        })
+                    })
+            }) {
+                return Err(request_error(
+                    StatusCode::BAD_REQUEST,
+                    "local summary compaction requires non-empty conversation input",
+                ));
+            }
+            if source_body
+                .get("previous_response_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.trim().is_empty())
+            {
+                return Err(request_error(
+                    StatusCode::BAD_REQUEST,
+                    "local summary compaction requires full conversation input without previous_response_id",
+                ));
+            }
+            request.payload = crate::providers::openai::compaction::summary(source_payload)?;
+            request.original_payload = Bytes::new();
+            request.stream = false;
+        }
         let suffix = thinking::parse_suffix(&request.model);
-        let base = suffix.model.trim();
-        let source = request.source_format.as_ref();
         let original = if request.original_payload.is_empty() {
             request.payload.clone()
         } else {
@@ -136,49 +249,52 @@ impl CodexProvider {
                 "request must be a JSON object",
             ));
         }
-        let translated = if source == codex::CODEX {
-            crate::translate::TranslatedRequest {
-                body: request.payload.clone(),
-                configuration_updates_changed: false,
-            }
-        } else {
-            codex::translate_request(
-                source,
-                base,
-                request.payload.clone(),
-                request.stream,
-                &context,
-                self.catalogs.lookup(base).as_deref(),
-            )?
-        };
+        if !count
+            && source_value
+                .get("previous_response_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.trim().starts_with("cmp_ag_compact_"))
+        {
+            return Err(request_error(
+                StatusCode::BAD_REQUEST,
+                "synthetic compaction IDs cannot be used as previous_response_id",
+            ));
+        }
+        let visible_commentary =
+            self.config.pointer("/client/claude/show-codex-commentary") == Some(&Value::Bool(true));
+        let translated = hooks::request_with_options(
+            source,
+            base,
+            request.payload.clone(),
+            request.stream,
+            context,
+            model_info.as_deref(),
+            is_compat,
+            visible_commentary,
+            &cancel,
+        )
+        .await?;
         let mut body: Value = serde_json::from_slice(&translated.body)
             .map_err(|e| request_error(StatusCode::BAD_REQUEST, e.to_string()))?;
         let original_translated = if original == request.payload {
             translated.body.clone()
-        } else if source == codex::CODEX {
-            original.clone()
         } else {
-            codex::translate_request(
+            hooks::request_with_options(
                 source,
                 base,
                 original.clone(),
                 request.stream,
-                &context,
-                self.catalogs.lookup(base).as_deref(),
-            )?
+                context,
+                model_info.as_deref(),
+                is_compat,
+                visible_commentary,
+                &cancel,
+            )
+            .await?
             .body
         };
         let original_value: Value = serde_json::from_slice(&original_translated)
             .map_err(|e| request_error(StatusCode::BAD_REQUEST, e.to_string()))?;
-        let count = request.operation.as_ref() == "count_tokens";
-        let compact = request.path.ends_with("/responses/compact")
-            || request.metadata.get("alt").and_then(Value::as_str) == Some("responses/compact");
-        if compact && request.stream {
-            return Err(request_error(
-                StatusCode::BAD_REQUEST,
-                "streaming not supported for /responses/compact",
-            ));
-        }
         let siwc = !count && auth::use_siwc_for_request(credential, &request.headers);
         let token = auth::active_token(credential, siwc);
         if !count {
@@ -202,6 +318,18 @@ impl CodexProvider {
         }
         body["model"] = json!(base);
         let model_info = self.catalogs.lookup(base);
+        let summary = crate::providers::request_summary::request_summary(
+            &body,
+            &source_value,
+            if original == request.payload {
+                &[]
+            } else {
+                &original
+            },
+            source,
+            codex::CODEX,
+            model_info.as_deref(),
+        );
         thinking_pipeline::apply(
             &mut body,
             ThinkingInput {
@@ -211,7 +339,7 @@ impl CodexProvider {
                 provider: "codex",
                 model_info: model_info.as_deref(),
                 source: Some(&source_value),
-                summary: summary::extract(&source_value, source, false),
+                summary,
                 configuration_updates_changed: translated.configuration_updates_changed,
             },
         )
@@ -221,6 +349,7 @@ impl CodexProvider {
                 || request.metadata.get("downstream_websocket") == Some(&Value::Bool(true)))
             && auth::websockets_enabled(credential)
             && !compact
+            && !compaction
             && !count;
         if !websocket || count {
             body.as_object_mut().unwrap().remove("previous_response_id");
@@ -322,7 +451,7 @@ impl CodexProvider {
         }
         auth::custom_headers(&mut headers, &credential, Some(&request.headers))?;
         if !count && !compact {
-            normalize_web_search_history(&mut body);
+            normalize_web_search_history(&mut body, &headers);
             if !siwc
                 && self
                     .config
@@ -335,8 +464,39 @@ impl CodexProvider {
                 strip_image_complexity(&mut body);
             }
             normalize_parallel(&mut body, &headers);
-            normalize_tool_schemas(&mut body);
         }
+        if !count {
+            tool_schema::normalize(&mut body);
+        }
+        let reasoning_scope = self
+            .reasoning
+            .restore(
+                &mut body,
+                &request,
+                credential,
+                context,
+                count || compact || compaction,
+                &cancel,
+            )
+            .await?;
+        crate::providers::openai::reasoning::sanitize_codex(
+            &mut body,
+            base,
+            &context.requested_model,
+            base_url,
+            is_compat,
+        );
+        let mut instruction_turn = self
+            .session_instructions
+            .prepare(
+                &mut body,
+                &request,
+                context,
+                count || compact || compaction,
+                &cancel,
+            )
+            .await?;
+        sanitize_input_ids(&mut body);
         payload::apply(
             &mut body,
             PayloadInput {
@@ -356,7 +516,8 @@ impl CodexProvider {
                 tracked_paths: &[],
             },
         );
-        sanitize_input_ids(&mut body);
+        instruction_turn.check_final(&body)?;
+        session_instructions::validate_final(&body, source)?;
         let upstream_model = body
             .get("model")
             .and_then(Value::as_str)
@@ -491,6 +652,9 @@ impl CodexProvider {
             &self.catalogs,
             !siwc && !auth::is_api_key(&credential),
         )?;
+        if !websocket {
+            body.as_object_mut().unwrap().remove("previous_response_id");
+        }
         let http_payload = Bytes::from(
             serde_json::to_vec(&body)
                 .map_err(|e| request_error(StatusCode::BAD_REQUEST, e.to_string()))?,
@@ -542,6 +706,17 @@ impl CodexProvider {
         ))
         .map_err(|e| request_error(StatusCode::BAD_REQUEST, e.to_string()))?;
         let mut metadata = request.metadata;
+        let effort = body
+            .get("input")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .rev()
+            .filter(|item| item["type"] == "configuration_update")
+            .find_map(|item| item.pointer("/reasoning/effort").and_then(Value::as_str))
+            .or_else(|| body.pointer("/reasoning/effort").and_then(Value::as_str))
+            .unwrap_or("");
+        metadata.insert("reasoning_effort".into(), json!(effort));
         if websocket {
             metadata.insert("downstream_websocket".into(), json!(true));
         }
@@ -611,6 +786,41 @@ impl CodexProvider {
                 websocket_request,
                 http_payload,
                 session_runtime: None,
+                context: Arc::new(context.clone()),
+                instruction_turn,
+                reasoning_scope,
+                compaction,
+                compaction_stream,
+                visible_commentary: self.config.pointer("/client/claude/show-codex-commentary")
+                    == Some(&Value::Bool(true)),
+                model_level_cooling: self
+                    .config
+                    .pointer("/upstream/codex/model-level-cooling")
+                    .or_else(|| self.config.pointer("/codex/model-level-cooling"))
+                    == Some(&Value::Bool(true)),
+                bootstrap_buffering: self
+                    .config
+                    .pointer("/upstream/codex/stream-bootstrap-buffering")
+                    .or_else(|| self.config.pointer("/codex/stream-bootstrap-buffering"))
+                    == Some(&Value::Bool(true)),
+                bootstrap_timeout: self
+                    .config
+                    .pointer("/upstream/codex/stream-bootstrap-timeout")
+                    .or_else(|| self.config.pointer("/codex/stream-bootstrap-timeout"))
+                    .and_then(Value::as_str)
+                    .and_then(|raw| {
+                        crate::runtime::cli::parse_duration(raw.trim())
+                            .filter(|nanos| *nanos >= 0)
+                            .map(|nanos| Duration::from_nanos(nanos as u64))
+                            .or_else(|| {
+                                raw.trim()
+                                    .parse::<u64>()
+                                    .ok()
+                                    .filter(|secs| *secs <= i64::MAX as u64 / 1_000_000_000)
+                                    .map(Duration::from_secs)
+                            })
+                    })
+                    .unwrap_or_default(),
             },
         )));
         Ok(PreparedExecution {
@@ -763,26 +973,7 @@ fn strip_image_complexity(body: &mut Value) {
         }
     }
 }
-fn normalize_tool_schemas(body: &mut Value) {
-    if let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) {
-        for tool in tools {
-            if tool.get("type").and_then(Value::as_str) == Some("function") {
-                if tool.get("parameters").is_none_or(Value::is_null) {
-                    tool["parameters"] = json!({"type":"object","properties":{}})
-                }
-                if let Some(p) = tool.get_mut("parameters").filter(|p| p.is_object()) {
-                    if p.get("type").is_none() {
-                        p["type"] = json!("object")
-                    }
-                    if p.get("properties").is_none() {
-                        p["properties"] = json!({})
-                    }
-                }
-            }
-        }
-    }
-}
-fn normalize_web_search_history(body: &mut Value) {
+fn normalize_web_search_history(body: &mut Value, headers: &HeaderMap) {
     let has = body
         .get("input")
         .and_then(Value::as_array)
@@ -802,6 +993,15 @@ fn normalize_web_search_history(body: &mut Value) {
             })
         });
     if has && !declared {
+        if lite(body, headers) {
+            if let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) {
+                input.retain(|item| {
+                    item.get("type").and_then(Value::as_str).map(str::trim)
+                        != Some("web_search_call")
+                });
+            }
+            return;
+        }
         if !body.get("tools").is_some_and(Value::is_array) {
             body["tools"] = json!([])
         }
@@ -893,4 +1093,65 @@ fn validate_images(
         ));
     }
     Ok(())
+}
+
+fn selected_model_is_compat(
+    config: &Value,
+    credential: &CredentialSnapshot,
+    model: &str,
+    requested: &str,
+    resolved: Option<&crate::registry::ModelInfo>,
+) -> bool {
+    if let Some(flag) = resolved
+        .and_then(|model| {
+            model
+                .metadata
+                .get("is-compat")
+                .or_else(|| model.metadata.get("is_compat"))
+        })
+        .and_then(Value::as_bool)
+    {
+        return flag;
+    }
+    let key = credential
+        .attributes
+        .get("api_key")
+        .map_or("", String::as_str);
+    let base = credential
+        .attributes
+        .get("base_url")
+        .map_or("", String::as_str);
+    let Some(entries) = config.get("codex-api-key").and_then(Value::as_array) else {
+        return false;
+    };
+    let entry = entries.iter().find(|entry| {
+        entry
+            .get("api-key")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            == key.trim()
+            && entry
+                .get("base-url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                == base.trim()
+    });
+    entry
+        .and_then(|entry| entry.get("models"))
+        .and_then(Value::as_array)
+        .and_then(|models| {
+            models.iter().find(|entry| {
+                ["name", "alias"].iter().any(|key| {
+                    entry.get(*key).and_then(Value::as_str).is_some_and(|name| {
+                        name.trim().eq_ignore_ascii_case(model)
+                            || name.trim().eq_ignore_ascii_case(requested)
+                    })
+                })
+            })
+        })
+        .is_some_and(|entry| {
+            entry.get("is-compat").or_else(|| entry.get("is_compat")) == Some(&Value::Bool(true))
+        })
 }

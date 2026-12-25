@@ -79,7 +79,10 @@ async fn v0_auth_file_multipart_upload_persists_and_publishes_credential() {
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
     assert!(!response.headers()["x-cpa-server-id"].is_empty());
     let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), source[0]["body"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        source[0]["body"]
+    );
     assert_eq!(
         std::fs::read(auth_dir.join("fixture.json")).unwrap(),
         credential_json.as_bytes()
@@ -90,8 +93,18 @@ async fn v0_auth_file_multipart_upload_persists_and_publishes_credential() {
     assert_eq!(published.provider.as_ref(), "codex");
     assert_eq!(published.label.as_ref(), "fixture@example.invalid");
     assert!(!published.disabled);
-    assert_eq!(published.models.as_ref(), [Arc::<str>::from("fixture-model")]);
-    assert_eq!(published.metadata["access_token"], credential["access_token"]);
+    let mut expected: Vec<_> = app
+        .catalogs
+        .models("codex-pro")
+        .iter()
+        .map(|model| model.id.clone())
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(published.models.as_ref(), expected.as_slice());
+    assert_eq!(
+        published.metadata["access_token"],
+        credential["access_token"]
+    );
     assert_eq!(published.metadata["unknown"], credential["unknown"]);
     app.shutdown().await.unwrap();
 }

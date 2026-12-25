@@ -1,5 +1,4 @@
 use super::{Invocation, PluginError};
-use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
@@ -45,19 +44,28 @@ impl CallbackScope {
         *bound = Some(context);
         Ok(())
     }
+    pub(super) fn bind_http_proxy(&self, proxy: Arc<str>) -> Result<(), PluginError> {
+        *self
+            .0
+            .invocation
+            .http_proxy
+            .lock()
+            .map_err(|_| PluginError::Call("callback context poisoned".into()))? = Some(proxy);
+        Ok(())
+    }
     pub(super) fn belongs_to(&self, registry: &Arc<CallbackRegistry>) -> bool {
         self.0.registry.ptr_eq(&Arc::downgrade(registry))
     }
 }
 impl Drop for ScopeInner {
     fn drop(&mut self) {
-        self.invocation.cancel();
-        self.watcher.abort();
         if let Some(registry) = self.registry.upgrade() {
             if let Ok(mut entries) = registry.entries.lock() {
                 entries.remove(&self.id);
             }
         }
+        self.invocation.close();
+        self.watcher.abort();
     }
 }
 impl CallbackRegistry {
@@ -68,7 +76,12 @@ impl CallbackRegistry {
         let id = Uuid::new_v4().to_string();
         let invocation = Arc::new(Invocation {
             cancellation: cancellation.child_token(),
-            ..Invocation::default()
+            parent: cancellation,
+            changed: Default::default(),
+            closed: Default::default(),
+            stream_lifetime: Default::default(),
+            request_context: Default::default(),
+            http_proxy: Default::default(),
         });
         self.entries
             .lock()
@@ -77,7 +90,7 @@ impl CallbackRegistry {
         let watched = invocation.clone();
         let watcher = tokio::spawn(async move {
             watched.cancellation.cancelled().await;
-            watched.cancel();
+            watched.wake();
         });
         Ok(CallbackScope(Arc::new(ScopeInner {
             id,
@@ -86,37 +99,42 @@ impl CallbackRegistry {
             watcher: watcher.abort_handle(),
         })))
     }
-    pub fn resolve(&self, body: &[u8]) -> Result<Option<(String, Arc<Invocation>)>, String> {
-        let request: Value = serde_json::from_slice(body).map_err(|e| e.to_string())?;
-        let id = request
-            .get("host_callback_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let entries = self
+    pub fn lookup(&self, id: &str) -> Result<Option<Arc<Invocation>>, String> {
+        Ok(self
             .entries
             .lock()
-            .map_err(|_| "callback registry poisoned")?;
-        if !id.is_empty() {
-            return Ok(entries.get(id).map(|entry| (id.to_owned(), entry.clone())));
-        }
-        // Legacy native clients omitted the context identity. Never bind one to
-        // an arbitrary request when several native invocations are in flight.
-        if entries.len() == 1 {
-            Ok(entries
-                .iter()
-                .next()
-                .map(|(id, entry)| (id.clone(), entry.clone())))
-        } else {
-            Ok(None)
-        }
+            .map_err(|_| "callback registry poisoned")?
+            .get(id)
+            .cloned())
     }
+
     pub fn close(&self) {
         if let Ok(mut entries) = self.entries.lock() {
-            for entry in entries.values() {
-                entry.cancellation.cancel();
-                entry.cancel();
+            for (_, entry) in entries.drain() {
+                entry.close();
             }
-            entries.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::ContextDone;
+
+    #[tokio::test]
+    async fn resolved_callback_wait_distinguishes_close_from_cancellation() {
+        let registry = Arc::new(CallbackRegistry::default());
+        for (cancel_parent, reason) in [(false, ContextDone::Closed), (true, ContextDone::Canceled)]
+        {
+            let parent = CancellationToken::new();
+            let scope = registry.open(parent.clone()).unwrap();
+            let resolved = registry.lookup(scope.id()).unwrap().unwrap();
+            if cancel_parent {
+                parent.cancel();
+            }
+            drop(scope);
+            assert_eq!(resolved.wait(None), Some(reason));
         }
     }
 }

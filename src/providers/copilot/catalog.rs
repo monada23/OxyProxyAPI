@@ -57,6 +57,8 @@ pub struct Catalog {
     pub account_plan: String,
     #[serde(default)]
     pub auto_expires_at: i64,
+    #[serde(default)]
+    pub aliases: BTreeMap<String, Vec<String>>,
 }
 impl Catalog {
     pub fn parse(raw: &Value, now: i64) -> Result<Self, ExecutionError> {
@@ -76,6 +78,7 @@ impl Catalog {
             tiers: Vec::new(),
             account_plan: String::new(),
             auto_expires_at: 0,
+            aliases: BTreeMap::new(),
         })
     }
     pub fn active(&self, now: i64) -> bool {

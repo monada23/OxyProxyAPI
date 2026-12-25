@@ -1,26 +1,73 @@
 use super::client::{config_value, flatten_provider_keys};
+use super::i18n::Locale;
 use super::*;
 use crossterm::event::KeyEvent;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
-const FIELDS: &[(&str, &str)] = &[
-    ("port", "readonly"),
-    ("host", "readonly"),
-    ("debug", "bool"),
-    ("proxy-url", "string"),
-    ("request-retry", "int"),
-    ("max-retry-interval", "int"),
-    ("force-model-prefix", "string"),
-    ("logging-to-file", "bool"),
-    ("logs-max-total-size-mb", "int"),
-    ("error-logs-max-files", "int"),
-    ("usage-statistics-enabled", "bool"),
-    ("request-log", "bool"),
-    ("quota-exceeded/switch-project", "bool"),
-    ("quota-exceeded/switch-preview-model", "bool"),
-    ("routing/strategy", "string"),
-    ("ws-auth", "bool"),
+// CPA keeps field labels in English; section headings use the active dictionary.
+const FIELDS: &[(&str, &str, &str, &str)] = &[
+    ("port", "readonly", "Port", "section_server"),
+    ("host", "readonly", "Host", "section_server"),
+    ("debug", "bool", "Debug", "section_server"),
+    ("proxy-url", "string", "Proxy URL", "section_server"),
+    ("request-retry", "int", "Request Retry", "section_server"),
+    (
+        "max-retry-interval",
+        "int",
+        "Max Retry Interval (s)",
+        "section_server",
+    ),
+    (
+        "force-model-prefix",
+        "string",
+        "Force Model Prefix",
+        "section_server",
+    ),
+    (
+        "logging-to-file",
+        "bool",
+        "Logging to File",
+        "section_logging",
+    ),
+    (
+        "logs-max-total-size-mb",
+        "int",
+        "Logs Max Total Size (MB)",
+        "section_logging",
+    ),
+    (
+        "error-logs-max-files",
+        "int",
+        "Error Logs Max Files",
+        "section_logging",
+    ),
+    (
+        "usage-statistics-enabled",
+        "bool",
+        "Usage Stats Enabled",
+        "section_logging",
+    ),
+    ("request-log", "bool", "Request Log", "section_logging"),
+    (
+        "quota-exceeded/switch-project",
+        "bool",
+        "Switch Project on Quota",
+        "section_quota",
+    ),
+    (
+        "quota-exceeded/switch-preview-model",
+        "bool",
+        "Switch Preview Model",
+        "section_quota",
+    ),
+    (
+        "routing/strategy",
+        "string",
+        "Routing Strategy",
+        "section_routing",
+    ),
+    ("ws-auth", "bool", "WebSocket Auth", "section_websocket"),
 ];
 const PROVIDERS: &[&str] = &[
     "claude",
@@ -48,8 +95,8 @@ pub(super) enum Update {
     Loaded(usize, Value, Vec<Value>, Vec<String>, Value, bool),
     Authenticated,
     Changed,
-    Message(String),
-    Started(Value, u64),
+    Message(&'static str),
+    Started(Value, String, u64),
     Polled(Value, u64),
 }
 impl Action {
@@ -161,7 +208,7 @@ impl Action {
                 if data["url"].as_str().is_none_or(str::is_empty) {
                     return Err(RuntimeError::Storage("no OAuth URL returned".into()));
                 }
-                Ok(Update::Started(data, generation))
+                Ok(Update::Started(data, provider, generation))
             }
             Self::Poll(state, generation) => Ok(Update::Polled(
                 serde_json::from_str(
@@ -171,7 +218,7 @@ impl Action {
             )),
             Self::Cancel(state) => {
                 execute_command(&client, &format!("oauth-cancel {state}")).await?;
-                Ok(Update::Message("OAuth session cancelled".into()))
+                Ok(Update::Message(""))
             }
             Self::Callback(provider, state, redirect_url) => {
                 client
@@ -184,9 +231,7 @@ impl Action {
                         ),
                     )
                     .await?;
-                Ok(Update::Message(
-                    "Callback submitted; waiting for authorization".into(),
-                ))
+                Ok(Update::Message("oauth_submit_ok"))
             }
         }
     }
@@ -223,6 +268,7 @@ struct OAuth {
 }
 pub(super) struct Ui {
     pub tab: usize,
+    locale: Locale,
     cursors: [usize; 6],
     pub scroll: u16,
     pub status: String,
@@ -236,6 +282,7 @@ pub(super) struct Ui {
     expanded: Option<usize>,
     authenticated: bool,
     pub logs_enabled: bool,
+    connecting: bool,
     standalone: bool,
     logs: Vec<String>,
     pub log_after: i64,
@@ -248,6 +295,7 @@ impl Ui {
     pub fn new(standalone: bool, password: &str) -> Self {
         Self {
             tab: 0,
+            locale: Locale::default(),
             cursors: [0; 6],
             scroll: 0,
             status: String::new(),
@@ -263,6 +311,7 @@ impl Ui {
             confirm: None,
             expanded: None,
             authenticated: standalone,
+            connecting: false,
             logs_enabled: true,
             standalone,
             logs: Vec::new(),
@@ -273,63 +322,205 @@ impl Ui {
             generation: 0,
         }
     }
-    pub fn hint(&self) -> &'static str {
-        if matches!(
-            self.input.as_ref().map(|v| &v.target),
-            Some(Target::Password)
-        ) {
-            return "Management password | Enter connect | Ctrl-C quit";
-        }
-        if self.input.is_some() {
-            return "Enter save | Esc cancel";
-        }
-        if self.confirm.is_some() {
-            return "Delete selected entry? y / n";
-        }
-        match self.tab {
-            1 => "j/k select | Enter/Space edit or toggle | r refresh | Tab switch | q quit",
-            2 => {
-                "j/k select | Enter details | e enable/disable | 1 prefix | 2 proxy | 3 priority | R refresh token | d delete"
-            }
-            3 => "j/k select | a add | e edit | d delete | c copy | r refresh",
-            4 => "j/k select | Enter login | c enter callback | Esc cancel session",
-            5 => "a auto-scroll | c clear | 1 all | 2 info | 3 warn | 4 error | Ctrl-C quit",
-            _ => "r refresh | Tab switch | q quit",
+    pub fn tabs(&self) -> [&'static str; 6] {
+        self.locale.tabs()
+    }
+
+    pub fn footer(&self) -> String {
+        if !self.authenticated {
+            self.locale.text("auth_gate_enter").into()
+        } else {
+            format!(
+                "{} | {}",
+                self.locale.text("status_left"),
+                self.locale.text("status_right")
+            )
         }
     }
+
+    pub fn hint(&self) -> String {
+        let key = match self.input.as_ref().map(|input| &input.target) {
+            Some(Target::Password) => "auth_gate_enter",
+            Some(Target::Callback) => {
+                return format!(
+                    "{} • {}",
+                    self.locale.text("enter_submit"),
+                    self.locale.text("esc_cancel")
+                );
+            }
+            Some(Target::Key(None, _)) => "enter_add",
+            Some(_) => "enter_save_esc",
+            None => match self.tab {
+                1 => "config_help1",
+                2 => "auth_help1",
+                3 => "keys_help",
+                4 => "oauth_help",
+                5 => "logs_help",
+                _ => "dashboard_help",
+            },
+        };
+        self.locale.text(key).into()
+    }
+
     pub fn content(&self) -> String {
+        let locale = self.locale;
         if let Some(input) = &self.input {
+            let (title, prompt) = match &input.target {
+                Target::Password => (
+                    locale.text("auth_gate_title"),
+                    locale.text("auth_gate_password"),
+                ),
+                Target::Config(index) => (locale.text("config_title"), FIELDS[*index].2),
+                Target::Key(None, _) => (locale.text("keys_title"), locale.text("new_key_prompt")),
+                Target::Key(Some(_), _) => {
+                    (locale.text("keys_title"), locale.text("edit_key_prompt"))
+                }
+                Target::Field(_, field) => (
+                    locale.text("auth_title"),
+                    match *field {
+                        "prefix" => "Prefix",
+                        "proxy_url" => "Proxy URL",
+                        _ => "Priority",
+                    },
+                ),
+                Target::Callback => (
+                    locale.text("oauth_title"),
+                    locale.text("oauth_callback_url"),
+                ),
+                Target::Command => ("CLIProxyAPI", ":"),
+            };
+            let mut out = format!("{title}\n{}\n\n", self.hint());
+            if matches!(input.target, Target::Password) {
+                let _ = writeln!(out, "{}\n", locale.text("auth_gate_help"));
+                if self.connecting {
+                    let _ = writeln!(out, "{}\n", locale.text("auth_gate_connecting"));
+                }
+            }
+            if let Some(oauth) = self
+                .oauth
+                .as_ref()
+                .filter(|_| matches!(input.target, Target::Callback))
+            {
+                let _ = writeln!(
+                    out,
+                    "{}\n{}\n{}\n",
+                    locale.text("oauth_auth_url"),
+                    oauth.url,
+                    locale.text("oauth_remote_hint")
+                );
+            }
             let value = if matches!(input.target, Target::Password) {
                 "*".repeat(input.text.chars().count())
             } else {
                 input.text.clone()
             };
-            return format!("{}\n\n{value}", self.hint());
+            let separator = if matches!(
+                input.target,
+                Target::Key(_, _) | Target::Callback | Target::Command
+            ) {
+                ""
+            } else {
+                ": "
+            };
+            let _ = write!(out, "{prompt}{separator}{value}");
+            return out;
         }
-        let mut out = String::new();
+        let mut out = format!(
+            "{}\n{}\n\n",
+            locale.text(match self.tab {
+                1 => "config_title",
+                2 => "auth_title",
+                3 => "keys_title",
+                4 => "oauth_title",
+                5 => "logs_title",
+                _ => "dashboard_title",
+            }),
+            self.hint()
+        );
+        if let Some(confirm) = &self.confirm {
+            let (key, name) = match confirm {
+                Confirm::Key(_, key) => ("confirm_delete_key", mask_key(key)),
+                Confirm::Credential(name) => ("confirm_delete", name.clone()),
+            };
+            let _ = writeln!(out, "{}\n", locale.text(key).replacen("%s", &name, 1));
+        }
         match self.tab {
             0 => {
                 let active = self.files.iter().filter(|f| f["disabled"] != true).count();
-                let _ = write!(
+                let _ = writeln!(
                     out,
-                    "Connected\nAPI keys: {}\nCredentials: {} ({active} active)\n\n{}",
+                    "{}\n{}: {}\n{}: {} ({active} {})\n\n{}",
+                    locale.text("connected"),
+                    locale.text("mgmt_keys"),
                     self.keys.len(),
+                    locale.text("auth_files_label"),
                     self.files.len(),
-                    serde_json::to_string_pretty(&self.config).unwrap_or_default()
+                    locale.text("active_suffix"),
+                    locale.text("current_config")
+                );
+                for (key, path, default) in [
+                    ("debug_mode", "debug", false),
+                    ("usage_stats", "usage-statistics-enabled", true),
+                    ("log_to_file", "logging-to-file", false),
+                ] {
+                    let enabled = config_value(&self.config, path, self.modern)
+                        .as_bool()
+                        .unwrap_or(default);
+                    let _ = writeln!(
+                        out,
+                        "{}: {}",
+                        locale.text(key),
+                        locale.text(if enabled { "bool_yes" } else { "bool_no" })
+                    );
+                }
+                let _ = writeln!(
+                    out,
+                    "{}: {}",
+                    locale.text("retry_count"),
+                    config_value(&self.config, "request-retry", self.modern)
+                        .as_i64()
+                        .unwrap_or_default()
+                );
+                let proxy = config_value(&self.config, "proxy-url", self.modern);
+                if let Some(proxy) = proxy.as_str().filter(|proxy| !proxy.is_empty()) {
+                    let _ = writeln!(out, "{}: {proxy}", locale.text("proxy_url"));
+                }
+                let strategy = config_value(&self.config, "routing/strategy", self.modern);
+                let _ = writeln!(
+                    out,
+                    "{}: {}",
+                    locale.text("routing_strategy"),
+                    strategy
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("round-robin")
                 );
             }
             1 => {
-                for (index, (path, kind)) in FIELDS.iter().enumerate() {
+                let _ = writeln!(out, "{}\n", locale.text("config_help2"));
+                if self.config.is_null() {
+                    out.push_str(locale.text("no_config"));
+                    return out;
+                }
+                let mut current_section = "";
+                for (index, (path, kind, label, section)) in FIELDS.iter().enumerate() {
+                    if current_section != *section {
+                        current_section = section;
+                        let _ = writeln!(out, "\n── {}", locale.text(section));
+                    }
                     let value = config_value(&self.config, path, self.modern);
-                    let shown = if value.is_null() {
-                        if *kind == "bool" {
-                            "false"
-                        } else if *kind == "int" {
-                            "0"
+                    let shown = if *kind == "bool" {
+                        if value.as_bool().unwrap_or(false) {
+                            "● ON".into()
                         } else {
-                            ""
+                            "○ OFF".into()
                         }
-                        .into()
+                    } else if value.is_null() {
+                        if *kind == "int" || *path == "port" {
+                            "0".into()
+                        } else {
+                            String::new()
+                        }
                     } else if let Some(value) = value.as_str() {
                         value.into()
                     } else {
@@ -337,34 +528,33 @@ impl Ui {
                     };
                     let _ = writeln!(
                         out,
-                        "{} {path}: {shown}{}",
-                        if index == self.cursors[1] { ">" } else { " " },
-                        if *kind == "readonly" {
-                            " (read only)"
-                        } else {
-                            ""
-                        }
+                        "{} {label}: {shown}",
+                        if index == self.cursors[1] { ">" } else { " " }
                     );
                 }
             }
             2 => {
+                let _ = writeln!(out, "{}\n", locale.text("auth_help2"));
+                if self.files.is_empty() {
+                    out.push_str(locale.text("no_auth_files"));
+                }
                 for (index, file) in self.files.iter().enumerate() {
+                    let state = if file["disabled"] == true {
+                        locale.text("status_disabled")
+                    } else if file["requires_sign_in"] == true {
+                        "sign-in required"
+                    } else {
+                        locale.text("status_active")
+                    };
                     let _ = writeln!(
                         out,
-                        "{} {} {} {}",
+                        "{} {} {} {state}",
                         if index == self.cursors[2] { ">" } else { " " },
                         file["name"].as_str().unwrap_or_default(),
                         file["provider"]
                             .as_str()
                             .or_else(|| file["type"].as_str())
-                            .unwrap_or_default(),
-                        if file["disabled"] == true {
-                            "disabled"
-                        } else if file["requires_sign_in"] == true {
-                            "sign-in required"
-                        } else {
-                            "active"
-                        }
+                            .unwrap_or_default()
                     );
                     if self.expanded == Some(index) {
                         let _ = writeln!(
@@ -376,27 +566,79 @@ impl Ui {
                 }
             }
             3 => {
+                let _ = writeln!(out, "{} ({})", locale.text("access_keys"), self.keys.len());
+                if self.keys.is_empty() {
+                    out.push_str(locale.text("no_keys"));
+                }
                 for (index, key) in self.keys.iter().enumerate() {
                     let _ = writeln!(
                         out,
-                        "{} {key}",
-                        if index == self.cursors[3] { ">" } else { " " }
+                        "{} {}",
+                        if index == self.cursors[3] { ">" } else { " " },
+                        mask_key(key)
                     );
                 }
-                let _ = write!(
-                    out,
-                    "\nUpstream credentials (read only)\n{}",
-                    serde_json::to_string_pretty(&self.providers).unwrap_or_default()
-                );
+                for (provider, title) in [
+                    ("gemini", "Gemini API Keys"),
+                    ("interactions", "Interactions API Keys"),
+                    ("claude", "Claude API Keys"),
+                    ("codex", "Codex API Keys"),
+                    ("xai", "xAI API Keys"),
+                    ("vertex", "Vertex API Keys"),
+                    ("openai-compatibility", "OpenAI Compatibility"),
+                ] {
+                    if let Some(entries) = self.providers[provider]
+                        .as_array()
+                        .filter(|entries| !entries.is_empty())
+                    {
+                        let _ = writeln!(out, "\n{title} ({})", entries.len());
+                        for entry in entries {
+                            let _ = writeln!(
+                                out,
+                                "{} {} {}",
+                                entry["name"].as_str().unwrap_or_default(),
+                                mask_key(entry["api-key"].as_str().unwrap_or_default()),
+                                entry["base-url"].as_str().unwrap_or_default()
+                            );
+                        }
+                    }
+                }
             }
             4 => {
                 if let Some(oauth) = &self.oauth {
-                    let _ = write!(
+                    let _ = writeln!(
                         out,
-                        "{}\n{}\nUser code: {}\nWaiting for authorization",
-                        oauth.provider, oauth.url, oauth.user_code
+                        "{}\n{}\n{}",
+                        oauth.provider,
+                        locale.text("oauth_auth_url"),
+                        oauth.url
+                    );
+                    if oauth.device {
+                        if !oauth.user_code.is_empty() {
+                            let _ = writeln!(
+                                out,
+                                "{} {}",
+                                locale.text("oauth_user_code"),
+                                oauth.user_code
+                            );
+                        }
+                        let _ = writeln!(out, "{}", locale.text("oauth_device_hint"));
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "{}\n{}",
+                            locale.text("oauth_remote_hint"),
+                            locale.text("oauth_press_c")
+                        );
+                    }
+                    let _ = writeln!(
+                        out,
+                        "{}\n{}",
+                        locale.text("oauth_waiting"),
+                        locale.text("oauth_press_esc")
                     );
                 } else {
+                    let _ = writeln!(out, "{}\n", locale.text("oauth_select"));
                     for (index, provider) in PROVIDERS.iter().enumerate() {
                         let _ = writeln!(
                             out,
@@ -407,6 +649,22 @@ impl Ui {
                 }
             }
             5 => {
+                let _ = writeln!(
+                    out,
+                    "{}  {}: {}  {}: {}\n",
+                    locale.text(if self.auto_scroll {
+                        "logs_auto_scroll"
+                    } else {
+                        "logs_paused"
+                    }),
+                    locale.text("logs_filter"),
+                    ["ALL", "INFO+", "WARN+", "ERROR+"][usize::from(self.filter)],
+                    locale.text("logs_lines"),
+                    self.logs.len()
+                );
+                if self.logs.is_empty() {
+                    out.push_str(locale.text("logs_waiting"));
+                }
                 for line in &self.logs {
                     let show = match self.filter {
                         1 => !line.contains("[debug]"),
@@ -437,12 +695,20 @@ impl Ui {
         let update = match result {
             Ok(update) => update,
             Err(error) => {
-                self.status = error.to_string();
+                self.connecting = false;
+                self.status = if !self.authenticated {
+                    self.locale
+                        .text("auth_gate_connect_fail")
+                        .replacen("%s", &error.to_string(), 1)
+                } else {
+                    format!("{}{error}", self.locale.text("error_prefix"))
+                };
                 return Vec::new();
             }
         };
         match update {
             Update::Authenticated => {
+                self.connecting = false;
                 self.authenticated = true;
                 self.input = None;
                 return vec![Action::Load(0)];
@@ -470,14 +736,14 @@ impl Ui {
                 if tab == 5 {
                     self.add_logs(&doc);
                 }
-                self.status = "Loaded".into();
+                self.status.clear();
             }
             Update::Changed => {
-                self.status = "Updated".into();
+                self.status = self.locale.text("updated_ok").into();
                 return vec![Action::Load(self.tab)];
             }
-            Update::Message(message) => self.status = message,
-            Update::Started(doc, generation) => {
+            Update::Message(key) => self.status = self.locale.text(key).into(),
+            Update::Started(doc, provider, generation) => {
                 let state = doc["state"].as_str().unwrap_or_default().to_owned();
                 if generation != self.generation {
                     return if state.is_empty() {
@@ -486,7 +752,6 @@ impl Ui {
                         vec![Action::Cancel(state)]
                     };
                 }
-                let provider = PROVIDERS[self.cursors[4]].to_owned();
                 let device = doc["flow"] == "device"
                     || doc["user_code"].as_str().is_some_and(|v| !v.is_empty())
                     || matches!(provider.as_str(), "kimi" | "kimi-ai" | "xai" | "meta");
@@ -525,14 +790,22 @@ impl Ui {
                     "wait" => {}
                     "error" => {
                         self.status = format!(
-                            "OAuth failed: {}",
+                            "{}: {}",
+                            self.locale.text("oauth_failed"),
                             doc["error"].as_str().unwrap_or_default()
                         );
                         self.oauth = None;
                         self.input = None;
                     }
                     _ => {
-                        self.status = "OAuth completed".into();
+                        self.status = self
+                            .locale
+                            .text(if doc["status"] == "ok" {
+                                "oauth_success"
+                            } else {
+                                "oauth_completed"
+                            })
+                            .into();
                         self.oauth = None;
                         self.input = None;
                     }
@@ -544,7 +817,13 @@ impl Ui {
     pub fn add_logs(&mut self, doc: &Value) {
         let lines = doc["lines"]
             .as_array()
-            .map(|lines| lines.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .map(|lines| {
+                lines
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
             .unwrap_or_default();
         self.add_hook_logs(lines);
         self.log_after = self
@@ -560,11 +839,26 @@ impl Ui {
             self.scroll = self.logs.len().saturating_sub(10).min(u16::MAX as usize) as u16;
         }
     }
+    pub fn viewport_scroll(&self, height: u16) -> u16 {
+        if !matches!(self.tab, 1..=3) {
+            return self.scroll;
+        }
+        let content = self.content();
+        let Some(selected) = content.lines().position(|line| line.starts_with("> ")) else {
+            return self.scroll;
+        };
+        let height = usize::from(height.max(1));
+        let scroll = usize::from(self.scroll);
+        scroll
+            .max(selected.saturating_add(1).saturating_sub(height))
+            .min(selected)
+            .min(u16::MAX as usize) as u16
+    }
     pub fn poll(&mut self) -> Option<Action> {
         let oauth = self.oauth.as_mut()?;
         let now = tokio::time::Instant::now();
         if now >= oauth.deadline {
-            self.status = "OAuth timed out".into();
+            self.status = self.locale.text("oauth_timeout").into();
             self.oauth = None;
             self.input = None;
             return None;
@@ -581,7 +875,7 @@ impl Ui {
             oauth.errors += 1;
             oauth.next = tokio::time::Instant::now() + Duration::from_secs(2);
             if oauth.errors >= 5 {
-                self.status = format!("OAuth status failed: {error}");
+                self.status = format!("{}: {error}", self.locale.text("oauth_status_error"));
                 self.oauth = None;
                 self.input = None;
             }
@@ -594,6 +888,25 @@ impl Ui {
     }
     pub fn key(&mut self, key: KeyEvent) -> Result<(bool, Vec<Action>)> {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return Ok((true, Vec::new()));
+        }
+        // App.Update in CPA consumes uppercase L before any focused text input.
+        if key.code == KeyCode::Char('L')
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            self.locale.toggle();
+            return Ok((
+                false,
+                if self.authenticated {
+                    vec![Action::Load(0)]
+                } else {
+                    Vec::new()
+                },
+            ));
+        }
+        if !self.authenticated && key.code == KeyCode::Char('q') {
             return Ok((true, Vec::new()));
         }
         if let Some(input) = &mut self.input {
@@ -623,55 +936,58 @@ impl Ui {
                     let target = input.target.clone();
                     let password = matches!(target, Target::Password);
                     let text = input.text.clone();
-                    let action =
-                        match target {
-                            Target::Password => {
-                                if text.trim().is_empty() {
-                                    return Err(RuntimeError::Invalid(
-                                        "management password required".into(),
-                                    ));
-                                }
-                                Action::Password(text.trim().into())
+                    let action = match target {
+                        Target::Password => {
+                            if text.trim().is_empty() {
+                                return Err(RuntimeError::Invalid(
+                                    self.locale.text("auth_gate_password_required").into(),
+                                ));
                             }
-                            Target::Config(index) => {
-                                let (path, kind) = FIELDS[index];
-                                let value = if kind == "int" {
-                                    json!(text.parse::<i64>().map_err(
-                                        |_| RuntimeError::Invalid("invalid integer".into())
-                                    )?)
-                                } else {
-                                    json!(text)
-                                };
-                                Action::Config(path, value)
+                            if self.connecting {
+                                return Ok((false, Vec::new()));
                             }
-                            Target::Key(index, expected) => {
-                                if text.trim().is_empty() {
-                                    self.input = None;
-                                    return Ok((false, Vec::new()));
-                                }
-                                Action::Key(index, expected, Some(text.trim().into()))
+                            self.connecting = true;
+                            Action::Password(text.trim().into())
+                        }
+                        Target::Config(index) => {
+                            let (path, kind, _, _) = FIELDS[index];
+                            let value = if kind == "int" {
+                                json!(text.parse::<i64>().map_err(|_| RuntimeError::Invalid(
+                                    self.locale.text("invalid_int").into()
+                                ))?)
+                            } else {
+                                json!(text)
+                            };
+                            Action::Config(path, value)
+                        }
+                        Target::Key(index, expected) => {
+                            if text.trim().is_empty() {
+                                self.input = None;
+                                return Ok((false, Vec::new()));
                             }
-                            Target::Field(name, field) => {
-                                let value = if field == "priority" {
-                                    json!(text.parse::<i64>().map_err(
-                                        |_| RuntimeError::Invalid("invalid integer".into())
-                                    )?)
-                                } else {
-                                    json!(text)
-                                };
-                                Action::Fields(name, field, value)
+                            Action::Key(index, expected, Some(text.trim().into()))
+                        }
+                        Target::Field(name, field) => {
+                            let value = if field == "priority" {
+                                json!(text.parse::<i64>().map_err(|_| RuntimeError::Invalid(
+                                    self.locale.text("invalid_int").into()
+                                ))?)
+                            } else {
+                                json!(text)
+                            };
+                            Action::Fields(name, field, value)
+                        }
+                        Target::Callback => {
+                            let Some(oauth) = &self.oauth else {
+                                return Ok((false, Vec::new()));
+                            };
+                            if text.is_empty() {
+                                return Ok((false, Vec::new()));
                             }
-                            Target::Callback => {
-                                let Some(oauth) = &self.oauth else {
-                                    return Ok((false, Vec::new()));
-                                };
-                                if text.is_empty() {
-                                    return Ok((false, Vec::new()));
-                                }
-                                Action::Callback(oauth.provider.clone(), oauth.state.clone(), text)
-                            }
-                            Target::Command => Action::Command(text),
-                        };
+                            Action::Callback(oauth.provider.clone(), oauth.state.clone(), text)
+                        }
+                        Target::Command => Action::Command(text),
+                    };
                     if !password {
                         self.input = None;
                     }
@@ -736,6 +1052,20 @@ impl Ui {
             _ => 0,
         };
         match key.code {
+            KeyCode::PageDown => {
+                self.scroll = self.scroll.saturating_add(10);
+                if len > 0 {
+                    self.cursors[self.tab] = (cursor + 10).min(len - 1);
+                }
+                self.auto_scroll = false;
+            }
+            KeyCode::PageUp => {
+                self.scroll = self.scroll.saturating_sub(10);
+                if len > 0 {
+                    self.cursors[self.tab] = cursor.saturating_sub(10);
+                }
+                self.auto_scroll = false;
+            }
             KeyCode::Down | KeyCode::Char('j') => {
                 if len > 0 {
                     self.cursors[self.tab] = if self.tab == 2 || self.tab == 3 {
@@ -761,7 +1091,7 @@ impl Ui {
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') if self.tab == 1 => {
-                let (path, kind) = FIELDS[cursor];
+                let (path, kind, _, _) = FIELDS[cursor];
                 let value = config_value(&self.config, path, self.modern);
                 if kind == "bool" {
                     return Ok((
@@ -874,12 +1204,18 @@ impl Ui {
             }
             KeyCode::Char('c') if self.tab == 3 => {
                 if let Some(key) = self.keys.get(cursor) {
-                    copy_clipboard(key)?;
-                    self.status = "Copied".into();
+                    self.status = match copy_clipboard(key) {
+                        Ok(()) => self.locale.text("copied").into(),
+                        Err(error) => format!("{}: {error}", self.locale.text("copy_failed")),
+                    };
                 }
             }
             KeyCode::Enter if self.tab == 4 && self.oauth.is_none() => {
                 self.generation += 1;
+                self.status =
+                    self.locale
+                        .text("oauth_initiating")
+                        .replacen("%s", PROVIDERS[cursor], 1);
                 return Ok((
                     false,
                     vec![Action::Start(PROVIDERS[cursor].into(), self.generation)],
@@ -912,6 +1248,19 @@ impl Ui {
             _ => {}
         }
         Ok((false, Vec::new()))
+    }
+}
+fn mask_key(key: &str) -> String {
+    let count = key.chars().count();
+    if count <= 8 {
+        "*".repeat(count)
+    } else {
+        format!(
+            "{}{}{}",
+            key.chars().take(4).collect::<String>(),
+            "*".repeat(count - 8),
+            key.chars().skip(count - 4).collect::<String>()
+        )
     }
 }
 fn copy_clipboard(text: &str) -> Result<()> {
@@ -1010,21 +1359,51 @@ mod tests {
         press(&mut ui, KeyCode::Esc);
         let cancelled = ui.complete(Ok(Update::Started(
             json!({"url":"http://fixture","state":"stale"}),
+            "claude".into(),
             1,
         )));
         assert!(matches!(&cancelled[..],[Action::Cancel(state)]if state=="stale"));
         press(&mut ui, KeyCode::Enter);
+        ui.cursors[4] = PROVIDERS
+            .iter()
+            .position(|provider| *provider != "claude")
+            .unwrap();
         ui.complete(Ok(Update::Started(
             json!({"url":"http://fixture","state":"current","expires_in":10}),
+            "claude".into(),
             3,
         )));
+        assert_eq!(ui.oauth.as_ref().unwrap().provider, "claude");
         tokio::time::advance(Duration::from_secs(2)).await;
         assert!(matches!(ui.poll(),Some(Action::Poll(state,3))if state=="current"));
         for _ in 0..5 {
             ui.poll_failed(3, &RuntimeError::Invalid("fixture".into()));
         }
         assert!(ui.oauth.is_none());
-        assert!(ui.status.contains("OAuth status failed"));
+        assert!(ui.status.contains("Failed to query OAuth status"));
+    }
+    #[test]
+    fn page_navigation_keeps_config_credential_and_key_selection_in_view() {
+        let mut ui = Ui::new(true, "");
+        ui.config = json!({});
+        ui.tab = 1;
+        press(&mut ui, KeyCode::PageDown);
+        assert_eq!(ui.cursors[1], 10);
+        assert!(ui.viewport_scroll(5) > 0);
+        ui.files = (0..30)
+            .map(|index| json!({"name":format!("{index}.json")}))
+            .collect();
+        ui.tab = 2;
+        press(&mut ui, KeyCode::PageDown);
+        assert_eq!(ui.cursors[2], 10);
+        assert!(ui.viewport_scroll(5) > 0);
+        ui.keys = (0..30).map(|index| format!("key-{index}")).collect();
+        ui.tab = 3;
+        press(&mut ui, KeyCode::PageDown);
+        assert_eq!(ui.cursors[3], 10);
+        assert!(ui.viewport_scroll(5) > 0);
+        press(&mut ui, KeyCode::PageUp);
+        assert_eq!(ui.cursors[3], 0);
     }
     #[test]
     fn config_keyboard_toggles_effective_v8_values_and_logs_filters() {
@@ -1041,9 +1420,10 @@ mod tests {
             &json!({"lines":["[debug] d","[info] i","[warn] w","[error] e"],"latest-timestamp":40}),
         );
         press(&mut ui, KeyCode::Char('4'));
-        assert_eq!(ui.content(), "[error] e\n");
+        assert!(ui.content().ends_with("[error] e\n"));
+        assert!(!ui.content().contains("[info] i"));
         press(&mut ui, KeyCode::Char('c'));
-        assert!(ui.content().is_empty());
+        assert!(ui.content().contains("Waiting for log output"));
         assert_eq!(ui.log_after, 40);
     }
     #[tokio::test]
@@ -1057,7 +1437,191 @@ mod tests {
         let mut ui = Ui::new(true, "");
         ui.tab = 5;
         ui.add_hook_logs(hook.drain());
-        assert_eq!(ui.content(), "[error] fixture entry\n");
+        assert!(ui.content().ends_with("[error] fixture entry\n"));
         home.stop().await;
+    }
+
+    #[test]
+    fn locale_switches_at_auth_gate_and_survives_login_refresh_and_navigation() {
+        let mut ui = Ui::new(false, "fixture");
+        assert_eq!(ui.locale, Locale::English);
+        assert!(ui.content().contains("Connect Management API"));
+        assert!(ui.footer().contains("L: lang"));
+        assert!(press(&mut ui, KeyCode::Char('L')).is_empty());
+        assert_eq!(ui.tabs()[0], "仪表盘");
+        assert!(ui.content().contains("连接管理 API"));
+        assert!(ui.footer().contains("L: 语言"));
+        press(&mut ui, KeyCode::Char('l'));
+        assert_eq!(ui.input.as_ref().unwrap().text, "fixturel");
+        assert!(!ui.content().contains("fixture"));
+        assert!(
+            matches!(&press(&mut ui, KeyCode::Enter)[..], [Action::Password(value)] if value == "fixturel")
+        );
+        assert!(ui.content().contains("正在连接"));
+        assert!(press(&mut ui, KeyCode::Enter).is_empty());
+        ui.complete(Ok(Update::Authenticated));
+        ui.complete(Ok(Update::Loaded(
+            0,
+            json!({"logging-to-file":false}),
+            Vec::new(),
+            Vec::new(),
+            Value::Null,
+            false,
+        )));
+        assert_eq!(ui.locale, Locale::Chinese);
+        assert!(!ui.logs_enabled);
+        assert!(ui.content().contains("已连接"));
+        press(&mut ui, KeyCode::Tab);
+        assert_eq!(ui.tab, 1);
+        assert!(ui.content().contains("服务器"));
+        assert!(ui.content().contains("Proxy URL")); // Field labels stay English in CPA.
+        assert!(ui.content().contains("日志与统计"));
+        assert!(ui.content().contains("配额超限处理"));
+        assert!(ui.content().contains("路由"));
+        assert!(matches!(
+            &press(&mut ui, KeyCode::Char('L'))[..],
+            [Action::Load(0)]
+        ));
+        assert_eq!(ui.tab, 1);
+        assert!(ui.content().contains("Logging & Stats"));
+        assert!(
+            Ui::new(false, "")
+                .content()
+                .contains("Connect Management API")
+        );
+        assert_eq!(Ui::new(true, "").locale, Locale::English);
+    }
+
+    #[test]
+    fn uppercase_locale_key_preempts_all_editors_without_changing_their_text() {
+        // Pinned app.go handles L before routing even to focused tab inputs.
+        let mut ui = Ui::new(true, "");
+        for target in [
+            Target::Config(3),
+            Target::Key(None, None),
+            Target::Key(Some(0), Some("old".into())),
+            Target::Field("a.json".into(), "prefix"),
+            Target::Callback,
+            Target::Command,
+        ] {
+            ui.input = Some(Input {
+                target,
+                text: "original".into(),
+            });
+            ui.locale = Locale::English;
+            let (_, actions) = ui
+                .key(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT))
+                .unwrap();
+            assert!(matches!(&actions[..], [Action::Load(0)]));
+            assert_eq!(ui.locale, Locale::Chinese);
+            assert_eq!(ui.input.as_ref().unwrap().text, "original");
+            press(&mut ui, KeyCode::Char('l'));
+            assert_eq!(ui.input.as_ref().unwrap().text, "originall");
+            press(&mut ui, KeyCode::Char('L'));
+            assert_eq!(ui.locale, Locale::English);
+            assert_eq!(ui.input.as_ref().unwrap().text, "originall");
+        }
+    }
+
+    #[test]
+    fn locale_updates_every_cached_tab_and_confirmation_without_losing_selection() {
+        let mut ui = Ui::new(true, "");
+        ui.config = json!({"debug":true});
+        ui.files = vec![json!({"name":"a.json", "disabled":true})];
+        ui.keys = vec!["fixture-secret-value".into()];
+        ui.tab = 2;
+        press(&mut ui, KeyCode::Char('d'));
+        press(&mut ui, KeyCode::Char('L'));
+        assert!(ui.content().contains("删除 a.json? [y/n]"));
+        assert!(ui.content().contains("已停用"));
+        assert!(
+            matches!(&press(&mut ui, KeyCode::Char('y'))[..], [Action::Command(command)] if command == "delete a.json")
+        );
+        ui.tab = 3;
+        press(&mut ui, KeyCode::Char('d'));
+        assert!(
+            ui.content()
+                .contains("确认删除 fixt************alue? [y/n]")
+        );
+        assert!(!ui.content().contains("fixture-secret-value"));
+        press(&mut ui, KeyCode::Char('L'));
+        assert!(ui.content().contains("Delete fixt************alue? [y/n]"));
+        press(&mut ui, KeyCode::Char('n'));
+        for (tab, chinese, english) in [
+            (0, "当前配置", "Current Config"),
+            (1, "日志与统计", "Logging & Stats"),
+            (2, "认证文件", "Auth Files"),
+            (3, "API 密钥", "API Keys"),
+            (4, "选择提供商", "Select a provider"),
+            (5, "等待日志输出", "Waiting for log output"),
+        ] {
+            ui.tab = tab;
+            press(&mut ui, KeyCode::Char('L'));
+            assert!(ui.content().contains(chinese), "tab {tab}");
+            assert!(ui.footer().contains("L: 语言"));
+            press(&mut ui, KeyCode::Char('L'));
+            assert!(ui.content().contains(english), "tab {tab}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn oauth_labels_callback_and_results_use_the_selected_locale() {
+        let mut ui = Ui::new(true, "");
+        ui.tab = 4;
+        press(&mut ui, KeyCode::Char('L'));
+        press(&mut ui, KeyCode::Enter);
+        assert!(ui.status.contains("正在初始化 claude 登录"));
+        ui.complete(Ok(Update::Started(
+            json!({"url":"http://fixture", "state":"state"}),
+            "claude".into(),
+            1,
+        )));
+        assert!(ui.content().contains("授权链接"));
+        assert!(ui.content().contains("回调 URL"));
+        assert!(ui.hint().contains("Enter: 提交"));
+        press(&mut ui, KeyCode::Char('l'));
+        press(&mut ui, KeyCode::Char('L'));
+        assert!(ui.content().contains("Callback URL"));
+        assert_eq!(ui.input.as_ref().unwrap().text, "l");
+        ui.complete(Ok(Update::Message("oauth_submit_ok")));
+        assert!(ui.status.contains("Callback submitted"));
+        ui.complete(Ok(Update::Polled(json!({"status":"ok"}), 1)));
+        assert!(ui.status.contains("Authentication successful"));
+        assert!(ui.oauth.is_none());
+        ui.cursors[4] = 3;
+        press(&mut ui, KeyCode::Enter);
+        ui.complete(Ok(Update::Started(
+            json!({"url":"http://fixture", "state":"device", "user_code":"ABCD", "expires_in":1}),
+            "codex".into(),
+            2,
+        )));
+        press(&mut ui, KeyCode::Char('L'));
+        assert!(ui.content().contains("用户码: ABCD"));
+        assert!(ui.content().contains("设备码登录"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(ui.poll().is_none());
+        assert_eq!(ui.status, "OAuth 流程超时");
+    }
+
+    #[test]
+    fn auth_failures_and_password_validation_use_locale_without_resetting_it() {
+        let mut ui = Ui::new(false, "");
+        press(&mut ui, KeyCode::Char('L'));
+        let error = ui
+            .key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap_err();
+        assert!(error.to_string().contains("请输入密码"));
+        press(&mut ui, KeyCode::Char('x'));
+        press(&mut ui, KeyCode::Enter);
+        ui.complete(Err(RuntimeError::Invalid("fixture".into())));
+        assert!(ui.status.contains("连接失败："));
+        assert!(!ui.connecting);
+        assert_eq!(ui.locale, Locale::Chinese);
+        assert_eq!(ui.input.as_ref().unwrap().text, "x");
+        assert!(
+            ui.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE))
+                .unwrap()
+                .0
+        );
     }
 }

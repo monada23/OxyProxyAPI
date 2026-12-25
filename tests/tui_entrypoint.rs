@@ -1,8 +1,8 @@
 #[cfg(unix)]
 #[test]
-fn child_tui_restores_pty_after_remote_quit_and_standalone_cancel() {
+fn child_tui_switches_locale_and_restores_pty_after_remote_quit_and_standalone_cancel() {
     const PTY_DRIVER: &str = r#"
-import http.server, json, os, pty, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, fcntl
+import http.server, json, os, pty, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, fcntl
 
 binary, root, secret_hash = sys.argv[1:]
 os.makedirs(root, exist_ok=True)
@@ -10,9 +10,11 @@ os.makedirs(root, exist_ok=True)
 class Management(http.server.BaseHTTPRequestHandler):
     paths = []
     completed = []
+    authorizations = []
     def do_GET(self):
         self.paths.append(self.path)
         body = b'{"files":[]}' if self.path == '/v8/management/credentials' else b'{}'
+        self.authorizations.append(self.headers.get('Authorization'))
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -105,6 +107,16 @@ def launch(args, ready, stop):
         os.close(master)
         os.close(slave)
 
+def wait_text(output, text, after=0):
+    expected = ''.join(text.split())
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        rendered = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', bytes(output)[after:].decode(errors='replace'))
+        if expected in ''.join(rendered.split()):
+            return
+        time.sleep(0.02)
+    raise AssertionError('TUI did not render ' + repr(text) + ': ' + repr(rendered[-2000:]))
+
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Management)
 server_thread = __import__('threading').Thread(target=server.serve_forever, daemon=True)
 server_thread.start()
@@ -118,16 +130,24 @@ remote_args = [binary, '-tui', '-management-base-url', base, '-password', 'fixtu
 def remote_ready(_):
     return True
 def quit_remote(process, master, output):
-    os.write(master, b'\r')
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and '/v8/management/credentials' not in Management.completed:
-        try:
-            output.extend(os.read(master, 65536))
-        except (BlockingIOError, OSError):
-            pass
-        time.sleep(0.02)
-    if '/v8/management/credentials' not in Management.completed:
-        raise AssertionError(f'remote TUI did not load management resources: paths={Management.paths!r}, output={bytes(output)[-1000:]!r}')
+    wait_text(output, 'Connect Management API')
+    mark = len(output)
+    os.write(master, b'L')
+    wait_text(output, '连接管理 API', mark)
+    # Uppercase L is global even at the password prompt; lowercase l is text.
+    os.write(master, b'l\r')
+    wait_text(output, '已连接', mark)
+    if 'Bearer fixturel' not in Management.authorizations:
+        raise AssertionError('locale switch changed password text or swallowed lowercase l')
+    mark = len(output)
+    os.write(master, b'L')
+    wait_text(output, 'Connected', mark)
+    mark = len(output)
+    os.write(master, b'\t')
+    wait_text(output, 'Configuration', mark)
+    mark = len(output)
+    os.write(master, b'L')
+    wait_text(output, '服务器', mark)
     os.write(master, b'q')
 launch(remote_args, remote_ready, quit_remote)
 
@@ -141,6 +161,8 @@ def standalone_ready(_):
     return True
 def cancel_standalone(process, master, output):
     # Verify that --standalone launched its embedded management server before cancellation.
+    # Locale is process-local: the next launch starts in English again.
+    wait_text(output, 'Current Config')
     import urllib.request
     request = urllib.request.Request(f'http://127.0.0.1:{port_number}/v8/management/config', headers={'Authorization': 'Bearer fixture'})
     deadline = time.monotonic() + 10

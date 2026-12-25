@@ -17,10 +17,16 @@ struct StreamState {
     usage: Value,
     leg_usage: Value,
     continuation: Option<String>,
+    saw_continuation: bool,
+    saw_json: bool,
+    observed_usage: super::super::gemini::usage::StreamUsage,
+    guard: super::super::gemini::semantics::StreamGuard,
+    failure: Option<ExecutionError>,
     terminal: bool,
+    saw_terminal: bool,
     done: bool,
     leg: usize,
-    replay: super::replay_index::Accumulator,
+    replay: super::replay::Turn,
 }
 impl AntigravityProvider {
     pub(super) async fn execute_stream(
@@ -33,8 +39,9 @@ impl AntigravityProvider {
         let response = self
             .send_leg(
                 &prepared.request,
-                &state.credential,
+                &state,
                 &context,
+                prepared.observation.as_ref(),
                 &cancel,
                 false,
             )
@@ -71,6 +78,11 @@ impl AntigravityProvider {
         } else {
             alt.to_owned()
         });
+        let observed_usage =
+            super::super::gemini::usage::StreamUsage::new(&prepared.translated_payload);
+        let guard =
+            super::super::gemini::semantics::StreamGuard::new(&prepared.source_format, true);
+        let replay = self.replay.turn(&state, &context);
         let stream_state = StreamState {
             provider: self.clone(),
             prepared,
@@ -84,15 +96,24 @@ impl AntigravityProvider {
             usage: Value::Null,
             leg_usage: Value::Null,
             continuation: None,
+            saw_continuation: false,
+            saw_json: false,
+            observed_usage,
+            guard,
+            failure: None,
             terminal: false,
+            saw_terminal: false,
             done: false,
             leg: 1,
-            replay: Default::default(),
+            replay,
         };
-        let body = Body::from_stream(stream::unfold(stream_state, |mut state| async move {
+        let stream = stream::unfold(stream_state, |mut state| async move {
             loop {
                 if let Some(output) = state.output.pop_front() {
                     return Some((Ok::<Bytes, std::io::Error>(output), state));
+                }
+                if let Some(error) = state.failure.take() {
+                    return Some((Err(std::io::Error::other(error)), state));
                 }
                 if state.done {
                     return None;
@@ -100,12 +121,17 @@ impl AntigravityProvider {
                 if let Some(newline) = state.pending.iter().position(|byte| *byte == b'\n') {
                     let line = state.pending.split_to(newline + 1).freeze();
                     if let Err(error) = state.frame(line).await {
-                        state.done = true;
-                        return Some((Err(std::io::Error::other(error)), state));
+                        state.failure = Some(error);
+                        continue;
                     }
                     continue;
                 }
-                let item = tokio::select! {biased; _ = state.cancel.cancelled() => {state.done = true; return None;}, item = state.input.next() => item};
+                let item = tokio::select! {biased; _ = state.cancel.cancelled() => {
+                    if state.terminal {
+                        state.settle_credits().await;
+                    }
+                    return None;
+                }, item = state.input.next() => item};
                 match item {
                     Some(Ok(bytes)) => {
                         if state.pending.len().saturating_add(bytes.len()) > 256 * 1024 * 1024 {
@@ -127,8 +153,8 @@ impl AntigravityProvider {
                         if !state.pending.is_empty() {
                             let line = state.pending.split().freeze();
                             if let Err(error) = state.frame(line).await {
-                                state.done = true;
-                                return Some((Err(std::io::Error::other(error)), state));
+                                state.failure = Some(error);
+                                continue;
                             }
                         }
                         let next = state.next_leg().await;
@@ -136,24 +162,28 @@ impl AntigravityProvider {
                             Ok(true) => continue,
                             Ok(false) => {
                                 state.done = true;
-                                if !state.terminal && !state.state.native_continuation {
-                                    return Some((
-                                        Err(std::io::Error::other(
-                                            "upstream stream closed before terminal response",
-                                        )),
-                                        state,
+                                if !state.terminal
+                                    && !(state.state.native_continuation
+                                        && state.continuation.is_some())
+                                {
+                                    state.failure = Some(failure(
+                                        StatusCode::BAD_GATEWAY,
+                                        "upstream stream closed before terminal response",
                                     ));
                                 }
                             }
                             Err(error) => {
                                 state.done = true;
-                                return Some((Err(std::io::Error::other(error)), state));
+                                state.failure = Some(error);
+                                continue;
                             }
                         }
                     }
                 }
             }
-        }));
+        });
+        // HTTP bodies may be polled again after EOF; unfold itself is not fused.
+        let body = Body::from_stream(stream.fuse());
         Ok(ExecutionResponse {
             status,
             headers,
@@ -180,7 +210,22 @@ impl StreamState {
         }
         let raw: Value = serde_json::from_slice(data)
             .map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?;
+        self.saw_json = true;
         if let Some(error) = rpc_error(&raw, &HeaderMap::new()) {
+            self.provider
+                .invalidate_replay(&self.state, error.status, &error.body, &self.cancel)
+                .await;
+            self.provider
+                .credits_response(
+                    &self.state.credential,
+                    &self.prepared.upstream_model,
+                    self.context.antigravity_credits,
+                    error.status,
+                    &error.headers,
+                    &error.body,
+                    &self.cancel,
+                )
+                .await?;
             return Err(error);
         }
         let mut value = codec::response(raw);
@@ -197,22 +242,33 @@ impl StreamState {
                 &self.cancel,
             )
             .await;
-        self.replay.push(&value);
+        self.replay.accumulator.push(&value);
         let root = value.get("response").unwrap_or(&value);
         if let Some(usage) = root.get("usageMetadata") {
             self.leg_usage = usage.clone();
+            value["response"]["usageMetadata"] = accumulate_usage(&self.usage, &self.leg_usage)?;
         }
-        let usage = accumulate_usage(&self.usage, &self.leg_usage)?;
-        if !usage.is_null() {
-            value["response"]["usageMetadata"] = usage;
-            if let Some(obs) = &self.prepared.observation {
-                if let Some(detail) = crate::usage::parse_provider("antigravity", &value) {
-                    obs.replace_primary_detail(detail);
-                }
-            }
+        if let Some(detail) = self.observed_usage.observe("antigravity", &value)
+            && let Some(obs) = &self.prepared.observation
+        {
+            obs.replace_primary_detail(Value::Object(detail.clone()));
         }
-        if let Some(token) = codec::continuation(&value) {
-            self.continuation = Some(token.to_owned());
+        let continuation = codec::continuation(&value);
+        let is_continuation = !matches!(&continuation, Ok(None));
+        let token = continuation.ok().flatten().map(str::to_owned);
+        self.saw_continuation |= is_continuation;
+        if let Some(token) = token {
+            self.continuation = Some(token);
+        }
+        if self.state.native_continuation
+            && !super::super::gemini::streaming::terminal(&value, "antigravity")
+            && let Some(token) = &self.continuation
+        {
+            self.provider
+                .replay
+                .handoff(&self.state, &self.context, token, &mut self.replay);
+        }
+        if is_continuation {
             if !self.state.native_continuation {
                 if let Some(candidate) = value
                     .pointer_mut("/response/candidates/0")
@@ -228,23 +284,46 @@ impl StreamState {
                     .unwrap()
                     .remove("usageMetadata");
             }
-        } else if crate::providers::gemini::streaming::terminal(&value, "antigravity") {
-            self.terminal = true;
-            if let Some(obs) = &self.prepared.observation {
-                obs.mark_terminal();
+        }
+        self.guard_value(value).await
+    }
+    async fn guard_value(&mut self, value: Value) -> Result<(), ExecutionError> {
+        let allow_early_usage = self
+            .provider
+            .config
+            .pointer("/oauth/providers/antigravity/preserve-stream-usage-metadata")
+            .or_else(|| {
+                self.provider
+                    .config
+                    .pointer("/antigravity/preserve-stream-usage-metadata")
+            })
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let (shells, action) = self.guard.observe(&value, allow_early_usage);
+        self.guard_action(action)?;
+        if action == super::super::gemini::semantics::Action::Continue {
+            return Ok(());
+        }
+        for shell in shells {
+            self.emit_value(shell).await?;
+        }
+        self.emit_value(value).await
+    }
+    fn guard_action(
+        &mut self,
+        action: super::super::gemini::semantics::Action,
+    ) -> Result<(), ExecutionError> {
+        use super::super::gemini::semantics::Action;
+        if matches!(action, Action::Fail | Action::EmitErrorThenFail) {
+            if action == Action::EmitErrorThenFail {
+                self.output.push_back(self.guard.error_event());
             }
+            return Err(self.guard.failure());
         }
-        if self.terminal && self.provider.home.is_none() {
-            let response = self.replay.finish();
-            self.provider.replay.index.remember(
-                &self.state.canonical_body,
-                Some(&response),
-                &self.state.credential,
-                &self.context,
-                &self.prepared.upstream_model,
-                Instant::now(),
-            );
-        }
+        Ok(())
+    }
+    async fn emit_value(&mut self, value: Value) -> Result<(), ExecutionError> {
+        self.saw_terminal |= crate::providers::gemini::streaming::terminal(&value, "antigravity");
         let bytes = super::super::gemini::hooks::before(
             &self.prepared,
             &self.context,
@@ -277,8 +356,75 @@ impl StreamState {
                 .unwrap_or(bytes),
             ]
         };
+        let terminal_output = !self.terminal
+            && self.saw_terminal
+            && output.iter().any(|bytes| {
+                bytes.split(|byte| *byte == b'\n').any(|line| {
+                    let data = crate::translate::gemini::event_data(line.trim_ascii());
+                    let Ok(value) = serde_json::from_slice::<Value>(data) else {
+                        return false;
+                    };
+                    matches!(
+                        value["type"].as_str(),
+                        Some(
+                            "response.completed"
+                                | "response.incomplete"
+                                | "response.done"
+                                | "message_stop"
+                        )
+                    ) || value["event_type"] == "interaction.completed"
+                        || [
+                            "/choices/0/finish_reason",
+                            "/response/choices/0/finish_reason",
+                            "/candidates/0/finishReason",
+                            "/response/candidates/0/finishReason",
+                        ]
+                        .iter()
+                        .any(|path| {
+                            value
+                                .pointer(path)
+                                .and_then(Value::as_str)
+                                .is_some_and(|reason| {
+                                    let reason = reason.trim();
+                                    !reason.is_empty()
+                                        && !reason.eq_ignore_ascii_case("CONTINUATION")
+                                })
+                        })
+                })
+            });
+        if terminal_output && !self.terminal {
+            self.complete().await;
+        }
         self.enqueue(output).await;
         Ok(())
+    }
+    async fn complete(&mut self) {
+        self.terminal = true;
+        if let Some(obs) = &self.prepared.observation {
+            obs.mark_terminal();
+        }
+        self.provider
+            .publish_replay(&mut self.replay, &self.context, &self.cancel)
+            .await;
+    }
+    async fn settle_credits(&mut self) {
+        let cancel = if self.cancel.is_cancelled() {
+            CancellationToken::new()
+        } else {
+            self.cancel.clone()
+        };
+        self.provider
+            .credits_response(
+                &self.state.credential,
+                &self.prepared.upstream_model,
+                self.context.antigravity_credits,
+                StatusCode::OK,
+                &HeaderMap::new(),
+                &[],
+                &cancel,
+            )
+            .await
+            .ok();
     }
     async fn enqueue(&mut self, output: Vec<Bytes>) {
         for bytes in output {
@@ -292,6 +438,7 @@ impl StreamState {
             if bytes.is_empty() {
                 continue;
             }
+            self.guard.mark_emitted();
             if bytes.starts_with(b"event:") || bytes.starts_with(b"data:") {
                 self.output.push_back(bytes);
             } else {
@@ -304,28 +451,25 @@ impl StreamState {
         }
     }
     async fn next_leg(&mut self) -> Result<bool, ExecutionError> {
-        if let Some(token) = self
-            .continuation
-            .take()
-            .filter(|_| !self.state.native_continuation)
+        if !self.saw_json {
+            return Err(self.guard.failure());
+        }
+        if self.saw_continuation && self.continuation.is_none() {
+            return Err(super::super::gemini::semantics::error(
+                "upstream returned CONTINUATION finishReason without continuationToken".into(),
+            ));
+        }
+        if !self.state.native_continuation
+            && let Some(token) = self.continuation.take()
         {
             if self.leg == 32 {
-                self.terminal = true;
                 let value = json!({"response": {"candidates": [{"index": 0, "content": {"role": "model", "parts": []}, "finishReason": "MAX_TOKENS"}], "usageMetadata": accumulate_usage(&self.usage, &self.leg_usage)?}});
-                if let Some(obs) = &self.prepared.observation {
-                    obs.mark_terminal();
+                if let Some(detail) = self.observed_usage.observe("antigravity", &value)
+                    && let Some(obs) = &self.prepared.observation
+                {
+                    obs.replace_primary_detail(Value::Object(detail.clone()));
                 }
-                let output = antigravity::translate_response(
-                    &self.prepared.source_format,
-                    &self.prepared.upstream_model,
-                    self.prepared.original_payload.clone(),
-                    self.prepared.translated_payload.clone(),
-                    codec::encode(&value),
-                    &mut self.translator,
-                    &self.context,
-                    None,
-                )?;
-                self.enqueue(output).await;
+                self.guard_value(value).await?;
             } else {
                 let request = self
                     .provider
@@ -341,8 +485,9 @@ impl StreamState {
                     .provider
                     .send_leg(
                         &request,
-                        &self.state.credential,
+                        &self.state,
                         &self.context,
+                        self.prepared.observation.as_ref(),
                         &self.cancel,
                         true,
                     )
@@ -356,12 +501,20 @@ impl StreamState {
                 }
                 self.usage = accumulate_usage(&self.usage, &self.leg_usage)?;
                 self.leg_usage = Value::Null;
+                self.saw_json = false;
+                self.saw_continuation = false;
                 self.input = response.body.into_data_stream();
                 self.leg += 1;
                 return Ok(true);
             }
         }
-        if self.terminal {
+        let (shells, action) = self.guard.finalize();
+        self.guard_action(action)?;
+        for shell in shells {
+            self.emit_value(shell).await?;
+        }
+        let native_continuation = self.state.native_continuation && self.continuation.is_some();
+        if !native_continuation {
             let frame = super::super::gemini::hooks::before(
                 &self.prepared,
                 &self.context,
@@ -395,7 +548,11 @@ impl StreamState {
                         .unwrap_or(frame),
                     ]
                 };
+            if !self.terminal {
+                self.complete().await;
+            }
             self.enqueue(output).await;
+            self.settle_credits().await;
         }
         Ok(false)
     }

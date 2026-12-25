@@ -8,6 +8,7 @@ pub async fn translate_request_with_hooks(
     model: &str,
     payload: Bytes,
     stream: bool,
+    is_compat: bool,
     context: &RequestContext,
     cancel: CancellationToken,
 ) -> Result<Bytes, ExecutionError> {
@@ -17,7 +18,7 @@ pub async fn translate_request_with_hooks(
     let mut body = if native_responses {
         openai::responses_request::interactions(model, &payload, stream)
     } else if native {
-        openai::translate_request(source, model, payload, stream, context, None)?.body
+        openai::translate_request_compat(source, model, payload, stream, is_compat)?.body
     } else {
         let mut body = payload;
         if !model.is_empty()

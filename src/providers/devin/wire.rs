@@ -349,6 +349,269 @@ fn turn_index(session: &str) -> u64 {
     index
 }
 
+#[derive(Default)]
+struct SystemMatcher {
+    patterns: Vec<(regex::Regex, String)>,
+    literals: Option<regex::Regex>,
+    replacements: BTreeMap<String, String>,
+    lower_replacements: BTreeMap<String, String>,
+}
+
+impl SystemMatcher {
+    fn new(settings: &Value) -> Self {
+        let mut matcher = Self::default();
+        if let Some(patterns) = settings["sensitive-patterns-replace"].as_array() {
+            for rule in patterns {
+                if let Some(pattern) = rule["pattern"].as_str().filter(|p| !p.trim().is_empty()) {
+                    if let Ok(regex) = regex::Regex::new(pattern) {
+                        matcher.patterns.push((
+                            regex,
+                            rule["replacement"].as_str().unwrap_or_default().to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+        let mut targets = BTreeMap::new();
+        if let Some(replacements) = settings["sensitive-words-replace"].as_object() {
+            for (key, value) in replacements {
+                let target = key.trim();
+                if target.is_empty() {
+                    continue;
+                }
+                let replacement = value.as_str().unwrap_or_default().to_owned();
+                if !matcher.replacements.contains_key(target) || key == target {
+                    matcher
+                        .replacements
+                        .insert(target.to_owned(), replacement.clone());
+                }
+                matcher
+                    .lower_replacements
+                    .entry(target.to_lowercase())
+                    .or_insert(replacement);
+                targets
+                    .entry(target.to_lowercase())
+                    .or_insert_with(|| target.to_owned());
+            }
+        }
+        if let Some(words) = settings["sensitive-words"].as_array() {
+            for word in words.iter().filter_map(Value::as_str).map(str::trim) {
+                if word.chars().count() >= 2
+                    && !word.contains('\u{200b}')
+                    && !word.starts_with('\u{fffd}')
+                {
+                    targets
+                        .entry(word.to_lowercase())
+                        .or_insert_with(|| word.to_owned());
+                }
+            }
+        }
+        let mut targets: Vec<_> = targets.into_values().collect();
+        targets.sort_by(|a, b| {
+            b.chars()
+                .count()
+                .cmp(&a.chars().count())
+                .then_with(|| b.len().cmp(&a.len()))
+                .then_with(|| a.to_lowercase().cmp(&b.to_lowercase()))
+        });
+        if !targets.is_empty() {
+            matcher.literals = regex::RegexBuilder::new(
+                &targets
+                    .iter()
+                    .map(|s| regex::escape(s))
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            )
+            .case_insensitive(true)
+            .build()
+            .ok();
+        }
+        matcher
+    }
+
+    fn sanitize(&self, text: &str) -> String {
+        // Replacements never become input to another rule or synthesize line boundaries.
+        let mut spans: Vec<(usize, usize, Option<String>)> = Vec::new();
+        for (pattern, replacement) in &self.patterns {
+            let mut accepted = Vec::new();
+            for captures in pattern.captures_iter(text) {
+                let matched = captures.get(0).expect("complete regex match");
+                let (start, end) = (matched.start(), matched.end());
+                let mut expanded = String::new();
+                captures.expand(replacement, &mut expanded);
+                if start == end && expanded.is_empty() {
+                    continue;
+                }
+                let overlaps = |s: usize, e: usize| {
+                    if start == end {
+                        s <= start && start <= e
+                    } else if s == e {
+                        start <= s && s <= end
+                    } else {
+                        start < e && s < end
+                    }
+                };
+                if spans.iter().any(|(s, e, r)| {
+                    overlaps(*s, *e)
+                        && !(expanded.is_empty()
+                            && r.as_deref() == Some("")
+                            && start <= *s
+                            && *e <= end)
+                }) {
+                    continue;
+                }
+                spans.retain(|(s, e, r)| {
+                    !(overlaps(*s, *e)
+                        && expanded.is_empty()
+                        && r.as_deref() == Some("")
+                        && start <= *s
+                        && *e <= end)
+                });
+                accepted.push((start, end, Some(expanded)));
+            }
+            spans.extend(accepted);
+            spans.sort_by_key(|(start, end, _)| (*start, *end));
+        }
+        if let Some(regex) = &self.literals {
+            let mut literals = Vec::new();
+            let mut last = 0;
+            for &(start, end, _) in &spans {
+                for matched in regex.find_iter(&text[last..start]) {
+                    let replacement = self
+                        .replacements
+                        .get(matched.as_str())
+                        .or_else(|| {
+                            self.lower_replacements
+                                .get(&matched.as_str().to_lowercase())
+                        })
+                        .cloned();
+                    literals.push((last + matched.start(), last + matched.end(), replacement));
+                }
+                last = end;
+            }
+            for matched in regex.find_iter(&text[last..]) {
+                let replacement = self
+                    .replacements
+                    .get(matched.as_str())
+                    .or_else(|| {
+                        self.lower_replacements
+                            .get(&matched.as_str().to_lowercase())
+                    })
+                    .cloned();
+                literals.push((last + matched.start(), last + matched.end(), replacement));
+            }
+            spans.extend(literals);
+            spans.sort_by_key(|(start, end, _)| (*start, *end));
+        }
+        if spans.is_empty() {
+            return text.trim().to_owned();
+        }
+        let mut line_starts = vec![0];
+        line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let line_of = |pos| line_starts.partition_point(|start| *start <= pos) - 1;
+        let mut dropped = vec![false; line_starts.len()];
+        for (start, end, replacement) in &spans {
+            if replacement.is_none() && start < end {
+                dropped[line_of(*start)..=line_of(end - 1)].fill(true);
+            }
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for (start, end, replacement) in &spans {
+            append_system_gap(&mut out, text, last, *start, &line_starts, &dropped);
+            if let Some(replacement) = replacement {
+                if !dropped[line_of(*start)..=line_of(if end > start { end - 1 } else { *start })]
+                    .iter()
+                    .any(|dropped| *dropped)
+                {
+                    out.push_str(replacement);
+                }
+            }
+            last = *end;
+        }
+        append_system_gap(&mut out, text, last, text.len(), &line_starts, &dropped);
+        out.trim().to_owned()
+    }
+}
+
+fn append_system_gap(
+    out: &mut String,
+    text: &str,
+    mut start: usize,
+    end: usize,
+    lines: &[usize],
+    dropped: &[bool],
+) {
+    while start < end {
+        let line = lines.partition_point(|line| *line <= start) - 1;
+        let next = lines.get(line + 1).copied().unwrap_or(text.len()).min(end);
+        if !dropped[line] {
+            out.push_str(&text[start..next]);
+        }
+        start = next;
+    }
+}
+
+static SYSTEM_MATCHER: LazyLock<Mutex<Option<(Value, Arc<SystemMatcher>)>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+pub(super) fn sanitize_system_prompt(system: &str, config: &Value) -> String {
+    let normalized = system.replace("\r\n", "\n");
+    let result = normalized
+        .split('\n')
+        .filter(|line| {
+            let line = line.trim();
+            !(line.starts_with("x-anthropic-billing-header:")
+                || line.starts_with("You are Claude Code")
+                || line.contains("authorized security testing")
+                || line.contains("destructive techniques, DoS attacks")
+                || line.contains("Claude Code is available as a CLI")
+                || line.contains("Fast mode for Claude Code")
+                || line.contains("Codex refers to the open-source agentic coding interface")
+                || line.contains(
+                    "- Don’t output ANSI escape codes directly — the CLI renderer applies them.",
+                ))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let settings = config
+        .get("devin")
+        .or_else(|| config.pointer("/oauth/providers/devin"))
+        .unwrap_or(&Value::Null);
+    let matcher = {
+        let mut cache = SYSTEM_MATCHER.lock().unwrap_or_else(|p| p.into_inner());
+        if cache.as_ref().is_none_or(|(key, _)| key != settings) {
+            *cache = Some((settings.clone(), Arc::new(SystemMatcher::new(settings))));
+        }
+        cache.as_ref().expect("initialized matcher").1.clone()
+    };
+    matcher.sanitize(&result)
+}
+
+fn sanitize_tool_description(description: &str) -> String {
+    static EXEC: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new("(?i)returning output or a session ID for ongoing interaction")
+            .expect("constant regex")
+    });
+    static STDIN: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new("(?i)Writes characters to an existing unified exec session and returns recent output(\\.?)").expect("constant regex")
+    });
+    let description = description.replace(
+        "Takes a task_id parameter identifying the task",
+        "Takes a taskId parameter identifying the task",
+    );
+    let description = EXEC.replace_all(
+        &description,
+        "returning output or an session ID for ongoing interaction",
+    );
+    STDIN
+        .replace_all(
+            &description,
+            "Writes characters to a existing unified exec session and returns recent output$1",
+        )
+        .into_owned()
+}
+
 pub fn build_chat_request(
     token: &str,
     seed: &str,
@@ -440,14 +703,18 @@ pub fn build_chat_request(
     put_bytes(8, &generation, &mut req);
     for tool in tools {
         let name = tool["name"].as_str().unwrap_or_default();
-        if name.is_empty() || name.eq_ignore_ascii_case("automation_update") {
+        if name.is_empty()
+            || name
+                .trim()
+                .eq_ignore_ascii_case("mcp__codex_app__automation_update")
+        {
             continue;
         }
         let mut t = Vec::new();
         put_string(1, name, &mut t);
-        let desc = tool["description"].as_str().unwrap_or_default();
+        let desc = sanitize_tool_description(tool["description"].as_str().unwrap_or_default());
         if !desc.is_empty() {
-            put_string(2, desc, &mut t)
+            put_string(2, &desc, &mut t)
         }
         if let Some(params) = tool
             .get("input_schema")
@@ -640,7 +907,7 @@ fn parse_usage(data: &[u8]) -> Result<Usage, String> {
 }
 pub fn trailer_error(data: &[u8]) -> Option<(u16, String)> {
     let value: Value = serde_json::from_slice(data).ok()?;
-    let error = value.get("error")?;
+    let error = value.get("error").filter(|error| !error.is_null())?;
     let code = error["code"].as_str().unwrap_or("");
     let message = error["message"].as_str().unwrap_or("");
     let lower = message.to_ascii_lowercase();

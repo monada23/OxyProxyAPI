@@ -1,7 +1,10 @@
+#![allow(dead_code)]
+
 use std::collections::{HashMap, HashSet};
 use std::fmt::Formatter;
 use std::iter::{repeat, zip};
 use std::marker::PhantomData;
+
 use std::ops::{Deref, DerefMut};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 use std::{fmt, mem};
@@ -546,8 +549,8 @@ mod tests {
   use itertools::Itertools;
 
   use crate::common::ids::{pd, td};
-  use crate::common::page::freelist::{Freelist, MappedFreeListPage, TxPending};
   use crate::common::page::PageHeader;
+  use crate::common::page::freelist::{Freelist, MappedFreeListPage, TxPending};
   use crate::common::{PgId, TxId};
   use crate::test_support::mapped_page;
 

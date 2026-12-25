@@ -75,6 +75,7 @@ struct Upstream {
     completion: Arc<Semaphore>,
     credential_id: &'static str,
     authorization: &'static str,
+    handshake_status: Arc<RwLock<Option<StatusCode>>>,
 }
 async fn upstream_socket(
     State(state): State<Upstream>,
@@ -83,6 +84,22 @@ async fn upstream_socket(
     upgrade: WebSocketUpgrade,
 ) -> axum::response::Response {
     assert_eq!(headers["authorization"], state.authorization);
+    if let Some(status) = *state.handshake_status.read().unwrap() {
+        let mut response = axum::response::Response::new(Body::from("upstream handshake detail"));
+        *response.status_mut() = status;
+        for (name, value) in [
+            ("content-type", "text/plain"),
+            ("retry-after", "7"),
+            ("x-request-id", "upstream-request-1"),
+            ("x-request-id", "upstream-request-2"),
+            ("openai-request-id", "openai-request"),
+            ("x-upstream-secret", "upstream-only"),
+            ("set-cookie", "upstream-only=true"),
+        ] {
+            response.headers_mut().append(name, value.parse().unwrap());
+        }
+        return response;
+    }
     upgrade.protocols(["realtime"]).on_upgrade(move |mut socket| async move {
         socket.send(Message::Text(json!({"type":"session.created","path":uri.path(),"credential_id":state.credential_id}).to_string().into())).await.unwrap();
         let mut sequence = 0;
@@ -142,11 +159,13 @@ struct Fixture {
     upstream: Server,
     events: mpsc::UnboundedReceiver<Value>,
     completion: Arc<Semaphore>,
+    handshake_status: Arc<RwLock<Option<StatusCode>>>,
 }
 impl Fixture {
     async fn new() -> Self {
         let (events, receiver) = mpsc::unbounded_channel();
         let completion = Arc::new(Semaphore::new(0));
+        let handshake_status = Arc::new(RwLock::new(None));
         let upstream = Server::start(
             Router::new()
                 .route("/realtime", get(upstream_socket))
@@ -159,6 +178,7 @@ impl Fixture {
                     completion: completion.clone(),
                     credential_id: "c1",
                     authorization: "Bearer local-oauth",
+                    handshake_status: handshake_status.clone(),
                 }),
         )
         .await;
@@ -231,6 +251,7 @@ impl Fixture {
             upstream,
             events: receiver,
             completion,
+            handshake_status,
         }
     }
     async fn request(&self, path: &str, key: &str, body: Value) -> (StatusCode, HeaderMap, Value) {
@@ -263,22 +284,18 @@ impl Fixture {
     }
 }
 async fn connect(url: &str, key: &str) -> Upgraded {
+    connect_headers(url, key, HeaderMap::new()).await
+}
+async fn connect_headers(url: &str, key: &str, mut headers: HeaderMap) -> Upgraded {
+    headers.insert("authorization", format!("Bearer {key}").parse().unwrap());
+    headers.insert("sec-websocket-protocol", "realtime".parse().unwrap());
     Transport::new(Default::default())
         .unwrap()
         .websocket(
             TransportRequest {
                 method: http::Method::GET,
                 uri: url.replacen("http:", "ws:", 1).parse().unwrap(),
-                headers: HeaderMap::from_iter([
-                    (
-                        "authorization".parse().unwrap(),
-                        format!("Bearer {key}").parse().unwrap(),
-                    ),
-                    (
-                        "sec-websocket-protocol".parse().unwrap(),
-                        "realtime".parse().unwrap(),
-                    ),
-                ]),
+                headers,
                 ordered_headers: vec![],
                 body: Bytes::new(),
                 profile: TransportProfile::Standard,
@@ -299,15 +316,34 @@ async fn next(socket: &mut wreq::ws::WebSocket) -> Value {
 #[tokio::test]
 async fn native_websocket_protocol_binary_turn_usage_and_retained_capacity() {
     let mut fixture = Fixture::new().await;
-    let (published, mut publications) = mpsc::unbounded_channel();
+    let (published, publications) = mpsc::unbounded_channel();
     fixture
         .public
         .coordinator
         .set_usage_publisher(Some(Arc::new(Publisher(published))));
+    let (status, _, session) = fixture
+        .request(
+            "/v1/realtime/sessions",
+            "downstream-a",
+            json!({
+                "model":"gpt-realtime", "voice":"alloy", "instructions":"Keep this instruction",
+                "id":"client-id", "object":"client-object", "expires_at":1,
+                "client_secret":{"value":"client-metadata"}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(session["model"], "gpt-realtime");
+    assert_eq!(session["voice"], "alloy");
+    assert!(session["id"].as_str().unwrap().starts_with("sess_"));
+    assert_eq!(session["object"], "realtime.session");
+    assert!(session["expires_at"].as_i64().unwrap() > chrono::Utc::now().timestamp());
+    let token = session["client_secret"]["value"].as_str().unwrap();
+    assert!(token.starts_with("ek_"));
     let server = Server::start(fixture.app.clone()).await;
     let Upgraded::Connected { mut socket, .. } = connect(
         &format!("{}/v1/realtime?model=gpt-realtime", server.url),
-        "downstream-a",
+        token,
     )
     .await
     else {
@@ -315,6 +351,10 @@ async fn native_websocket_protocol_binary_turn_usage_and_retained_capacity() {
     };
     assert_eq!(socket.protocol().unwrap(), "realtime");
     assert_eq!(next(&mut socket).await["type"], "session.created");
+    assert_eq!(
+        fixture.events.recv().await.unwrap(),
+        json!({"type":"session.update","session":{"type":"realtime","voice":"alloy","instructions":"Keep this instruction"}})
+    );
     assert_eq!(fixture.public.coordinator.in_flight_snapshot().0, 0);
     for _ in 0..2 {
         socket
@@ -326,10 +366,7 @@ async fn native_websocket_protocol_binary_turn_usage_and_retained_capacity() {
         assert_eq!(next(&mut socket).await["type"], "response.created");
         assert_eq!(next(&mut socket).await["type"], "response.done");
     }
-    let first = publications.recv().await.unwrap();
-    let second = publications.recv().await.unwrap();
-    assert_eq!(first.provider, "codex");
-    assert_ne!(first.request_id, second.request_id);
+    assert_eq!(publications.len(), 0);
     socket
         .send(wreq::ws::message::Message::Binary(Bytes::from_static(&[
             0, 1, 255,
@@ -463,7 +500,7 @@ async fn sdp_call_owner_secret_scope_sideband_and_hangup() {
         assert_eq!(response.headers()["upgrade"], "websocket");
         let key = if ephemeral { token } else { "downstream-a" };
         let body = if ephemeral {
-            json!({"sdp":"v=0\r\ns=real-offer\r\n","session":{"model":"wrong"}})
+            json!({"sdp":"v=0\r\ns=real-offer\r\n","model":"unauthorized-root","session":{"model":"wrong"}})
         } else {
             serde_json::from_str(call["body"].as_str().unwrap()).unwrap()
         };
@@ -480,6 +517,7 @@ async fn sdp_call_owner_secret_scope_sideband_and_hangup() {
         );
         let mut expected_payload = call["upstream_payload"].clone();
         if ephemeral {
+            expected_payload["model"] = json!("unauthorized-root");
             let secret_case = oracle["cases"]
                 .as_array()
                 .unwrap()
@@ -581,6 +619,147 @@ async fn sdp_call_owner_secret_scope_sideband_and_hangup() {
         fixture.close().await;
     }
 }
+
+#[tokio::test]
+async fn http_call_model_precedence_reaches_upstream() {
+    for (body, expected) in [
+        (
+            json!({"sdp":"v=0", "model":"unavailable-root", "session":{"model":" gpt-realtime "}}),
+            json!({"sdp":"v=0", "model":"unavailable-root", "session":{"model":"gpt-live-1-codex"}}),
+        ),
+        (
+            json!({"sdp":"v=0", "model":"gpt-realtime", "session":{"model":" \t"}}),
+            json!({"sdp":"v=0", "model":"gpt-realtime", "session":{"model":"gpt-live-1-codex"}}),
+        ),
+        (
+            json!({"sdp":"v=0", "model":" gpt-realtime "}),
+            json!({"sdp":"v=0", "model":"gpt-live-1-codex"}),
+        ),
+        (json!({"sdp":"v=0"}), json!({"sdp":"v=0"})),
+    ] {
+        let mut fixture = Fixture::new().await;
+        let (status, headers, _) = fixture
+            .request("/v1/realtime/calls", "downstream-a", body)
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(headers["location"], "/v1/realtime/calls/rtc_local");
+        assert_eq!(fixture.events.recv().await.unwrap(), expected);
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn websocket_handshake_status_headers_and_recovery_follow_direct_or_sideband_contract() {
+    for upstream_status in [
+        StatusCode::NOT_FOUND,
+        StatusCode::NOT_IMPLEMENTED,
+        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::UNAUTHORIZED,
+    ] {
+        for path in [
+            "/v1/realtime",
+            "/v1/realtime/calls/rtc_local",
+            "/v1/live/rtc_local",
+            "/v1/realtime?call_id=rtc_local",
+        ] {
+            let mut fixture = Fixture::new().await;
+            let sideband = path != "/v1/realtime";
+            if sideband {
+                let (status, _, _) = fixture
+                    .request("/v1/realtime/calls", "downstream-a", json!({"sdp":"v=0"}))
+                    .await;
+                assert_eq!(status, StatusCode::CREATED);
+                assert_eq!(fixture.events.recv().await.unwrap(), json!({"sdp":"v=0"}));
+            }
+            *fixture.handshake_status.write().unwrap() = Some(upstream_status);
+            let server = Server::start(fixture.app.clone()).await;
+            let Upgraded::Rejected(response) =
+                connect(&format!("{}{path}", server.url), "downstream-a").await
+            else {
+                panic!("upstream rejection became a successful handshake: {path}");
+            };
+            let expected_status = if !sideband && upstream_status == StatusCode::NOT_FOUND {
+                StatusCode::NOT_IMPLEMENTED
+            } else {
+                upstream_status
+            };
+            assert_eq!(response.status, expected_status, "{path}");
+            assert_eq!(response.headers["retry-after"], "7");
+            assert_eq!(
+                response
+                    .headers
+                    .get_all("x-request-id")
+                    .iter()
+                    .map(|value| value.to_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["upstream-request-1", "upstream-request-2"]
+            );
+            assert_eq!(response.headers["openai-request-id"], "openai-request");
+            assert!(!response.headers.contains_key("x-upstream-secret"));
+            assert!(!response.headers.contains_key("set-cookie"));
+            let bytes = to_bytes(response.body, 64 << 10).await.unwrap();
+            if upstream_status == StatusCode::UNAUTHORIZED {
+                assert_eq!(response.headers["content-type"], "text/plain");
+                assert_eq!(bytes, "upstream handshake detail");
+            } else {
+                assert_eq!(
+                    response.headers["content-type"]
+                        .to_str()
+                        .unwrap()
+                        .split(';')
+                        .next()
+                        .unwrap(),
+                    "application/json"
+                );
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                if sideband && path.starts_with("/v1/live/") {
+                    assert_eq!(
+                        body,
+                        json!({"error":"Codex live sideband upstream unavailable"})
+                    );
+                } else if sideband {
+                    assert_eq!(
+                        body["error"]["message"],
+                        "Codex live sideband upstream unavailable"
+                    );
+                    assert_eq!(body["error"]["code"], "realtime_request_failed");
+                } else {
+                    assert_eq!(
+                        body["error"]["code"],
+                        if expected_status == StatusCode::NOT_IMPLEMENTED {
+                            "realtime_capability_not_supported"
+                        } else {
+                            "realtime_websocket_upstream_unavailable"
+                        }
+                    );
+                }
+            }
+            *fixture.handshake_status.write().unwrap() = None;
+            let Upgraded::Connected { mut socket, .. } =
+                connect(&format!("{}{path}", server.url), "downstream-a").await
+            else {
+                panic!("rejected handshake retained the call claim or credential capacity: {path}");
+            };
+            assert_eq!(next(&mut socket).await["type"], "session.created");
+            socket
+                .send(wreq::ws::message::Message::text(
+                    r#"{"type":"response.create"}"#,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(next(&mut socket).await["type"], "response.created");
+            assert_eq!(next(&mut socket).await["type"], "response.done");
+            socket
+                .send(wreq::ws::message::Message::Close(None))
+                .await
+                .unwrap();
+            drop(socket);
+            server.close().await;
+            fixture.close().await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn ephemeral_issuer_expiry_scope_and_source_capabilities() {
     let fixture = Fixture::new().await;
@@ -818,18 +997,7 @@ async fn home_realtime_retains_one_grant_orders_usage_and_never_rebinds_after_fe
                 );
                 assert_eq!(fixture.events.recv().await.unwrap()["input_tokens"], input);
             }
-            let first = home.usage.recv().await.unwrap();
-            let second = home.usage.recv().await.unwrap();
-            for (record, input) in [(&first, 120), (&second, 121)] {
-                assert_eq!(record["tokens"]["input_tokens"], input);
-                assert_eq!(record["tokens"]["output_tokens"], 40);
-                assert_eq!(record["auth_id"], "home-codex");
-                assert_eq!(record["model"], "gpt-live-1-codex");
-                assert_eq!(record["selection_id"], "realtime-home");
-                assert_eq!(record["failed"], false);
-            }
-            assert_ne!(first["request_id"], second["request_id"]);
-            assert_ne!(first["execution_id"], second["execution_id"]);
+            assert_eq!(home.usage.try_recv().ok(), None);
 
             if disconnect {
                 home.cancel.cancel();
@@ -847,11 +1015,21 @@ async fn home_realtime_retains_one_grant_orders_usage_and_never_rebinds_after_fe
                 ))
                 .await
                 .unwrap();
-            let rejected = next(&mut socket).await;
-            assert_eq!(rejected["type"], "error");
-            assert_eq!(rejected["error"]["type"], "server_error");
+            if disconnect {
+                let rejected = next(&mut socket).await;
+                assert_eq!(rejected["type"], "error");
+                assert_eq!(rejected["error"]["type"], "server_error");
+            } else {
+                assert_eq!(next(&mut socket).await["type"], "response.created");
+                assert_eq!(next(&mut socket).await["type"], "response.done");
+                assert_eq!(
+                    fixture.events.recv().await.unwrap()["type"],
+                    "response.create"
+                );
+            }
             drop(socket);
             server.close().await;
+            assert_eq!(home.usage.try_recv().ok(), None);
             let released = home.releases.recv().await.unwrap();
             assert_eq!(
                 (
@@ -879,6 +1057,247 @@ async fn home_realtime_retains_one_grant_orders_usage_and_never_rebinds_after_fe
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn home_responses_keep_selection_across_turns_and_safe_takeover_but_fence_replacement() {
+    async fn next_unique_usage(home: &mut home::HomePeer, records: &mut Vec<Value>) -> Value {
+        loop {
+            let record = tokio::select! {
+                biased;
+                release = home.releases.recv() => panic!("selection released before socket close: {release:?}"),
+                record = home.usage.recv() => record.unwrap(),
+            };
+            assert_eq!(record["executor_type"], "CodexWebsocketsExecutor");
+            if let Some(previous) = records
+                .iter()
+                .find(|previous| previous["execution_id"] == record["execution_id"])
+            {
+                assert_eq!(previous, &record);
+                continue;
+            }
+            records.push(record.clone());
+            return record;
+        }
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+      for steering in [false, true] {
+        let mut fixture = Fixture::new().await;
+        let (turns, mut upstream_turns) = mpsc::unbounded_channel();
+        let upstream = Server::start(Router::new().route("/responses", get(move |ws: WebSocketUpgrade| {
+          let turns = turns.clone();
+          async move { ws.on_upgrade(move |mut socket| async move {
+                let mut sequence = 0;
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let value: Value = serde_json::from_str(&text).unwrap();
+                    if value["type"] == "response.interrupt" {
+                        turns.send(value).unwrap();
+                        socket.send(Message::Text(json!({"type":"response.completed","response":{"id":"home-turn-4","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}).to_string().into())).await.unwrap();
+                        continue;
+                    }
+                    assert_eq!(value["type"], "response.create");
+                    turns.send(value).unwrap();
+                    sequence += 1;
+                    let id = format!("home-turn-{sequence}");
+                    for value in [
+                        json!({"type":"response.created","response":{"id":id}}),
+                        json!({"type":"response.completed","response":{"id":id,"status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}),
+                    ] {
+                        socket.send(Message::Text(value.to_string().into())).await.unwrap();
+                        if sequence == 4 { break; }
+                    }
+                }
+            }) }
+        }))).await;
+        let old_upstream = std::mem::replace(&mut fixture.upstream, upstream);
+        old_upstream.close().await;
+        let mut home = home::HomePeer::start_application(&mut fixture, steering).await;
+        let mut usage_records = Vec::new();
+        let server = Server::start(oxyproxy_api::http::public::responses::http::routes(fixture.public.clone())).await;
+        let Upgraded::Connected { mut socket, .. } = connect(
+            &format!("{}/v1/responses", server.url), "downstream-a"
+        ).await else { panic!("Home Responses websocket rejected") };
+        for sequence in 1..=2 {
+            socket.send(wreq::ws::message::Message::text(json!({
+                "type":"response.create", "model":"gpt-live-1-codex", "input":[{"role":"user","content":"hello"}]
+            }).to_string())).await.unwrap();
+            let created = next(&mut socket).await;
+            assert_eq!(created["type"], "response.created", "{created}");
+            let completed = next(&mut socket).await;
+            assert_eq!(completed["type"], "response.completed");
+            assert_eq!(completed["response"]["id"], format!("home-turn-{sequence}"));
+            let record = next_unique_usage(&mut home, &mut usage_records).await;
+            assert_eq!(record["selection_id"], "realtime-home");
+            assert_eq!(record["home_selection"]["reused"], sequence > 1);
+            assert_eq!(record["api_key"], "downstream-a");
+            assert_eq!(record["tokens"]["total_tokens"], 5);
+            upstream_turns.recv().await.unwrap();
+        }
+        assert_eq!(home.dispatches.recv().await.unwrap()["model"], "gpt-live-1-codex");
+        assert!(home.dispatches.try_recv().is_err(), "the second turn must reuse the selected grant");
+        home.reconnect().await;
+        socket.send(wreq::ws::message::Message::text(json!({
+            "type":"response.create", "model":"gpt-live-1-codex", "input":[{"role":"user","content":"after takeover"}]
+        }).to_string())).await.unwrap();
+        assert_eq!(next(&mut socket).await["type"], "response.created");
+        assert_eq!(next(&mut socket).await["response"]["id"], "home-turn-3");
+        upstream_turns.recv().await.unwrap();
+        let record = next_unique_usage(&mut home, &mut usage_records).await;
+        assert_eq!(record["home_selection"]["reused"], true);
+        assert_eq!(record["tokens"]["total_tokens"], 5);
+        assert!(home.dispatches.try_recv().is_err());
+        socket.send(wreq::ws::message::Message::text(json!({
+            "type":"response.create", "model":"gpt-live-1-codex", "input":[{"role":"user","content":"interrupt after takeover"}]
+        }).to_string())).await.unwrap();
+        assert_eq!(next(&mut socket).await["response"]["id"], "home-turn-4");
+        upstream_turns.recv().await.unwrap();
+        home.reconnect().await;
+        socket.send(wreq::ws::message::Message::text(r#"{"type":"response.interrupt","response_id":"home-turn-4"}"#)).await.unwrap();
+        assert_eq!(upstream_turns.recv().await.unwrap()["type"], "response.interrupt");
+        assert_eq!(next(&mut socket).await["type"], "response.completed");
+        let record = next_unique_usage(&mut home, &mut usage_records).await;
+        assert_eq!(record["home_selection"]["reused"], true);
+        assert!(home.dispatches.try_recv().is_err(), "executor replacement must retain the socket and its grant");
+        let (replacement_stop, replacement) = home.replace_publication(&fixture).await;
+        socket.send(wreq::ws::message::Message::text(json!({
+            "type":"response.create", "model":"gpt-live-1-codex", "input":[{"role":"user","content":"must be fenced"}]
+        }).to_string())).await.unwrap();
+        match socket.next().await {
+            Some(Ok(message @ wreq::ws::message::Message::Text(_))) => {
+                let rejected: Value = serde_json::from_slice(&message.into_data()).unwrap();
+                assert_eq!(rejected["type"], "error", "{rejected}");
+            }
+            closed => assert!(!steering, "duplex replacement should report its fence: {closed:?}"),
+        }
+        assert!(home.dispatches.try_recv().is_err());
+        drop(socket);
+        server.close().await;
+        let release = home.releases.recv().await.unwrap();
+        assert_eq!(release.credential_id, "home-codex");
+        assert_eq!(release.release_seq, 1);
+        assert!(upstream_turns.try_recv().is_err(), "unsafe publication must not reach upstream");
+        while let Ok(record) = home.usage.try_recv() {
+            assert!(usage_records.contains(&record), "unexpected usage after fencing: {record:?}");
+        }
+        replacement_stop.cancel();
+        replacement.await.unwrap().unwrap();
+        home.close().await;
+        fixture.close().await;
+      }
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn home_ended_idle_responses_socket_waits_for_release_ack_before_redispatch() {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut fixture = Fixture::new().await;
+        let disconnect = CancellationToken::new();
+        let upstream_disconnect = disconnect.clone();
+        let upstream = Server::start(Router::new().route("/responses", get(move |ws: WebSocketUpgrade| {
+            let disconnect = upstream_disconnect.clone();
+            async move { ws.on_upgrade(move |mut socket| async move {
+                while let Some(Ok(Message::Text(_))) = socket.next().await {
+                    for value in [
+                        json!({"type":"response.created","response":{"id":"idle-turn"}}),
+                        json!({"type":"response.completed","response":{"id":"idle-turn","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}),
+                    ] {
+                        socket.send(Message::Text(value.to_string().into())).await.unwrap();
+                    }
+                    if !disconnect.is_cancelled() {
+                        disconnect.cancelled().await;
+                        socket.send(Message::Close(None)).await.unwrap();
+                        return;
+                    }
+                }
+            }) }
+        }))).await;
+        let old_upstream = std::mem::replace(&mut fixture.upstream, upstream);
+        old_upstream.close().await;
+        let mut home = home::HomePeer::start_application(&mut fixture, false).await;
+        let server = Server::start(oxyproxy_api::http::public::responses::http::routes(fixture.public.clone())).await;
+        let Upgraded::Connected { mut socket, .. } = connect(&format!("{}/v1/responses", server.url), "downstream-a").await
+        else { panic!("Home Responses websocket rejected") };
+        let create = json!({"type":"response.create","model":"gpt-live-1-codex","input":[{"role":"user","content":"full context"}]}).to_string();
+        socket.send(wreq::ws::message::Message::text(create.clone())).await.unwrap();
+        assert_eq!(next(&mut socket).await["type"], "response.created");
+        assert_eq!(next(&mut socket).await["type"], "response.completed");
+        home.dispatches.recv().await.unwrap();
+        home.usage.recv().await.unwrap();
+        home.pause_release_acks();
+        disconnect.cancel();
+        assert_eq!(home.releases.recv().await.unwrap().release_seq, 1);
+        socket.send(wreq::ws::message::Message::text(create)).await.unwrap();
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), home.dispatches.recv()).await.is_err(), "redispatch must wait for Home to acknowledge the ended grant");
+        home.release_acks.add_permits(1);
+        home.dispatches.recv().await.unwrap();
+        assert_eq!(next(&mut socket).await["type"], "response.created");
+        assert_eq!(next(&mut socket).await["type"], "response.completed");
+        home.usage.recv().await.unwrap();
+        home.release_acks.add_permits(1);
+        drop(socket);
+        server.close().await;
+        assert_eq!(home.releases.recv().await.unwrap().release_seq, 2);
+        home.close().await;
+        fixture.close().await;
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn nonsteering_home_queues_native_instruction_reuse_and_rejects_new_steering() {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut fixture = Fixture::new().await;
+        let completion = Arc::new(Semaphore::new(0));
+        let finish = completion.clone();
+        let (turns, mut upstream_turns) = mpsc::unbounded_channel();
+        let upstream = Server::start(Router::new().route("/responses", get(move |ws: WebSocketUpgrade| {
+            let finish = finish.clone();
+            let turns = turns.clone();
+            async move { ws.on_upgrade(move |mut socket| async move {
+                for sequence in 1..=2 {
+                    let Some(Ok(Message::Text(text))) = socket.next().await else { panic!("continuation must reuse the same upstream socket") };
+                    let value: Value = serde_json::from_str(&text).unwrap();
+                    turns.send(value.clone()).unwrap();
+                    let parent = value["previous_response_id"].as_str().unwrap_or("");
+                    let id = format!("queued-{sequence}");
+                    socket.send(Message::Text(json!({"type":"response.created","response":{"id":id,"previous_response_id":parent}}).to_string().into())).await.unwrap();
+                    if sequence == 1 { finish.acquire().await.unwrap().forget(); }
+                    socket.send(Message::Text(json!({"type":"response.completed","response":{"id":id,"previous_response_id":parent,"status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}).to_string().into())).await.unwrap();
+                }
+                while let Some(Ok(message)) = socket.next().await { if matches!(message, Message::Close(_)) { break; } }
+            }) }
+        }))).await;
+        let old = std::mem::replace(&mut fixture.upstream, upstream);
+        old.close().await;
+        let mut home = home::HomePeer::start_application(&mut fixture, false).await;
+        let server = Server::start(oxyproxy_api::http::public::responses::http::routes(fixture.public.clone())).await;
+        let Upgraded::Connected { mut socket, .. } = connect_headers(&format!("{}/v1/responses", server.url), "downstream-a", HeaderMap::from_iter([("session-id".parse().unwrap(), "queued-session".parse().unwrap())])).await else { panic!("websocket rejected") };
+        socket.send(wreq::ws::message::Message::text(json!({"type":"response.create","model":"gpt-live-1-codex","instructions":"queued baseline","input":[],"client_metadata":{"cpa_session_instructions":"start"}}).to_string())).await.unwrap();
+        assert_eq!(next(&mut socket).await["type"], "response.created");
+        let first = upstream_turns.recv().await.unwrap();
+        assert_eq!(first["input"][0]["content"][0]["text"], "queued baseline");
+        fixture.public.coordinator.set_config(Arc::new(Config::parse_yaml(b"port: 0\nhome:\n  enabled: true\ncodex:\n  response-steering: true\n").unwrap()));
+        socket.send(wreq::ws::message::Message::text(json!({"type":"response.create","previous_response_id":"queued-1","input":[{"role":"user","content":"continue"}],"client_metadata":{"cpa_session_instructions":"reuse"}}).to_string())).await.unwrap();
+        socket.send(wreq::ws::message::Message::text(json!({"type":"response.steer","previous_response_id":"queued-1","input":[]}).to_string())).await.unwrap();
+        let rejected = next(&mut socket).await;
+        assert_eq!(rejected["type"], "error", "{rejected}");
+        assert_eq!(rejected["status"], 409);
+        completion.add_permits(1);
+        assert_eq!(next(&mut socket).await["response"]["id"], "queued-1");
+        assert_eq!(next(&mut socket).await["type"], "response.created");
+        let completed = next(&mut socket).await;
+        assert_eq!(completed["type"], "response.completed", "{completed}");
+        assert_eq!(completed["response"]["id"], "queued-2");
+        let second = upstream_turns.recv().await.unwrap();
+        assert_eq!(second["previous_response_id"], "queued-1");
+        assert_eq!(second["input"].as_array().unwrap().len(), 1);
+        assert!(second["client_metadata"].get("cpa_session_instructions").is_none());
+        home.dispatches.recv().await.unwrap();
+        assert!(home.dispatches.try_recv().is_err());
+        drop(socket);
+        server.close().await;
+        home.close().await;
+        fixture.close().await;
+    }).await.unwrap();
 }
 
 #[tokio::test]

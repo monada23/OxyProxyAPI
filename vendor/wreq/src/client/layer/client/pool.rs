@@ -80,6 +80,8 @@ struct PoolInner<T, K: Eq + Hash> {
     // state, waiting to receive a new Request to send on the socket.
     idle: LruCache<K, Vec<Idle<T>>>,
     max_idle_per_host: usize,
+    max_idle_total: usize,
+    idle_count: usize,
     // These are outstanding Checkouts that are waiting for a socket to be
     // able to send a Request one. This is used when "racing" for a new
     // connection.
@@ -106,12 +108,13 @@ struct WeakOpt<T>(Option<Weak<T>>);
 pub struct Config {
     pub idle_timeout: Option<Duration>,
     pub max_idle_per_host: usize,
+    pub max_idle_total: usize,
     pub max_pool_size: Option<NonZeroUsize>,
 }
 
 impl Config {
     pub fn is_enabled(&self) -> bool {
-        self.max_idle_per_host > 0
+        self.max_idle_per_host > 0 && self.max_idle_total > 0
     }
 }
 
@@ -125,6 +128,8 @@ impl<T, K: Key> Pool<T, K> {
                     .map_or_else(LruCache::unbounded, LruCache::new),
                 idle_interval_ref: None,
                 max_idle_per_host: config.max_idle_per_host,
+                max_idle_total: config.max_idle_total,
+                idle_count: 0,
                 waiters: HashMap::default(),
                 exec,
                 timer,
@@ -346,21 +351,50 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
         if let Some(value) = value {
             // borrow-check scope...
             {
+                if self
+                    .idle
+                    .peek(key)
+                    .is_some_and(|list| list.len() >= self.max_idle_per_host)
+                {
+                    return;
+                }
+                if self.idle_count >= self.max_idle_total {
+                    let oldest = self
+                        .idle
+                        .iter()
+                        .flat_map(|(key, list)| {
+                            list.iter()
+                                .enumerate()
+                                .map(move |(index, idle)| (key, index, idle.idle_at))
+                        })
+                        .min_by_key(|(_, _, at)| *at)
+                        .map(|(key, index, _)| (key.clone(), index));
+                    if let Some((key, index)) = oldest {
+                        let list = self.idle.peek_mut(&key).expect("oldest idle host");
+                        list.remove(index);
+                        self.idle_count -= 1;
+                        if list.is_empty() {
+                            self.idle.pop(&key);
+                        }
+                    }
+                }
+                if !self.idle.contains(key)
+                    && self.idle.len() == self.idle.cap().get()
+                    && let Some((_, list)) = self.idle.pop_lru()
+                {
+                    self.idle_count -= list.len();
+                }
                 let now = self.now();
                 let idle_list = self
                     .idle
                     .get_or_insert_mut(key.clone(), Vec::<Idle<T>>::default);
-
-                if self.max_idle_per_host <= idle_list.len() {
-                    trace!("max idle per host for {:?}, dropping connection", key);
-                    return;
-                }
 
                 debug!("pooling idle connection for {:?}", key);
                 idle_list.push(Idle {
                     value,
                     idle_at: now,
                 });
+                self.idle_count += 1;
             }
 
             self.spawn_idle_interval(__pool_ref);
@@ -451,6 +485,7 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
 
         let mut keys_to_remove = Vec::new();
         for (key, values) in self.idle.iter_mut() {
+            let before = values.len();
             values.retain(|entry| {
                 if !entry.value.is_open() {
                     trace!("idle interval evicting closed for {:?}", key);
@@ -466,6 +501,7 @@ impl<T: Poolable, K: Key> PoolInner<T, K> {
                 // Otherwise, keep this value...
                 true
             });
+            self.idle_count -= before - values.len();
 
             // If the list is empty, remove the key.
             if values.is_empty() {
@@ -624,6 +660,7 @@ impl<T: Poolable, K: Key> Checkout<T, K> {
             let mut inner = self.pool.inner.as_ref()?.lock();
             let expiration = Expiration::new(inner.timeout);
             let now = inner.now();
+            let before = inner.idle.peek(&self.key).map_or(0, Vec::len);
             let maybe_entry = inner.idle.get_mut(&self.key).and_then(|list| {
                 trace!("take? {:?}: expiration = {:?}", self.key, expiration.0);
                 // A block to end the mutable borrow on list,
@@ -637,6 +674,8 @@ impl<T: Poolable, K: Key> Checkout<T, K> {
                 }
                 .map(|e| (e, list.is_empty()))
             });
+            let after = inner.idle.peek(&self.key).map_or(0, Vec::len);
+            inner.idle_count -= before - after;
 
             let (entry, empty) = if let Some((e, empty)) = maybe_entry {
                 (Some(e), empty)
@@ -856,6 +895,7 @@ mod tests {
             super::Config {
                 idle_timeout: Some(Duration::from_millis(100)),
                 max_idle_per_host: max_idle,
+                max_idle_total: usize::MAX,
                 max_pool_size: None,
             },
             Executor::default(),
@@ -970,6 +1010,7 @@ mod tests {
             super::Config {
                 idle_timeout: Some(Duration::from_millis(10)),
                 max_idle_per_host: usize::MAX,
+                max_idle_total: usize::MAX,
                 max_pool_size: None,
             },
             Executor::default(),
@@ -1090,6 +1131,7 @@ mod tests {
             super::Config {
                 idle_timeout: Some(Duration::from_millis(100)),
                 max_idle_per_host: usize::MAX,
+                max_idle_total: usize::MAX,
                 max_pool_size: Some(NonZero::new(2).expect("max pool size")),
             },
             Executor::default(),
@@ -1106,5 +1148,38 @@ mod tests {
         assert!(pool.locked().idle.get(&key1).is_none());
         assert!(pool.locked().idle.get(&key2).is_some());
         assert!(pool.locked().idle.get(&key3).is_some());
+    }
+    #[tokio::test]
+    async fn test_pool_total_idle_limit_preserves_active_and_checkout_accounting() {
+        let pool = Pool::new(
+            super::Config {
+                idle_timeout: None,
+                max_idle_per_host: 2,
+                max_idle_total: 2,
+                max_pool_size: None,
+            },
+            Executor::default(),
+            Timer::empty(),
+        );
+        let foo = host_key("foo");
+        let bar = host_key("bar");
+        let active = pool.pooled(c(foo.clone()), Uniq(10));
+        pool.pooled(c(foo.clone()), Uniq(1));
+        pool.pooled(c(foo.clone()), Uniq(2));
+        pool.pooled(c(bar.clone()), Uniq(3));
+        assert_eq!(pool.locked().idle_count, 2);
+        assert_eq!(pool.locked().idle.peek(&foo).unwrap().len(), 1);
+        assert_eq!(*active, Uniq(10));
+        let checked_out = pool.checkout(bar).await.unwrap();
+        assert_eq!(*checked_out, Uniq(3));
+        assert_eq!(pool.locked().idle_count, 1);
+        drop(active);
+        drop(checked_out);
+        let inner = pool.locked();
+        assert_eq!(inner.idle_count, 2);
+        assert_eq!(
+            inner.idle.iter().map(|(_, list)| list.len()).sum::<usize>(),
+            2
+        );
     }
 }

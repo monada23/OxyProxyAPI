@@ -1,4 +1,5 @@
 mod client;
+mod i18n;
 mod interaction;
 
 use super::{Result, RuntimeError};
@@ -126,6 +127,26 @@ impl ManagementClient {
             "management API probe returned {status}"
         )))
     }
+    pub async fn preflight(&self) -> Result<()> {
+        if !self.supports_v8().await? {
+            let (status, _, bytes) = self
+                .request(
+                    Method::GET,
+                    "/v0/management/config",
+                    Bytes::new(),
+                    HeaderMap::new(),
+                )
+                .await?;
+            if !status.is_success() {
+                return Err(RuntimeError::Storage(format!(
+                    "management API probe returned {status}: {}",
+                    String::from_utf8_lossy(&bytes)
+                )));
+            }
+            let _: serde_json::Value = serde_json::from_slice(&bytes)?;
+        }
+        Ok(())
+    }
     pub async fn resource(
         &self,
         method: Method,
@@ -135,16 +156,30 @@ impl ManagementClient {
         headers: HeaderMap,
     ) -> Result<(HeaderMap, Bytes)> {
         let modern = self.supports_v8().await?;
-        let (status, headers, bytes) = self
-            .request(method, if modern { v8 } else { v0 }, body, headers)
+        let (mut status, mut response_headers, mut bytes) = self
+            .request(
+                method.clone(),
+                if modern { v8 } else { v0 },
+                body.clone(),
+                headers.clone(),
+            )
             .await?;
+        if modern
+            && v8 != v0
+            && matches!(
+                status,
+                StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+            )
+        {
+            (status, response_headers, bytes) = self.request(method, v0, body, headers).await?;
+        }
         if !status.is_success() {
             return Err(RuntimeError::Storage(format!(
                 "management API returned {status}: {}",
                 String::from_utf8_lossy(&bytes)
             )));
         }
-        Ok((headers, bytes))
+        Ok((response_headers, bytes))
     }
 }
 struct TerminalGuard {
@@ -153,7 +188,9 @@ struct TerminalGuard {
 impl TerminalGuard {
     fn enter() -> Result<Self> {
         terminal::enable_raw_mode()?;
-        let mut guard = Self { writer: io::stdout() };
+        let mut guard = Self {
+            writer: io::stdout(),
+        };
         execute!(&mut guard.writer, EnterAlternateScreen)?;
         Ok(guard)
     }
@@ -175,6 +212,7 @@ pub async fn run_mode(
     standalone: bool,
     log_hook: Option<Arc<AppLogHook>>,
 ) -> Result<()> {
+    client.preflight().await?;
     use interaction::{Action, Ui};
     let mut terminal_guard = TerminalGuard::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(&mut terminal_guard.writer))?;
@@ -247,14 +285,7 @@ pub async fn run_mode(
                     Constraint::Length(3),
                 ])
                 .split(frame.area());
-            let labels = [
-                "Dashboard",
-                "Configuration",
-                "Credentials",
-                "API Keys",
-                "OAuth",
-                "Logs",
-            ];
+            let labels = ui.tabs();
             let titles = labels
                 .iter()
                 .take(if ui.logs_enabled { 6 } else { 5 })
@@ -270,12 +301,12 @@ pub async fn run_mode(
             frame.render_widget(
                 Paragraph::new(ui.content())
                     .wrap(Wrap { trim: false })
-                    .scroll((ui.scroll, 0))
+                    .scroll((ui.viewport_scroll(areas[1].height.saturating_sub(2)), 0))
                     .block(Block::default().borders(Borders::ALL)),
                 areas[1],
             );
             frame.render_widget(
-                Paragraph::new(format!("{}\n{}", ui.hint(), ui.status))
+                Paragraph::new(format!("{}\n{}", ui.footer(), ui.status))
                     .block(Block::default().borders(Borders::ALL)),
                 areas[2],
             );
@@ -451,9 +482,48 @@ async fn execute_command(client: &ManagementClient, command: &str) -> Result<Str
             (method, path.to_owned(), body.as_bytes().to_vec())
         }
     };
-    let (status, _, bytes) = client
-        .request(method, &path, Bytes::from(body), HeaderMap::new())
+    let (mut status, _, mut bytes) = client
+        .request(
+            method.clone(),
+            &path,
+            Bytes::from(body.clone()),
+            HeaderMap::new(),
+        )
         .await?;
+    if matches!(
+        status,
+        StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+    ) && client.supports_v8().await?
+        && path.starts_with("/v8/management/")
+    {
+        let fallback = match verb {
+            "enable" | "disable" | "refresh" | "delete" => {
+                path.replace("/v8/management/credentials", "/v0/management/auth-files")
+            }
+            "oauth" => format!(
+                "/v0/management/{}-auth-url?is_webui=true",
+                if arguments == "claude" {
+                    "anthropic"
+                } else {
+                    arguments
+                }
+            ),
+            "oauth-status" => path.replace(
+                "/v8/management/oauth/status",
+                "/v0/management/get-auth-status",
+            ),
+            "oauth-cancel" => path.replace(
+                "/v8/management/oauth/session",
+                "/v0/management/oauth-session",
+            ),
+            _ => path.clone(),
+        };
+        if fallback != path {
+            (status, _, bytes) = client
+                .request(method, &fallback, Bytes::from(body), HeaderMap::new())
+                .await?;
+        }
+    }
     if !status.is_success() {
         return Err(RuntimeError::Storage(format!(
             "{status}: {}",

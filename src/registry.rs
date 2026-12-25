@@ -66,12 +66,66 @@ struct Suspension {
 }
 
 #[derive(Default)]
+pub(crate) struct ClientModelProjection {
+    pub suspension: Option<(&'static str, Option<Instant>)>,
+    pub quota_until: Option<Instant>,
+}
+
+#[derive(Default)]
 struct State {
     generation: u64,
     registrations: HashMap<CredentialId, Registration>,
     epochs: HashMap<CredentialId, u64>,
     quota: HashMap<(CredentialId, Arc<str>), Instant>,
     suspensions: HashMap<(CredentialId, Arc<str>), Suspension>,
+    model_info: HashMap<Arc<str>, (Arc<ModelInfo>, usize, usize)>,
+}
+
+fn add_model_info(
+    info: &mut HashMap<Arc<str>, (Arc<ModelInfo>, usize, usize)>,
+    models: &[Arc<ModelInfo>],
+) {
+    for model in models {
+        let web_search =
+            usize::from(model.metadata.get("supports_web_search") == Some(&Value::Bool(true)));
+        let entry = info
+            .entry(model.id.clone())
+            .and_modify(|entry| {
+                entry.0 = model.clone();
+                entry.1 += 1;
+                entry.2 += web_search;
+            })
+            .or_insert_with(|| (model.clone(), 1, web_search));
+        if entry.2 > 0 && entry.0.metadata.get("supports_web_search") != Some(&Value::Bool(true)) {
+            Arc::make_mut(&mut entry.0)
+                .metadata
+                .insert("supports_web_search".into(), Value::Bool(true));
+        }
+    }
+}
+
+fn remove_model_info(
+    info: &mut HashMap<Arc<str>, (Arc<ModelInfo>, usize, usize)>,
+    models: &[Arc<ModelInfo>],
+) {
+    for model in models {
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = info.entry(model.id.clone())
+        {
+            let value = entry.get_mut();
+            value.1 -= 1;
+            value.2 -=
+                usize::from(model.metadata.get("supports_web_search") == Some(&Value::Bool(true)));
+            if value.1 == 0 {
+                entry.remove();
+            } else if value.2 == 0
+                && value.0.metadata.get("supports_web_search") == Some(&Value::Bool(true))
+            {
+                Arc::make_mut(&mut value.0)
+                    .metadata
+                    .remove("supports_web_search");
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -80,6 +134,23 @@ pub struct ModelRegistry {
 }
 
 impl ModelRegistry {
+    /// Published model metadata, independent of temporary credential availability.
+    pub fn lookup_model_info(&self, id: &str, provider: &str) -> Option<Arc<ModelInfo>> {
+        let state = self.state.read().unwrap_or_else(|error| error.into_inner());
+        state
+            .registrations
+            .values()
+            .filter(|registration| {
+                provider.is_empty() || registration.provider.eq_ignore_ascii_case(provider.trim())
+            })
+            .find_map(|registration| {
+                registration
+                    .models
+                    .iter()
+                    .find(|model| model.id.trim().eq_ignore_ascii_case(id.trim()))
+                    .cloned()
+            })
+    }
     pub fn register(
         &self,
         credential: CredentialId,
@@ -90,7 +161,8 @@ impl ModelRegistry {
         let epoch = state.epochs.entry(credential.clone()).or_default();
         *epoch += 1;
         let epoch = *epoch;
-        state.registrations.insert(
+        add_model_info(&mut state.model_info, &models);
+        let previous = state.registrations.insert(
             credential,
             Registration {
                 epoch,
@@ -98,6 +170,9 @@ impl ModelRegistry {
                 models,
             },
         );
+        if let Some(previous) = previous {
+            remove_model_info(&mut state.model_info, &previous.models);
+        }
         state.generation += 1;
         epoch
     }
@@ -109,21 +184,29 @@ impl ModelRegistry {
         models: Arc<[Arc<ModelInfo>]>,
     ) -> bool {
         let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
-        let Some(registration) = state
-            .registrations
+        let State {
+            registrations,
+            model_info,
+            generation,
+            ..
+        } = &mut *state;
+        let Some(registration) = registrations
             .get_mut(credential)
             .filter(|r| r.epoch == epoch)
         else {
             return false;
         };
-        registration.models = models;
-        state.generation += 1;
+        add_model_info(model_info, &models);
+        let previous = std::mem::replace(&mut registration.models, models);
+        remove_model_info(model_info, &previous);
+        *generation += 1;
         true
     }
 
     pub fn unregister(&self, credential: &str) {
         let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
-        if state.registrations.remove(credential).is_some() {
+        if let Some(previous) = state.registrations.remove(credential) {
+            remove_model_info(&mut state.model_info, &previous.models);
             state.quota.retain(|(id, _), _| id.as_ref() != credential);
             state
                 .suspensions
@@ -165,6 +248,58 @@ impl ModelRegistry {
         state.generation += 1;
     }
 
+    pub(crate) fn project_suspensions(
+        &self,
+        credential: &str,
+        epoch: u64,
+        mut projection: impl FnMut(&ModelInfo) -> ClientModelProjection,
+    ) -> bool {
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        let Some((id, registration)) = state
+            .registrations
+            .get_key_value(credential)
+            .filter(|(_, r)| r.epoch == epoch)
+        else {
+            return false;
+        };
+        let id = id.clone();
+        let models = registration.models.clone();
+        let mut changed = false;
+        for model in models.iter() {
+            let key = (id.clone(), model.id.clone());
+            let projection = projection(model);
+            if let Some(until) = projection.quota_until {
+                if state.quota.get(&key) != Some(&until) {
+                    state.quota.insert(key.clone(), until);
+                    changed = true;
+                }
+            } else {
+                changed |= state.quota.remove(&key).is_some();
+            }
+            match projection.suspension {
+                Some((reason, until)) => {
+                    if state
+                        .suspensions
+                        .get(&key)
+                        .is_none_or(|s| s.reason.as_ref() != reason || s.until != until)
+                    {
+                        state.suspensions.insert(
+                            key,
+                            Suspension {
+                                reason: Arc::from(reason),
+                                until,
+                            },
+                        );
+                        changed = true;
+                    }
+                }
+                None => changed |= state.suspensions.remove(&key).is_some(),
+            }
+        }
+        state.generation += u64::from(changed);
+        true
+    }
+
     pub fn generation(&self) -> u64 {
         self.state
             .read()
@@ -174,6 +309,7 @@ impl ModelRegistry {
 
     pub fn available(&self, scope: &ScopeSnapshot, now: Instant) -> Vec<Arc<ModelInfo>> {
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+        let scoped = scope.providers.is_some() || scope.credentials.is_some();
         let mut models: BTreeMap<Arc<str>, (Arc<ModelInfo>, usize, usize, usize)> = BTreeMap::new();
         for (id, registration) in &state.registrations {
             if scope
@@ -185,9 +321,22 @@ impl ModelRegistry {
                 continue;
             }
             for model in registration.models.iter() {
-                let entry = models
-                    .entry(model.id.clone())
-                    .or_insert_with(|| (model.clone(), 0, 0, 0));
+                let entry = models.entry(model.id.clone()).or_insert_with(|| {
+                    let info = if scoped {
+                        model.clone()
+                    } else {
+                        state.model_info[&model.id].0.clone()
+                    };
+                    (info, 0, 0, 0)
+                });
+                if scoped
+                    && model.metadata.get("supports_web_search") == Some(&Value::Bool(true))
+                    && entry.0.metadata.get("supports_web_search") != Some(&Value::Bool(true))
+                {
+                    Arc::make_mut(&mut entry.0)
+                        .metadata
+                        .insert("supports_web_search".into(), Value::Bool(true));
+                }
                 let suspension = state
                     .suspensions
                     .get(&(id.clone(), model.id.clone()))
@@ -287,6 +436,8 @@ pub fn model_projection(model: &ModelInfo, format: &str) -> Value {
                 ("display_name", "displayName"),
                 ("description", "description"),
                 ("supportedGenerationMethods", "supportedGenerationMethods"),
+                ("supported_input_modalities", "supportedInputModalities"),
+                ("supported_output_modalities", "supportedOutputModalities"),
                 ("supportedInputModalities", "supportedInputModalities"),
                 ("supportedOutputModalities", "supportedOutputModalities"),
             ] {
@@ -358,4 +509,122 @@ pub fn model_projection(model: &ModelInfo, format: &str) -> Value {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scheduler_projections_reject_superseded_registration_epochs() {
+        let registry = ModelRegistry::default();
+        let models = Arc::from([Arc::new(ModelInfo {
+            id: "model".into(),
+            ..Default::default()
+        })]);
+        let stale = registry.register("auth".into(), "meta".into(), models);
+        let (_, models) = registry.models_for_credential("auth").unwrap();
+        let current = registry.register("auth".into(), "meta".into(), models);
+        let generation = registry.generation();
+        assert!(
+            !registry
+                .project_suspensions("auth", stale, |_| panic!("stale projection was evaluated"))
+        );
+        assert_eq!(registry.generation(), generation);
+        assert_eq!(
+            registry
+                .available(&ScopeSnapshot::default(), Instant::now())
+                .len(),
+            1
+        );
+        assert!(
+            registry.project_suspensions("auth", current, |_| ClientModelProjection {
+                suspension: Some(("unavailable", None)),
+                ..Default::default()
+            })
+        );
+        assert!(
+            registry
+                .available(&ScopeSnapshot::default(), Instant::now())
+                .is_empty()
+        );
+        registry.unregister("auth");
+        let generation = registry.generation();
+        assert!(!registry.project_suspensions("auth", current, |_| panic!(
+            "removed projection was evaluated"
+        )));
+        assert_eq!(registry.generation(), generation);
+    }
+
+    #[test]
+    fn duplicate_model_projection_keeps_latest_registration_until_last_binding_is_removed() {
+        let registry = ModelRegistry::default();
+        let model = |length| {
+            Arc::new(ModelInfo {
+                id: "shared".into(),
+                metadata: BTreeMap::from([("context_length".into(), json!(length))]),
+                ..Default::default()
+            })
+        };
+        let first = registry.register("first".into(), "provider".into(), Arc::from([model(100)]));
+        registry.register("second".into(), "provider".into(), Arc::from([model(200)]));
+        let scope = ScopeSnapshot::default();
+        assert_eq!(
+            registry.available(&scope, Instant::now())[0].metadata["context_length"],
+            200
+        );
+        registry.unregister("second");
+        assert_eq!(
+            registry.available(&scope, Instant::now())[0].metadata["context_length"],
+            200
+        );
+        assert!(registry.replace_fenced("first", first, Arc::from([model(300)])));
+        assert_eq!(
+            registry.available(&scope, Instant::now())[0].metadata["context_length"],
+            300
+        );
+        registry.unregister("first");
+        assert_eq!(
+            registry.available(&scope, Instant::now()),
+            Vec::<Arc<ModelInfo>>::new()
+        );
+        registry.register("first".into(), "provider".into(), Arc::from([model(400)]));
+        assert_eq!(
+            registry.available(&scope, Instant::now())[0].metadata["context_length"],
+            400
+        );
+    }
+
+    #[test]
+    fn shared_models_keep_web_search_until_the_last_supporting_binding_is_removed() {
+        let registry = ModelRegistry::default();
+        let model = |search| {
+            Arc::new(ModelInfo {
+                id: "shared".into(),
+                metadata: BTreeMap::from([("supports_web_search".into(), json!(search))]),
+                ..Default::default()
+            })
+        };
+        let epoch = registry.register(
+            "search".into(),
+            "antigravity".into(),
+            Arc::from([model(true)]),
+        );
+        registry.register(
+            "plain".into(),
+            "antigravity".into(),
+            Arc::from([model(false)]),
+        );
+        assert_eq!(
+            registry.available(&ScopeSnapshot::default(), Instant::now())[0].metadata["supports_web_search"],
+            true
+        );
+        registry.replace_fenced("search", epoch, Arc::from([model(false)]));
+        assert_ne!(
+            registry.available(&ScopeSnapshot::default(), Instant::now())[0]
+                .metadata
+                .get("supports_web_search"),
+            Some(&Value::Bool(true))
+        );
+    }
 }

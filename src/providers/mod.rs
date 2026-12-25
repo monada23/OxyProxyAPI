@@ -7,6 +7,7 @@ pub mod gemini;
 pub mod kimi;
 pub mod meta;
 pub mod openai;
+mod request_summary;
 pub mod xai;
 
 use std::sync::Arc;
@@ -18,11 +19,11 @@ pub enum PreparedState {
     Codex(Arc<codex::PreparedState>),
     Copilot(Arc<copilot::PreparedState>),
     Devin(Arc<devin::PreparedState>),
+    Gemini(Arc<gemini::continuation::Tracker>),
     Meta(Arc<meta::PreparedState>),
     OpenAi(Arc<openai::PreparedState>),
     Xai(Arc<xai::PreparedState>),
 }
-
 pub enum ProviderExecutor {
     Antigravity(antigravity::AntigravityProvider),
     Claude(claude::ClaudeProvider),
@@ -33,7 +34,7 @@ pub enum ProviderExecutor {
     Kimi(kimi::KimiProvider),
     Meta(meta::MetaProvider),
     OpenAi(openai::OpenAiCompatProvider),
-    Xai(xai::XaiProvider),
+    Xai(Arc<xai::XaiProvider>),
 }
 
 type CoreResult<T> = Result<T, crate::core::ExecutionError>;

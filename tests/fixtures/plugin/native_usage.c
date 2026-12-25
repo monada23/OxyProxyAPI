@@ -16,13 +16,14 @@ static int reply(buffer *out,const char *json) {
 static void release(void *ptr,size_t len) { (void)len; free(ptr); }
 static void shutdown_plugin(void) {}
 static int call(const char *method,const uint8_t *bytes,size_t len,buffer *out) {
- if(!strcmp(method,"plugin.register")) return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"usage-publication\"},\"capabilities\":{\"executor\":true,\"usage_plugin\":true}}}");
+ if(!strcmp(method,"plugin.register")) return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"usage-publication\",\"version\":\"fixture\",\"author\":\"fixture\",\"githubrepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"executor\":true,\"executor_input_formats\":[\"openai\"],\"executor_output_formats\":[\"EXECUTOR_FORMAT\"],\"response_after_translator\":true,\"usage_plugin\":true}}}");
  if(!strcmp(method,"usage.handle")) {
   atomic_fetch_add(&usages,1);
   buffer response={0}; int rc=host->call(host->host_ctx,"host.log",bytes,len,&response);
   if(response.ptr) host->free_buffer(response.ptr,response.len);
   return rc ? rc : reply(out,"{\"ok\":true,\"result\":null}");
  }
+ if(!strcmp(method,"response.normalize_after")) return reply(out,"{\"ok\":true,\"result\":{\"Body\":\"VISIBLE_USAGE\"}}");
  if(!strcmp(method,"executor.execute")) {
   atomic_fetch_add(&executions,1);
   return reply(out,"{\"ok\":true,\"result\":{\"Payload\":\"USAGE_PAYLOAD\"}}");

@@ -1,6 +1,6 @@
 use super::DiscoveredService;
 use crate::runtime::{Result, RuntimeError};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 #[derive(Clone, Debug)]
 pub struct TxtOptions {
     pub path: String,
@@ -145,20 +145,77 @@ pub fn build_txt_records(options: &TxtOptions) -> Result<Vec<String>> {
     }
     Ok(records)
 }
-pub fn apply_txt_records(service: &mut DiscoveredService, records: &[String]) -> bool {
+pub(super) fn apply_wire_txt(service: &mut DiscoveredService, mut wire: &[u8]) -> bool {
+    let mut records = Vec::new();
+    while let Some((&length, remaining)) = wire.split_first() {
+        let length = usize::from(length);
+        if records.len() == 64 || remaining.len() < length {
+            return false;
+        }
+        records.push(&remaining[..length]);
+        wire = &remaining[length..];
+    }
+    apply_txt_bytes(service, records.iter().copied())
+}
+
+pub fn apply_txt_records(service: &mut DiscoveredService, records: &[impl AsRef<str>]) -> bool {
+    apply_txt_bytes(
+        service,
+        records.iter().map(|record| record.as_ref().as_bytes()),
+    )
+}
+
+fn apply_txt_bytes<'a>(
+    service: &mut DiscoveredService,
+    records: impl ExactSizeIterator<Item = &'a [u8]> + Clone,
+) -> bool {
+    let draft = records.clone().any(|record| {
+        record
+            .split(|byte| *byte == b'=')
+            .next()
+            .is_some_and(|key| key.eq_ignore_ascii_case(b"txtvers"))
+    });
     if records.len() > 64
-        || records.iter().any(|record| record.len() > 255)
-        || records.iter().map(|record| record.len() + 1).sum::<usize>() > 16 * 1024
+        || records.clone().any(|record| record.len() > 255)
+        || records
+            .clone()
+            .map(|record| record.len() + 1)
+            .sum::<usize>()
+            > if draft { 400 } else { 16 * 1024 }
     {
         return false;
     }
     let mut parsed = BTreeMap::new();
     for record in records {
-        let (key, value) = record.split_once('=').unwrap_or((record, ""));
-        if !key.is_empty() && printable(key) {
-            parsed
-                .entry(key.to_ascii_lowercase())
-                .or_insert_with(|| value.to_owned());
+        let mut parts = record.splitn(2, |byte| *byte == b'=');
+        let key = parts.next().unwrap();
+        let value = parts.next().unwrap_or_default();
+        let Ok(key) = std::str::from_utf8(key) else {
+            continue;
+        };
+        if !key.is_empty()
+            && printable(key)
+            && let Entry::Vacant(entry) = parsed.entry(key.to_ascii_lowercase())
+        {
+            if draft
+                && matches!(
+                    entry.key().as_str(),
+                    "txtvers"
+                        | "path"
+                        | "tls"
+                        | "auth"
+                        | "protocols"
+                        | "auth_type"
+                        | "product"
+                        | "id"
+                        | "role"
+                )
+                && (value.is_empty() || !value.iter().all(|byte| (0x20..=0x7e).contains(byte)))
+            {
+                return false;
+            }
+            // Raw TXT is a text display; validation and wire budgets use the original bytes.
+            entry.insert(String::from_utf8_lossy(value).into_owned());
         }
     }
     service.raw_txt = parsed;
@@ -173,7 +230,6 @@ pub fn apply_txt_records(service: &mut DiscoveredService, records: &[String]) ->
     service.endpoints.clear();
     service.auth_required = false;
     service.tls = false;
-    let draft = parsed.contains_key("txtvers");
     service.version = get(if draft { "txtvers" } else { "version" }).into();
     if service.version != "1" {
         return false;
@@ -184,27 +240,6 @@ pub fn apply_txt_records(service: &mut DiscoveredService, records: &[String]) ->
         _ => return false,
     };
     if draft {
-        if records.iter().map(|record| record.len() + 1).sum::<usize>() > 400 {
-            return false;
-        }
-        for key in [
-            "txtvers",
-            "path",
-            "tls",
-            "auth",
-            "protocols",
-            "auth_type",
-            "product",
-            "id",
-            "role",
-        ] {
-            if parsed
-                .get(key)
-                .is_some_and(|value| value.is_empty() || !printable(value))
-            {
-                return false;
-            }
-        }
         let auth = match get("auth") {
             "1" => true,
             "0" => false,
@@ -331,5 +366,43 @@ mod tests {
                 &records.into_iter().map(str::to_owned).collect::<Vec<_>>()
             ));
         }
+    }
+
+    #[test]
+    fn binary_extensions_preserve_valid_services_and_byte_validation() {
+        let base = [
+            b"txtvers=1".as_slice(),
+            b"path=/gateway",
+            b"tls=1",
+            b"auth=1",
+            b"protocols=responses",
+            b"x-binary=\xff\0=\x80",
+        ];
+        let encode = |records: &[&[u8]]| {
+            let mut wire = Vec::new();
+            for record in records {
+                wire.push(u8::try_from(record.len()).unwrap());
+                wire.extend_from_slice(record);
+            }
+            wire
+        };
+        let mut service = DiscoveredService::default();
+        assert!(apply_wire_txt(&mut service, &encode(&base)));
+        assert_eq!(service.endpoints["responses"], "/gateway/v1/responses");
+        assert!(service.tls && service.auth_required);
+        let mut duplicate = base.to_vec();
+        duplicate.push(b"path=\xff");
+        duplicate.push(b"\xff=ignored");
+        assert!(apply_wire_txt(&mut service, &encode(&duplicate)));
+        assert_eq!(service.path, "/gateway");
+        let mut records = base.to_vec();
+        let mut extension = vec![0xff; 255];
+        extension[..2].copy_from_slice(b"x=");
+        records.push(&extension);
+        let mut tail = vec![0xff; 400 - encode(&records).len() - 1];
+        tail[..2].copy_from_slice(b"y=");
+        records.push(&tail);
+        assert_eq!(encode(&records).len(), 400);
+        assert!(apply_wire_txt(&mut service, &encode(&records)));
     }
 }

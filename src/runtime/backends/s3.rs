@@ -1,6 +1,6 @@
 use super::Mirror;
 use crate::{
-    runtime::{Result, RuntimeError, atomic_write},
+    runtime::{Result, RuntimeError},
     transport::{ProxyConfig, Transport, TransportProfile, TransportRequest},
 };
 use bytes::Bytes;
@@ -364,20 +364,33 @@ impl S3Store {
                         "S3 credential GET returned {status}"
                     )));
                 }
-                auths.insert(name.into(), serde_json::from_slice(&bytes)?);
+                auths.insert(name.into(), bytes.to_vec());
             }
             token = listing.next_continuation_token;
             if token.is_none() {
                 break;
             }
         }
-        self.mirror.install_auths(auths)
+        self.mirror.install_auth_bytes(auths)
     }
     pub async fn save_config(&self, bytes: &[u8]) -> Result<()> {
-        let bytes = crate::config::Config::prepare_upload(bytes)
+        self.persist_config(bytes, false).await
+    }
+    pub(super) async fn persist_config_file(&self, bytes: &[u8]) -> Result<()> {
+        self.persist_config(bytes, true).await
+    }
+    async fn persist_config(&self, bytes: &[u8], watched: bool) -> Result<()> {
+        let supplied = bytes;
+        let bytes = crate::config::Config::prepare_upload(supplied)
             .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
         let _gate = self.config_gate.lock().await;
         let local = self.mirror.config_snapshot()?;
+        if watched
+            && (local.as_deref() != Some(supplied)
+                || self.mirror.observed_config().as_deref() == Some(supplied))
+        {
+            return Ok(());
+        }
         let mut baseline = self.config_etag.lock().await;
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -399,75 +412,91 @@ impl S3Store {
                 "S3 conditional config write returned {status}"
             )));
         }
-        // A missing PUT ETag must not discard the last proven baseline.
-        if let Some(etag) = response.get(http::header::ETAG) {
-            *baseline = Some(etag.clone());
-        }
+        // A later GET could observe a peer's version rather than this PUT's.
+        let etag = object_config_etag(response.get(http::header::ETAG)).map_err(|error| {
+            RuntimeError::Storage(format!(
+                "config upload succeeded but the version is unknown: {error}"
+            ))
+        })?;
+        *baseline = Some(etag);
         self.mirror
             .install_config_if_unchanged(&bytes, local.as_deref())
     }
     pub async fn save_auth(&self, name: &str, value: &Value) -> Result<()> {
-        let path = self.mirror.auth_path(name)?;
         if !value.is_object() {
             return Err(RuntimeError::Invalid("credential must be an object".into()));
         }
-        let bytes = serde_json::to_vec(value)?;
-        let (status, _, _) = self
-            .send(
-                Method::PUT,
-                &self.key(&format!("auths/{name}")),
-                HeaderMap::new(),
-                Bytes::copy_from_slice(&bytes),
-            )
-            .await?;
-        if !status.is_success() {
-            return Err(RuntimeError::Storage(format!(
-                "S3 credential write returned {status}"
-            )));
-        }
-        atomic_write(&path, &bytes)
+        self.save_auth_payload(name, &serde_json::to_vec(value)?)
+            .await
     }
     pub async fn save_auth_bytes(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        let path = self.mirror.auth_path(name)?;
         let value: Value = serde_json::from_slice(bytes)?;
         if !value.is_object() {
             return Err(RuntimeError::Invalid("credential must be an object".into()));
         }
-        let (status, _, _) = self
-            .send(
-                Method::PUT,
-                &self.key(&format!("auths/{name}")),
-                HeaderMap::new(),
-                Bytes::copy_from_slice(bytes),
-            )
-            .await?;
-        if !status.is_success() {
-            return Err(RuntimeError::Storage(format!(
-                "S3 credential write returned {status}"
-            )));
-        }
-        atomic_write(&path, bytes)
+        self.save_auth_payload(name, bytes).await
+    }
+    async fn save_auth_payload(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let _gate = self.mirror.auth_gate.lock().await;
+        let local = self.mirror.auth_file_snapshot(name)?;
+        self.publish_auth(name, Some(bytes)).await?;
+        self.mirror
+            .install_auth_if_unchanged(name, Some(bytes), local.as_deref())
     }
     pub async fn delete_auth(&self, name: &str) -> Result<()> {
-        let path = self.mirror.auth_path(name)?;
+        let _gate = self.mirror.auth_gate.lock().await;
+        let local = self.mirror.auth_file_snapshot(name)?;
+        self.publish_auth(name, None).await?;
+        self.mirror
+            .install_auth_if_unchanged(name, None, local.as_deref())
+    }
+    pub(super) async fn persist_auth_file(
+        &self,
+        name: &str,
+        expected: Option<&[u8]>,
+        bytes: Option<&[u8]>,
+    ) -> Result<()> {
+        let _gate = self.mirror.auth_gate.lock().await;
+        if self.mirror.auth_file_snapshot(name)?.as_deref() != bytes
+            || !self.mirror.auth_is_observed(name, expected)
+        {
+            return Err(RuntimeError::Storage(
+                "local credential changed during synchronization".into(),
+            ));
+        }
+        if let Some(bytes) = bytes {
+            let value: Value = serde_json::from_slice(bytes)?;
+            if !value.is_object() {
+                return Err(RuntimeError::Invalid("credential must be an object".into()));
+            }
+        }
+        self.publish_auth(name, bytes).await
+    }
+    async fn publish_auth(&self, name: &str, bytes: Option<&[u8]>) -> Result<()> {
+        self.mirror.auth_path(name)?;
         let (status, _, _) = self
             .send(
-                Method::DELETE,
+                if bytes.is_some() {
+                    Method::PUT
+                } else {
+                    Method::DELETE
+                },
                 &self.key(&format!("auths/{name}")),
                 HeaderMap::new(),
-                Bytes::new(),
+                bytes.map(Bytes::copy_from_slice).unwrap_or_default(),
             )
             .await?;
-        if !status.is_success() && status != StatusCode::NOT_FOUND {
+        if !status.is_success() && !(bytes.is_none() && status == StatusCode::NOT_FOUND) {
             return Err(RuntimeError::Storage(format!(
-                "S3 credential delete returned {status}"
+                "S3 credential publication returned {status}"
             )));
         }
-        match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
+        if let Some(bytes) = bytes {
+            self.mirror.record_auth(name, bytes);
+        } else {
+            self.mirror.forget_auth(name);
         }
+        Ok(())
     }
     async fn create_once(&self, key: &str, bytes: &[u8]) -> Result<bool> {
         let mut headers = HeaderMap::new();
@@ -669,4 +698,34 @@ impl S3Store {
         claims.remove(key);
         Ok(())
     }
+}
+
+fn object_config_etag(header: Option<&HeaderValue>) -> Result<HeaderValue> {
+    let original = header
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let value = original.trim();
+    let quoted = value.len() >= 2 && value.starts_with('"') && value.ends_with('"');
+    let etag = if quoted {
+        &value[1..value.len() - 1]
+    } else if value.starts_with("W/") {
+        ""
+    } else {
+        value
+    };
+    if etag.is_empty() || etag.contains(['"', ' ', '\t']) {
+        return Err(RuntimeError::Storage(
+            "config response requires a nonempty strong ETag".into(),
+        ));
+    }
+    // Quote bare values so If-Match never treats a literal ETag as a wildcard.
+    if quoted {
+        if let Some(header) = header.filter(|_| value == original) {
+            return Ok(header.clone());
+        }
+        HeaderValue::from_str(value)
+    } else {
+        HeaderValue::from_str(&format!("\"{etag}\""))
+    }
+    .map_err(|error| RuntimeError::Storage(error.to_string()))
 }

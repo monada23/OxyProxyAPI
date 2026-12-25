@@ -123,7 +123,7 @@ impl HomeClient {
     pub async fn sync_balance(&self, cancel: &CancellationToken) -> Result<()> {
         use std::sync::atomic::Ordering;
         if !self.config.cluster_discovery
-            || self.config.lifecycle_revision <= 0
+            || self.lifecycle_settings().revision <= 0
             || self.legacy_membership.load(Ordering::Acquire)
             || !self.heartbeat_ok()
             || self.ambiguous.load(Ordering::Acquire)

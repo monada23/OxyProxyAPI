@@ -5,6 +5,7 @@ mod ws;
 pub use ws::WebSocketUpgrade;
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io,
     pin::Pin,
@@ -27,7 +28,7 @@ use wreq::{
     Client, Proxy,
     header::OrigHeaderMap,
     tls::{
-        AlpnProtocol, ExtensionType, KeyShare, TlsOptions,
+        AlpnProtocol, ExtensionType, KeyShare,
         trust::{CertStore, Identity},
     },
 };
@@ -96,8 +97,89 @@ pub enum ProxyConfig {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ConnectionPool {
     Shared,
-    Credential(Arc<str>),
+    ProviderDefault,
+    Credential {
+        scope: Arc<str>,
+        generation: u64,
+        idle_timeout: Duration,
+        max_idle: usize,
+        invalid_idle: Arc<str>,
+    },
     Disabled,
+}
+
+impl ConnectionPool {
+    pub fn for_credential(credential: &crate::core::CredentialSnapshot) -> Self {
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write;
+
+        let Some(settings) = credential.proxy_connection_pool.as_ref() else {
+            return Self::ProviderDefault;
+        };
+        if settings.enabled == Some(false) {
+            return Self::ProviderDefault;
+        }
+        let raw_idle = settings.idle_conn_timeout.trim();
+        let parsed_idle = crate::runtime::cli::parse_duration(raw_idle);
+        let max_idle = settings.max_idle_conns_per_host.unwrap_or(2).max(0) as usize;
+        let mut scope = if !credential.id.trim().is_empty() {
+            format!("id:{}", credential.id.trim())
+        } else if let Some(path) = credential
+            .attributes
+            .get("path")
+            .filter(|v| !v.trim().is_empty())
+        {
+            format!("path:{}", path.trim())
+        } else if let Some(source) = credential
+            .attributes
+            .get("source")
+            .filter(|v| !v.trim().is_empty())
+        {
+            format!("source:{}", source.trim())
+        } else {
+            String::new()
+        };
+        let secret = ["refresh_token", "access_token"]
+            .into_iter()
+            .find_map(|key| {
+                credential
+                    .metadata
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(|value| (key, value))
+            })
+            .or_else(|| {
+                credential
+                    .attributes
+                    .get("api_key")
+                    .map(|value| ("api_key", value.trim()))
+                    .filter(|(_, value)| !value.is_empty())
+            });
+        if let Some((kind, secret)) = secret {
+            if !scope.is_empty() {
+                scope.push('#');
+            }
+            scope.push_str(kind);
+            scope.push(':');
+            for byte in &Sha256::digest(secret.as_bytes())[..8] {
+                write!(scope, "{byte:02x}").expect("writing to String");
+            }
+        }
+        if scope.is_empty() {
+            scope.push_str("anonymous");
+        }
+        Self::Credential {
+            scope: Arc::from(scope),
+            generation: credential.pool_generation,
+            idle_timeout: parsed_idle.map_or(Duration::from_secs(300), |ns| {
+                Duration::from_nanos(ns.max(0) as u64)
+            }),
+            max_idle,
+            invalid_idle: Arc::from(if parsed_idle.is_none() { raw_idle } else { "" }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
@@ -214,9 +296,15 @@ struct ClientEntry {
     client: Client,
     touched: u64,
 }
+#[derive(Default)]
+struct ClientCache {
+    generation: u64,
+    entries: HashMap<ClientKey, ClientEntry>,
+    pools: HashMap<ClientKey, ClientEntry>,
+}
 pub struct Transport {
     config: TransportConfig,
-    clients: Mutex<HashMap<ClientKey, ClientEntry>>,
+    clients: Mutex<ClientCache>,
     clock: Mutex<u64>,
     sessions: Mutex<
         HashMap<(TransportProfile, ProxyConfig, Option<TlsConfig>), (Arc<SessionCache>, u64)>,
@@ -233,11 +321,20 @@ impl Transport {
         }
         Ok(Self {
             config,
-            clients: Mutex::new(HashMap::new()),
+            clients: Mutex::new(ClientCache::default()),
             clock: Mutex::new(0),
             sessions: Mutex::new(HashMap::new()),
             raw_sessions: Arc::default(),
         })
+    }
+    pub fn advance_pool_generation(&self) -> u64 {
+        let mut cache = self
+            .clients
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        cache.generation = cache.generation.wrapping_add(1).max(1);
+        cache.pools.clear();
+        cache.generation
     }
 
     pub async fn send(
@@ -413,6 +510,12 @@ impl Transport {
                 Some(proxy) => self.connect_explicit(authority, &proxy).await,
                 None => Ok(TransportStream::Tcp(self.connect_socket(authority).await?)),
             },
+            ProxyConfig::Explicit(proxy)
+                if proxy.trim().eq_ignore_ascii_case("direct")
+                    || proxy.trim().eq_ignore_ascii_case("none") =>
+            {
+                Ok(TransportStream::Tcp(self.connect_socket(authority).await?))
+            }
             ProxyConfig::Explicit(proxy) => self.connect_explicit(authority, proxy).await,
         }
     }
@@ -469,14 +572,16 @@ impl Transport {
         }
         let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
         if !proxy.username().is_empty() {
+            let user = proxy_userinfo(proxy.username());
+            let password = proxy_userinfo(proxy.password().unwrap_or_default());
+            let mut credentials = Vec::with_capacity(user.len() + 1 + password.len());
+            credentials.extend_from_slice(&user);
+            credentials.push(b':');
+            credentials.extend_from_slice(&password);
             use base64::{Engine, engine::general_purpose::STANDARD};
             request.push_str(&format!(
                 "Proxy-Authorization: Basic {}\r\n",
-                STANDARD.encode(format!(
-                    "{}:{}",
-                    proxy.username(),
-                    proxy.password().unwrap_or_default()
-                ))
+                STANDARD.encode(credentials)
             ));
         }
         request.push_str("\r\n");
@@ -513,9 +618,7 @@ impl Transport {
         let host = proxy
             .host_str()
             .ok_or_else(|| TransportError::Invalid("proxy URL has no host".into()))?;
-        let port = proxy
-            .port_or_known_default()
-            .ok_or_else(|| TransportError::Invalid("proxy URL has no port".into()))?;
+        let port = proxy.port().unwrap_or(1080);
         let mut stream = self.connect_socket(&format_authority(host, port)).await?;
         let auth = !proxy.username().is_empty();
         stream
@@ -526,17 +629,17 @@ impl Transport {
         match selected {
             [5, 0] => (),
             [5, 2] if auth => {
-                let user = proxy.username().as_bytes();
-                let pass = proxy.password().unwrap_or_default().as_bytes();
+                let user = proxy_userinfo(proxy.username());
+                let pass = proxy_userinfo(proxy.password().unwrap_or_default());
                 if user.len() > 255 || pass.len() > 255 {
                     return Err(TransportError::Invalid(
                         "SOCKS credentials exceed 255 bytes".into(),
                     ));
                 }
                 let mut request = vec![1, user.len() as u8];
-                request.extend_from_slice(user);
+                request.extend_from_slice(&user);
                 request.push(pass.len() as u8);
-                request.extend_from_slice(pass);
+                request.extend_from_slice(&pass);
                 stream.write_all(&request).await?;
                 let mut reply = [0; 2];
                 stream.read_exact(&mut reply).await?;
@@ -625,16 +728,47 @@ impl Transport {
         Ok(stream)
     }
 
-    fn client(&self, key: ClientKey) -> Result<Client, TransportError> {
-        let mut clients = self.clients.lock().map_err(|_| TransportError::Poisoned)?;
+    fn client(&self, mut key: ClientKey) -> Result<Client, TransportError> {
+        if let ProxyConfig::Explicit(proxy) = &key.proxy {
+            let value = proxy.trim();
+            key.proxy =
+                if value.eq_ignore_ascii_case("direct") || value.eq_ignore_ascii_case("none") {
+                    ProxyConfig::Direct
+                } else if value.is_empty() {
+                    ProxyConfig::Inherit
+                } else if value == proxy.as_ref() {
+                    ProxyConfig::Explicit(proxy.clone())
+                } else {
+                    ProxyConfig::Explicit(Arc::from(value))
+                };
+        }
+        let mut cache = self.clients.lock().map_err(|_| TransportError::Poisoned)?;
+        let credential_sessions = key.profile == TransportProfile::ClaudeInference
+            && matches!(key.pool, ConnectionPool::Credential { .. });
+        let retired = matches!(key.pool, ConnectionPool::Credential { generation, .. }
+            if generation != 0 && generation != cache.generation);
+        let unpooled = retired
+            || matches!(key.pool, ConnectionPool::Credential { idle_timeout, max_idle, .. }
+                if idle_timeout.is_zero() || max_idle == 0);
+        if unpooled {
+            key.pool = ConnectionPool::Disabled;
+        }
+        let (clients, capacity) = if matches!(key.pool, ConnectionPool::Credential { .. }) {
+            (&mut cache.pools, 512)
+        } else {
+            (&mut cache.entries, self.config.max_proxy_clients)
+        };
         let mut clock = self.clock.lock().map_err(|_| TransportError::Poisoned)?;
         *clock = clock.wrapping_add(1);
         let touched = *clock;
-        if let Some(entry) = clients.get_mut(&key) {
+        if !unpooled && let Some(entry) = clients.get_mut(&key) {
             entry.touched = touched;
             return Ok(entry.client.clone());
         }
-        let session_cache = if matches!(
+        // A pooled Claude client's sessions retire with that client, including stale generations.
+        let session_cache = if credential_sessions {
+            Some(Arc::new(SessionCache::new(32)))
+        } else if matches!(
             key.profile,
             TransportProfile::ClaudeInference | TransportProfile::ClaudeOAuth
         ) {
@@ -668,7 +802,10 @@ impl Transport {
             None
         };
         let client = make_client(&self.config, &key, session_cache)?;
-        if clients.len() >= self.config.max_proxy_clients
+        if unpooled {
+            return Ok(client);
+        }
+        if clients.len() >= capacity
             && let Some(oldest) = clients
                 .iter()
                 .min_by_key(|(_, entry)| entry.touched)
@@ -712,6 +849,12 @@ fn make_client(
         }
         ProxyConfig::Inherit => (),
         ProxyConfig::Direct => builder = builder.no_proxy(),
+        ProxyConfig::Explicit(proxy)
+            if proxy.trim().eq_ignore_ascii_case("direct")
+                || proxy.trim().eq_ignore_ascii_case("none") =>
+        {
+            builder = builder.no_proxy()
+        }
         ProxyConfig::Explicit(proxy) => {
             builder = builder.proxy(
                 Proxy::all(proxy.as_ref())
@@ -774,16 +917,26 @@ fn make_client(
             options = options.alps_protocols(std::iter::empty::<wreq::tls::AlpsProtocol>());
         }
     }
-    if matches!(key.pool, ConnectionPool::Disabled)
-        || matches!(
-            key.profile,
-            TransportProfile::Chrome133
-                | TransportProfile::ClaudeInference
-                | TransportProfile::ClaudeOAuth
-        )
-    {
-        builder = builder.pool_max_idle_per_host(0);
-    }
+    let max_idle = match &key.pool {
+        ConnectionPool::Disabled => 0,
+        _ if key.profile == TransportProfile::Chrome133 => 0,
+        ConnectionPool::Credential {
+            idle_timeout,
+            max_idle,
+            ..
+        } => {
+            builder = builder
+                .pool_idle_timeout(*idle_timeout)
+                .pool_max_idle_total(*max_idle)
+                .tcp_keepalive(Duration::from_secs(30))
+                .tcp_keepalive_interval(Duration::from_secs(30));
+            *max_idle
+        }
+        _ if key.profile != TransportProfile::Standard => 0,
+        ConnectionPool::ProviderDefault if key.proxy != ProxyConfig::Inherit => 0,
+        _ => 2,
+    };
+    builder = builder.pool_max_idle_per_host(max_idle);
     if matches!(
         key.profile,
         TransportProfile::ClaudeInference | TransportProfile::ClaudeOAuth
@@ -793,10 +946,10 @@ fn make_client(
             builder = builder.tls_session_cache(session_cache);
         }
     }
-    if matches!(key.pool, ConnectionPool::Credential(_))
-        && key.profile != TransportProfile::Chrome133
+    if let ConnectionPool::Credential { invalid_idle, .. } = &key.pool
+        && !invalid_idle.is_empty()
     {
-        builder = builder.pool_max_idle_per_host(8);
+        tracing::warn!(idle_conn_timeout = %invalid_idle, "invalid connection pool timeout; using 300s");
     }
     if key.profile == TransportProfile::Chrome133 {
         use wreq::http2::{Http2Options, PseudoId, PseudoOrder, SettingId, SettingsOrder};
@@ -1135,6 +1288,30 @@ impl AsyncWrite for TransportStream {
     }
 }
 
+fn proxy_userinfo(value: &str) -> Cow<'_, [u8]> {
+    if !value.contains('%') {
+        return Cow::Borrowed(value.as_bytes());
+    }
+    let mut decoded = Vec::with_capacity(value.len());
+    let mut remaining = value.as_bytes();
+    while let Some((&byte, tail)) = remaining.split_first() {
+        if byte == b'%'
+            && let [high, low, rest @ ..] = tail
+            && let (Some(high), Some(low)) = (
+                char::from(*high).to_digit(16),
+                char::from(*low).to_digit(16),
+            )
+        {
+            decoded.push((high * 16 + low) as u8);
+            remaining = rest;
+        } else {
+            decoded.push(byte);
+            remaining = tail;
+        }
+    }
+    Cow::Owned(decoded)
+}
+
 fn inherited_proxy() -> Option<String> {
     [
         "https_proxy",
@@ -1162,6 +1339,34 @@ pub fn request_from_prepared(
     pool: ConnectionPool,
     ordered_headers: Vec<String>,
 ) -> TransportRequest {
+    let profile = if matches!(
+        profile,
+        TransportProfile::Chrome133 | TransportProfile::ClaudeInference
+    ) && matches!(request.url.scheme(), "http" | "https")
+    {
+        if request.url.scheme() == "https"
+            && request.url.username().is_empty()
+            && request.url.password().is_none()
+            && request
+                .url
+                .host_str()
+                .is_some_and(|host| host.eq_ignore_ascii_case("api.anthropic.com"))
+            && request.url.port_or_known_default() == Some(443)
+        {
+            TransportProfile::ClaudeInference
+        } else if request.url.scheme() == "https"
+            && request
+                .url
+                .host_str()
+                .is_some_and(|host| host.eq_ignore_ascii_case("chatgpt.com"))
+        {
+            TransportProfile::Chrome133
+        } else {
+            TransportProfile::Standard
+        }
+    } else {
+        profile
+    };
     TransportRequest {
         method: request.method.clone(),
         uri: request

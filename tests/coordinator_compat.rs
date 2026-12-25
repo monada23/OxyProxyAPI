@@ -29,13 +29,19 @@ use oxyproxy_api::{
         HostCallContext, HostDispatcher, NativePlugin, adapters::PluginAdapter,
         stream::StreamBridge,
     },
-    providers::{ProviderExecutor, openai::OpenAiCompatProvider},
+    providers::{
+        ProviderExecutor,
+        claude::{ClaudeProvider, ClaudeState},
+        kimi::KimiProvider,
+        openai::OpenAiCompatProvider,
+    },
     registry::{ModelInfo, ModelRegistry, catalog::Catalogs},
-    runtime::RuntimeTasks,
+    runtime::{RuntimeTasks, kv::BoltStore},
     scheduler::{RetryConfig, Scheduler, SchedulerConfig, Strategy},
     transport::Transport,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::{
     io::AsyncWriteExt,
     sync::{mpsc, oneshot},
@@ -53,6 +59,9 @@ impl PluginFixture {
         Self::with_code("").await
     }
     async fn with_code(code: &str) -> Self {
+        Self::with_dispatcher(code, None).await
+    }
+    async fn with_dispatcher(code: &str, dispatcher: Option<Arc<HostDispatcher>>) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let library = directory.path().join(if cfg!(target_os = "macos") {
             "fixture.dylib"
@@ -94,9 +103,13 @@ impl PluginFixture {
             String::from_utf8_lossy(&output.stderr)
         );
         let (events, receiver) = mpsc::unbounded_channel();
-        let runtime = tokio::runtime::Handle::current();
         let callback: Arc<HostDispatcher> =
             Arc::new(move |context: HostCallContext, method, bytes| {
+                if method == "host.http.do"
+                    && let Some(dispatcher) = &dispatcher
+                {
+                    return dispatcher(context, method, bytes);
+                }
                 assert_eq!(method, "host.log");
                 let value: Value = serde_json::from_slice(bytes).unwrap();
                 let event = value["event"].as_str().unwrap().to_owned();
@@ -215,13 +228,13 @@ fn context() -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: "client".into(),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
 fn install_plugin(coordinator: &Coordinator, plugin: &PluginFixture) {
-    install_plugin_format(coordinator, plugin, "openai");
-}
-fn install_plugin_format(coordinator: &Coordinator, plugin: &PluginFixture, format: &str) {
     let bridge = StreamBridge::new(
         tokio::runtime::Handle::current(),
         Arc::new(|_, _, _| unreachable!()),
@@ -230,7 +243,8 @@ fn install_plugin_format(coordinator: &Coordinator, plugin: &PluginFixture, form
         "fixture".into(),
         plugin.adapter.clone(),
         bridge,
-        format.into(),
+        Catalogs::embedded().unwrap().into(),
+        Arc::from([]),
     );
     coordinator.set_plugins(Arc::from([plugin.adapter.clone()]));
 }
@@ -249,16 +263,36 @@ async fn credential_rejection_fails_over_without_cooling_and_completes_once_for_
             },
         );
         install_plugin(&coordinator, &plugin);
+        let mut request_context = context();
+        let log = Arc::new(oxyproxy_api::logging::RequestLogState::new(Some(
+            request_context.request_id,
+        )));
+        Arc::make_mut(&mut request_context).http_log = Some(log.clone());
+        assert!(log.trace_id().is_empty());
         let response = if count {
             coordinator
-                .count_tokens(request("reject-first"), context(), CancellationToken::new())
+                .count_tokens(
+                    request("reject-first"),
+                    request_context.clone(),
+                    CancellationToken::new(),
+                )
                 .await
         } else {
             coordinator
-                .execute(request("reject-first"), context(), CancellationToken::new())
+                .execute(
+                    request("reject-first"),
+                    request_context.clone(),
+                    CancellationToken::new(),
+                )
                 .await
         }
         .unwrap();
+        assert!(log.trace_id().ends_with(&format!(
+            "-{}-{}",
+            coordinator.scheduler.credential("c2").unwrap().auth_index,
+            request_context.request_id
+        )));
+        assert!(!log.credits_used());
         assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok:c2");
         plugin.completed().await;
         let state = plugin.state().await;
@@ -365,6 +399,112 @@ async fn runtime_failure_retry_and_early_cancel_have_one_lifecycle_completion() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_model_not_found_rotates_credentials_and_cools_only_the_failed_model() {
+    let mut plugin = PluginFixture::new().await;
+    let coordinator = coordinator(
+        vec![credential("c1", "fixture"), credential("c2", "fixture")],
+        RetryConfig::default(),
+    );
+    install_plugin(&coordinator, &plugin);
+    let response = coordinator
+        .execute(
+            request("model-not-found-first"),
+            context(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok:c2");
+    plugin.completed().await;
+    coordinator.tasks.join().await.unwrap();
+    let state = plugin.state().await;
+    assert_eq!(state["before"], 1);
+    assert_eq!(state["after"], 2);
+    assert_eq!(state["c1"], 1);
+    assert_eq!(state["c2"], 1);
+    assert_eq!(state["complete"], 1);
+    assert_eq!(state["succeeded"], 1);
+    assert_eq!(state["failed"], 0);
+    let cooldowns = coordinator.scheduler.cooldowns(Instant::now());
+    assert_eq!(cooldowns.len(), 1);
+    assert_eq!(cooldowns[0].credential_id.as_ref(), "c1");
+    assert_eq!(cooldowns[0].provider.as_ref(), "fixture");
+    assert_eq!(cooldowns[0].model.as_ref(), "public");
+    assert_eq!(
+        cooldowns[0].reason,
+        oxyproxy_api::scheduler::CooldownReason::ModelSupport
+    );
+    assert!(!cooldowns[0].remaining.is_zero());
+    let lease = coordinator
+        .scheduler
+        .acquire(
+            &SelectionRequest {
+                provider: "fixture".into(),
+                model: "public".into(),
+                ..Default::default()
+            },
+            Instant::now(),
+        )
+        .unwrap();
+    assert_eq!(lease.credential.id.as_ref(), "c2");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_count_tokens_preserves_inference_for_optional_endpoints() {
+    let mut plugin = PluginFixture::new().await;
+    for (mode, cooled_model) in [
+        ("count-capability-501", None),
+        ("count-capability-implicit", None),
+        ("count-capability-endpoint-404", None),
+        ("count-capability-model-404", Some("public")),
+        ("count-capability-credential-501", Some("")),
+    ] {
+        let coordinator = coordinator(
+            vec![credential("c1", "fixture"), credential("c2", "fixture")],
+            RetryConfig::default(),
+        );
+        install_plugin(&coordinator, &plugin);
+        let response = coordinator
+            .count_tokens(request(mode), context(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.body.collect().await.unwrap().to_bytes(),
+            "ok:c2",
+            "{mode}"
+        );
+        plugin.completed().await;
+        coordinator.tasks.join().await.unwrap();
+        let observation = coordinator
+            .scheduler
+            .auth_observation("c1", Instant::now(), chrono::Utc::now())
+            .unwrap();
+        assert_eq!(observation.failed, 1, "{mode}");
+        let cooldowns = coordinator.scheduler.cooldowns(Instant::now());
+        if let Some(model) = cooled_model {
+            assert_eq!(cooldowns.len(), 1, "{mode}");
+            assert_eq!(cooldowns[0].credential_id.as_ref(), "c1", "{mode}");
+            assert_eq!(cooldowns[0].model.as_ref(), model, "{mode}");
+        } else {
+            let lease = coordinator
+                .scheduler
+                .acquire(
+                    &SelectionRequest {
+                        provider: "fixture".into(),
+                        model: "public".into(),
+                        pinned: Some("c1".into()),
+                        ..Default::default()
+                    },
+                    Instant::now(),
+                )
+                .unwrap();
+            assert_eq!(lease.credential.id.as_ref(), "c1", "{mode}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and_eof() {
     let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream_base = format!("http://{}", upstream.local_addr().unwrap());
@@ -390,6 +530,7 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
     let (released, mut release_frames) = mpsc::unbounded_channel::<ReleaseFrame>();
     let (usage_send, mut usage_frames) = mpsc::unbounded_channel::<Value>();
     let usage_attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let dispatches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let stop = CancellationToken::new();
     let peer_stop = stop.clone();
     let peer = tokio::spawn(async move {
@@ -401,23 +542,49 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
             let released = released.clone();
             let usage_send = usage_send.clone();
             let usage_attempts = usage_attempts.clone();
+            let dispatches = dispatches.clone();
             connections.spawn(async move {
                 let mut connection = Connection::new(socket);
+                let mut subscribed = false;
+                let mut heartbeat = tokio::time::interval(Duration::from_millis(100));
                 loop {
-                    let frame = tokio::select! { _ = cancel.cancelled() => break, frame = connection.receive() => match frame { Ok(frame) => frame, Err(_) => break } };
+                    let frame = tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        _ = heartbeat.tick(), if subscribed => {
+                            connection.stream.write_all(b"*2\r\n$4\r\npong\r\n$0\r\n\r\n").await.unwrap();
+                            continue;
+                        }
+                        frame = connection.receive() => match frame { Ok(frame) => frame, Err(_) => break }
+                    };
                     let Frame::Array(Some(args)) = frame else { panic!("expected RESP command"); };
                     let args: Vec<_> = args.into_iter().map(|arg| arg.bytes().unwrap().unwrap()).collect();
                     let body = match args[0].as_ref() {
                         b"PING" => { connection.stream.write_all(b"+PONG\r\n").await.unwrap(); continue; }
-                        b"SUBSCRIBE" => { connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap(); continue; }
+                        b"SUBSCRIBE" => { subscribed = true; connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap(); continue; }
                         b"GET" if args[1] == "config" => Bytes::from_static(b"port: 0\n"),
                         b"RPOP" => {
                             let request: Value = serde_json::from_slice(&args[1]).unwrap();
+                            let attempt = dispatches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            let rejection = match attempt {
+                                0 => Some(json!({"type":"user_credits_insufficient","message":"insufficient user credits"})),
+                                1 => Some(json!({"type":"user_period_limit_exceeded","message":"user period limit reached"})),
+                                2 => Some(json!({"type":"model_cooldown","message":"initial Home cooldown","retry_after_ms":1,"request_retry":2})),
+                                _ => None,
+                            };
+                            if let Some(error) = rejection {
+                                let body = json!({"error":error}).to_string();
+                                let wire = format!("${}\r\n{}\r\n", body.len(), body);
+                                connection.stream.write_all(wire.as_bytes()).await.unwrap();
+                                continue;
+                            }
                             assert_eq!(request["concurrency_protocol"], 1);
                             if request["executor_plugins"].as_object().is_none_or(|plugins| plugins.is_empty()) {
                                 assert_eq!(request["headers"]["Authorization"], "Bearer client-home-key");
                             }
-                            Bytes::from(json!({"selection_id":"home-selection","user_api_key":"downstream-key","model":"public","provider":"fixture","auth_index":"home-auth","concurrency":{"accounted":true,"credential_id":"home-auth","model":"public"},"auth":{"id":"home-auth","provider":"fixture","status":"active","metadata":{"email":"source@example.test"},"attributes":{"base_url":base,"api_key":"home-key"}}}).to_string())
+                            else {
+                                assert_eq!(request["executor_plugins"], json!({"coordinator-contract":["fixture"]}));
+                            }
+                            Bytes::from(json!({"selection_id":"home-selection","user_api_key":"downstream-key","model":"public","force_mapping":true,"original_alias":"home-public-alias","provider":"fixture","auth_index":"home-auth","concurrency":{"accounted":true,"credential_id":"home-auth","model":"public"},"auth":{"id":"home-auth","provider":"fixture","status":"active","metadata":{"email":"source@example.test"},"attributes":{"base_url":base,"api_key":"home-key"}}}).to_string())
                         }
                         b"LPUSH" if args[1] == "usage" => {
                             usage_send.send(serde_json::from_slice(&args[2]).unwrap()).unwrap();
@@ -468,7 +635,13 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
         Duration::from_secs(1),
     );
     // No local credential or catalog exists: the Home grant is the only authority.
-    let coordinator = coordinator(vec![], RetryConfig::default());
+    let coordinator = coordinator(
+        vec![],
+        RetryConfig {
+            max_retry_interval: Duration::from_secs(1),
+            ..Default::default()
+        },
+    );
     coordinator.set_config(Arc::new(
         Config::parse_yaml(b"home:\n  enabled: true\nusage-statistics-enabled: false\n").unwrap(),
     ));
@@ -484,6 +657,33 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
             Some(client.clone()),
         ))),
     );
+    for (code, status, message) in [
+        (
+            "user_credits_insufficient",
+            StatusCode::PAYMENT_REQUIRED,
+            "insufficient user credits",
+        ),
+        (
+            "user_period_limit_exceeded",
+            StatusCode::TOO_MANY_REQUESTS,
+            "user period limit reached",
+        ),
+    ] {
+        let error = coordinator
+            .execute(request("normal"), context(), CancellationToken::new())
+            .await
+            .err()
+            .expect("Home quota authority rejection");
+        assert_eq!(error.status, status);
+        assert_eq!(error.message.as_ref(), message);
+        let body: Value = serde_json::from_slice(&error.body).unwrap();
+        assert_eq!(body["error"]["code"], code);
+        assert!(matches!(
+            opened.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        assert!(flusher.idle());
+    }
     let mut plugin = PluginFixture::new().await;
     coordinator.set_plugins(Arc::from([plugin.adapter.clone()]));
     let publication_config = Arc::new(std::sync::RwLock::new(Arc::new(
@@ -509,22 +709,45 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
         "home_dispatch_headers".into(),
         json!({"Authorization":"Bearer client-home-key"}),
     );
-    let first_call = tokio::spawn({
+    let mut first_context = context();
+    let home_log = Arc::new(oxyproxy_api::logging::RequestLogState::new(Some(
+        first_context.request_id,
+    )));
+    Arc::make_mut(&mut first_context).http_log = Some(home_log.clone());
+    let home_request_id = first_context.request_id;
+    let mut first_call = tokio::spawn({
         let coordinator = coordinator.clone();
         let request = first_request.clone();
         async move {
             coordinator
-                .execute(request, context(), CancellationToken::new())
+                .execute(request, first_context, CancellationToken::new())
                 .await
         }
     });
-    let first_send = tokio::time::timeout(Duration::from_secs(5), opened.recv())
-        .await
-        .expect("waiting for opened")
-        .unwrap();
-    first_send.send(Ok(Bytes::from_static(b"data: {\"id\":\"one\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n"))).await.unwrap();
+    let first_send = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            opened = opened.recv() => opened.unwrap(),
+            result = &mut first_call => panic!("Home execution finished before opening upstream: {:?}", result.map(|r| r.err())),
+        }
+    })
+    .await
+    .expect("waiting for opened");
+    first_send.send(Ok(Bytes::from_static(b"data: {\"id\":\"one\",\"model\":\"upstream-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n"))).await.unwrap();
     let mut first = first_call.await.unwrap().unwrap();
-    assert!(first.body.frame().await.unwrap().is_ok());
+    assert!(
+        home_log
+            .trace_id()
+            .ends_with(&format!("-home-auth-{home_request_id}"))
+    );
+    let first_frame = first
+        .body
+        .frame()
+        .await
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&first_frame).contains("home-public-alias"));
     assert_eq!(coordinator.in_flight_snapshot(), (0, None, BTreeMap::new()));
     assert!(
         flusher.idle(),
@@ -543,9 +766,17 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
         .await
         .expect("waiting for opened")
         .unwrap();
-    second_send.send(Ok(Bytes::from_static(b"data: {\"id\":\"two\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n"))).await.unwrap();
+    second_send.send(Ok(Bytes::from_static(b"data: {\"id\":\"two\",\"model\":\"upstream-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n"))).await.unwrap();
     let mut second = second_call.await.unwrap().unwrap();
-    assert!(second.body.frame().await.unwrap().is_ok());
+    let second_frame = second
+        .body
+        .frame()
+        .await
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&second_frame).contains("home-public-alias"));
     assert_eq!(coordinator.in_flight_snapshot(), (0, None, BTreeMap::new()));
     drop(second);
     drop(second_send);
@@ -616,7 +847,7 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
     );
     assert_eq!(usage["auth_id"], "home-auth");
     assert_eq!(usage["auth_index"], "home-auth");
-    assert_eq!(usage["source"], "source@example.test");
+    assert_eq!(usage["source"], "home-key");
     assert_eq!(usage["api_key"], "downstream-key");
     assert_eq!(usage["trace_id"], "trace");
     assert_eq!(usage["endpoint"], "/v1/chat/completions");
@@ -633,7 +864,7 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
         }),
     );
     let mut image_plugin = PluginFixture::with_code(&code).await;
-    install_plugin_format(&coordinator, &image_plugin, "codex");
+    install_plugin(&coordinator, &image_plugin);
     *publication_plugins.write().unwrap() = Arc::from([image_plugin.adapter.clone()]);
     let response = coordinator
         .execute(request("normal"), context(), CancellationToken::new())
@@ -661,7 +892,7 @@ async fn home_ownership_survives_headers_and_releases_cumulatively_on_cancel_and
         retried_primary["executor_type"],
         "plugin:coordinator-contract"
     );
-    assert_eq!(retried_primary["source"], "source@example.test");
+    assert_eq!(retried_primary["source"], "plugin-account");
     assert_eq!(retried_primary["tokens"]["total_tokens"], 5);
     assert_eq!(
         plugin
@@ -739,10 +970,159 @@ async fn scoped_http_keeps_authorization_and_completion_until_body_eof() {
         )
         .await
         .unwrap();
+    assert_eq!(response.status, StatusCode::OK);
     assert_eq!(response.body.collect().await.unwrap().to_bytes(), "http:c2");
     plugin.completed().await;
     assert_eq!(plugin.state().await["complete"], 1);
     assert_eq!(plugin.state().await["before"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_executor_http_callbacks_follow_proxy_precedence() {
+    use oxyproxy_api::plugin::HostServices;
+
+    let origin = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/quota", origin.local_addr().unwrap());
+    let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+    let (hits, mut received) = mpsc::unbounded_channel();
+    let stop = CancellationToken::new();
+    let servers = [(origin, "origin"), (proxy, "proxy")].map(|(listener, name)| {
+        let hits = hits.clone();
+        let router = Router::new().fallback(move || {
+            let hits = hits.clone();
+            async move {
+                hits.send(name).unwrap();
+                "ok"
+            }
+        });
+        let stop = stop.clone();
+        tokio::spawn(async move {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(stop.cancelled_owned())
+                .await
+                .unwrap();
+        })
+    });
+    let services = HostServices::bootstrap(
+        Arc::new(json!({"proxy-url":proxy_url})),
+        Arc::new(Transport::new(Default::default()).unwrap()),
+    )
+    .unwrap();
+    let http = json!({"url":url}).to_string();
+    let code = [
+        ("executor.execute", json!({"Payload":"b2s="})),
+        ("executor.count_tokens", json!({"Payload":"b2s="})),
+        ("executor.execute_stream", json!({"chunks":[{"Payload":"b2s="}]})),
+        ("executor.http_request", json!({"Body":"b2s="})),
+    ].map(|(method, response)| {
+        format!(r#" else if(!strcmp(method,{})) {{
+          const char *request={}; buffer result={{0}};
+          rc=host->call(host->host_ctx,"host.http.do",(const uint8_t *)request,strlen(request),&result);
+          if(result.ptr) host->free_buffer(result.ptr,result.len);
+          if(!rc) rc=reply(out,{});
+        }}"#,json!(method),json!(http),json!(json!({"ok":true,"result":response}).to_string()))
+    }).join("\n");
+    let dispatcher = services.dispatcher();
+    let plugin = PluginFixture::with_dispatcher(&code, Some(dispatcher.clone())).await;
+    let bridge = StreamBridge::new(tokio::runtime::Handle::current(), dispatcher);
+    let mut auth = credential("c1", "fixture");
+    let cancel = CancellationToken::new();
+    for (configured, override_url, expected) in [
+        ("", None, "proxy"),
+        ("direct", Some(" "), "origin"),
+        ("direct", Some(proxy_url.as_str()), "proxy"),
+        (proxy_url.as_str(), Some(" direct "), "origin"),
+    ] {
+        auth.proxy_url = Arc::from(configured);
+        let mut input = request("normal");
+        input.proxy_override = override_url.map(Arc::from);
+        for operation in ["generate", "count_tokens"] {
+            input.operation = operation.into();
+            let response = plugin
+                .adapter
+                .execute_request_with_context(
+                    &input,
+                    &auth,
+                    b"{}",
+                    "openai",
+                    cancel.clone(),
+                    context(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok");
+            assert_eq!(
+                received.try_recv().unwrap(),
+                expected,
+                "{operation}, {configured:?}, {override_url:?}"
+            );
+        }
+        input.operation = "generate".into();
+        input.stream = true;
+        let response = plugin
+            .adapter
+            .execute_request_stream_with_context(
+                &bridge,
+                &input,
+                &auth,
+                b"{}",
+                "openai",
+                cancel.clone(),
+                context(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok");
+        assert_eq!(
+            received.try_recv().unwrap(),
+            expected,
+            "stream, {configured:?}, {override_url:?}"
+        );
+    }
+    auth.proxy_url = "direct".into();
+    let response = plugin
+        .adapter
+        .http_request_with_context(
+            &PreparedRequest {
+                method: Method::GET,
+                url: url.parse().unwrap(),
+                headers: HeaderMap::new(),
+                body: Bytes::new(),
+                proxy_override: None,
+            },
+            &auth,
+            b"{}",
+            cancel,
+            context(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok");
+    assert_eq!(received.try_recv().unwrap(), "origin");
+    let response = plugin
+        .adapter
+        .http_request_with_context(
+            &PreparedRequest {
+                method: Method::GET,
+                url: url.parse().unwrap(),
+                headers: HeaderMap::new(),
+                body: Bytes::new(),
+                proxy_override: Some(Arc::from(proxy_url.as_str())),
+            },
+            &auth,
+            b"{}",
+            CancellationToken::new(),
+            context(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok");
+    assert_eq!(received.try_recv().unwrap(), "origin");
+    stop.cancel();
+    for server in servers {
+        server.await.unwrap();
+    }
 }
 
 fn plugin_reply_code(method: &str, result: Value) -> String {
@@ -924,11 +1304,10 @@ async fn plugin_auth_refresh_keeps_native_inference_and_applies_refreshed_attrib
     let server = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    let refreshed =
-        STANDARD.encode(json!({"refresh_token":"refresh","expires_at":4102444800i64}).to_string());
+    let refreshed = STANDARD.encode(json!({"refresh_token":"refresh","expires_at":0}).to_string());
     let code = plugin_reply_code(
         "auth.refresh",
-        json!({"Auth":{"StorageJSON":refreshed,"Attributes":{"api_key":"fresh-key"}}}),
+        json!({"Auth":{"StorageJSON":refreshed,"Attributes":{"api_key":"fresh-key"}},"NextRefreshAfter":"2099-01-01T00:00:00Z"}),
     );
     let mut plugin = PluginFixture::with_code(&code).await;
     let mut auth = credential("c1", "fixture");
@@ -954,7 +1333,7 @@ async fn plugin_auth_refresh_keeps_native_inference_and_applies_refreshed_attrib
             None,
         ))),
     );
-    let mut scoped = (*context()).clone();
+    let scoped = (*context()).clone();
     let response = coordinator
         .execute(
             request("normal"),
@@ -969,6 +1348,21 @@ async fn plugin_auth_refresh_keeps_native_inference_and_applies_refreshed_attrib
     );
     plugin.completed().await;
     assert_eq!(seen.recv().await.unwrap(), "Bearer fresh-key");
+    let refreshed = coordinator.scheduler.credential("c1").unwrap();
+    let response = coordinator
+        .execute(request("normal"), context(), CancellationToken::new())
+        .await
+        .unwrap();
+    response.body.collect().await.unwrap();
+    assert_eq!(seen.recv().await.unwrap(), "Bearer fresh-key");
+    assert_eq!(
+        coordinator
+            .scheduler
+            .credential("c1")
+            .unwrap()
+            .credential_version,
+        refreshed.credential_version
+    );
     assert_eq!(
         plugin.state().await["c1"],
         0,
@@ -989,6 +1383,815 @@ fn install_native_generation(coordinator: &Coordinator, provider: &str) {
             None,
         ))),
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn standalone_retry_waits_for_transient_pool_recovery_before_spending_the_round() {
+    for (cap, retries) in [(0, 1), (1, 1), (0, 2), (1, 2)] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let router = Router::new().route("/chat/completions", post(move || {
+            let seen = seen.clone();
+            async move {
+                let mut calls = seen.lock().unwrap();
+                calls.push(tokio::time::Instant::now());
+                if calls.len() < retries as usize + 1 {
+                    (StatusCode::INTERNAL_SERVER_ERROR, Body::from("temporary failure"))
+                } else {
+                    (StatusCode::OK, Body::from(r#"{"id":"ok","object":"chat.completion","model":"public","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#))
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut auth = credential("c1", "compatible");
+        auth.attributes.insert(
+            "base_url".into(),
+            format!("http://{}", listener.local_addr().unwrap()),
+        );
+        auth.attributes.insert("api_key".into(), "c1".into());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let coordinator = coordinator(
+            vec![auth],
+            RetryConfig {
+                request_retry: retries,
+                max_retry_interval: Duration::from_secs(90),
+                max_retry_credentials: cap,
+            },
+        );
+        install_native_generation(&coordinator, "compatible");
+        let running = coordinator.clone();
+        let execution = tokio::spawn(async move {
+            let response = running
+                .execute(
+                    request("round-recovery"),
+                    context(),
+                    CancellationToken::new(),
+                )
+                .await?;
+            let status = response.status;
+            response.body.collect().await.unwrap();
+            Ok::<_, oxyproxy_api::core::ExecutionError>(status)
+        });
+        // Keep the runtime runnable: network I/O must not auto-advance the paused clock.
+        for round in 0..retries as usize {
+            let mut cooling = false;
+            for _ in 0..100_000 {
+                tokio::task::yield_now().await;
+                if calls.lock().unwrap().len() == round + 1
+                    && !coordinator
+                        .scheduler
+                        .cooldowns(tokio::time::Instant::now().into_std())
+                        .is_empty()
+                {
+                    cooling = true;
+                    break;
+                }
+                assert!(
+                    !execution.is_finished(),
+                    "retry returned before recovery, cap={cap}"
+                );
+            }
+            assert!(
+                cooling,
+                "upstream attempt did not install its cooldown, cap={cap}"
+            );
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_secs(59)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(calls.lock().unwrap().len(), round + 1);
+            assert!(!execution.is_finished());
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        for _ in 0..100_000 {
+            if execution.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            execution.is_finished(),
+            "retry did not execute after recovery, cap={cap}"
+        );
+        assert_eq!(execution.await.unwrap().unwrap(), StatusCode::OK);
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), retries as usize + 1);
+        for pair in calls.windows(2) {
+            assert_eq!(pair[1] - pair[0], Duration::from_secs(60));
+        }
+        drop(calls);
+        coordinator.tasks.join().await.unwrap();
+        server.abort();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn standalone_ordinary_quota_retry_obeys_ten_second_floor_and_wait_ceiling() {
+    for ceiling in [5, 15] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let router = Router::new().route("/chat/completions", post(move || {
+            let seen = seen.clone();
+            async move {
+                let mut calls = seen.lock().unwrap();
+                calls.push(tokio::time::Instant::now());
+                if calls.len() == 1 {
+                    (StatusCode::TOO_MANY_REQUESTS, Body::from("quota exceeded"))
+                } else {
+                    (StatusCode::OK, Body::from(r#"{"id":"ok","object":"chat.completion","model":"public","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#))
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut auth = credential("c1", "compatible");
+        auth.attributes.insert("api_key".into(), "c1".into());
+        auth.attributes.insert(
+            "base_url".into(),
+            format!("http://{}", listener.local_addr().unwrap()),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let coordinator = coordinator(
+            vec![auth],
+            RetryConfig {
+                request_retry: 1,
+                max_retry_interval: Duration::from_secs(ceiling),
+                ..Default::default()
+            },
+        );
+        install_native_generation(&coordinator, "compatible");
+        let running = coordinator.clone();
+        let start = tokio::time::Instant::now();
+        let execution = tokio::spawn(async move {
+            let response = running
+                .execute(request("quota-floor"), context(), CancellationToken::new())
+                .await?;
+            let status = response.status;
+            response.body.collect().await.unwrap();
+            Ok::<_, oxyproxy_api::core::ExecutionError>(status)
+        });
+        let mut cooling = false;
+        for _ in 0..100_000 {
+            tokio::task::yield_now().await;
+            if !coordinator
+                .scheduler
+                .cooldowns(tokio::time::Instant::now().into_std())
+                .is_empty()
+            {
+                cooling = true;
+                break;
+            }
+        }
+        assert!(cooling);
+        for _ in 0..100_000 {
+            if ceiling > 5 || execution.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        if ceiling == 5 {
+            assert!(
+                execution.is_finished(),
+                "five-second ceiling must refuse the retry"
+            );
+            assert_eq!(
+                execution.await.unwrap().unwrap_err().status,
+                StatusCode::TOO_MANY_REQUESTS
+            );
+            assert_eq!(calls.lock().unwrap().len(), 1);
+            assert_eq!(tokio::time::Instant::now(), start);
+        } else {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_secs(9)).await;
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(calls.lock().unwrap().len(), 1);
+            assert!(!execution.is_finished());
+            tokio::time::advance(Duration::from_secs(1)).await;
+            for _ in 0..100_000 {
+                if execution.is_finished() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert!(execution.is_finished());
+            assert_eq!(execution.await.unwrap().unwrap(), StatusCode::OK);
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls[1] - calls[0], Duration::from_secs(10));
+        }
+        coordinator.tasks.join().await.unwrap();
+        server.abort();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn standalone_never_round_recovery_only_retries_the_bound_credential() {
+    for source in ["explicit", "lcp"] {
+        for cap in [0, 1] {
+            for outcome in ["transient", "exhausted", "quota"] {
+                let calls = Arc::new(Mutex::new(Vec::new()));
+                let seen = calls.clone();
+                let router = Router::new().route("/chat/completions", post(move |headers: HeaderMap| {
+                    let seen = seen.clone();
+                    async move {
+                        let mut calls = seen.lock().unwrap();
+                        calls.push((headers["authorization"].to_str().unwrap().to_owned(), tokio::time::Instant::now()));
+                        if calls.len() == 1 {
+                            (if outcome == "quota" { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::INTERNAL_SERVER_ERROR }, Body::from("temporary failure"))
+                        } else {
+                            (StatusCode::OK, Body::from(r#"{"id":"ok","object":"chat.completion","model":"public","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#))
+                        }
+                    }
+                }));
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let base = format!("http://{}", listener.local_addr().unwrap());
+                let server =
+                    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+                let mut auths = vec![
+                    credential("c1", "compatible"),
+                    credential("c2", "compatible"),
+                ];
+                for auth in &mut auths {
+                    auth.attributes
+                        .insert("api_key".into(), auth.id.to_string());
+                    auth.attributes.insert("base_url".into(), base.clone());
+                }
+                if outcome == "exhausted" {
+                    auths[0].metadata.insert("request_retry".into(), json!(0));
+                }
+                let retry = RetryConfig {
+                    request_retry: 1,
+                    max_retry_interval: Duration::from_secs(90),
+                    max_retry_credentials: cap,
+                };
+                let coordinator = coordinator(auths, retry);
+                coordinator.scheduler.configure(SchedulerConfig {
+                    strategy: Strategy::FillFirst,
+                    retry,
+                    affinity: oxyproxy_api::scheduler::AffinityConfig {
+                        enabled: true,
+                        rebind: oxyproxy_api::scheduler::RebindPolicy::Never,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                });
+                install_native_generation(&coordinator, "compatible");
+                let mut input = request("never-recovery");
+                if source == "explicit" {
+                    input
+                        .headers
+                        .insert("x-session-id", "same-session".parse().unwrap());
+                }
+                let start = tokio::time::Instant::now();
+                let running = coordinator.clone();
+                let execution = tokio::spawn(async move {
+                    let response = running
+                        .execute(input, context(), CancellationToken::new())
+                        .await?;
+                    response.body.collect().await.unwrap();
+                    Ok::<_, oxyproxy_api::core::ExecutionError>(response.status)
+                });
+                if outcome == "transient" {
+                    let mut cooling = false;
+                    for _ in 0..100_000 {
+                        tokio::task::yield_now().await;
+                        if !coordinator
+                            .scheduler
+                            .cooldowns(tokio::time::Instant::now().into_std())
+                            .is_empty()
+                        {
+                            cooling = true;
+                            break;
+                        }
+                    }
+                    assert!(cooling, "{source}/{cap}: no bound cooldown");
+                    for _ in 0..10 {
+                        tokio::task::yield_now().await;
+                    }
+                    assert!(
+                        !execution.is_finished(),
+                        "{source}/{cap}: spent round on unbound ready credential"
+                    );
+                    tokio::time::advance(Duration::from_secs(59)).await;
+                    for _ in 0..10 {
+                        tokio::task::yield_now().await;
+                    }
+                    assert!(!execution.is_finished());
+                    assert_eq!(calls.lock().unwrap().len(), 1);
+                    tokio::time::advance(Duration::from_secs(1)).await;
+                }
+                for _ in 0..100_000 {
+                    if execution.is_finished() {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                assert!(
+                    execution.is_finished(),
+                    "{source}/{cap}/{outcome}: waited for wrong credential"
+                );
+                let result = execution.await.unwrap();
+                let calls = calls.lock().unwrap();
+                assert!(
+                    calls.iter().all(|(key, _)| key == "Bearer c1"),
+                    "{source}/{cap}/{outcome}"
+                );
+                if outcome == "transient" {
+                    assert_eq!(result.unwrap(), StatusCode::OK);
+                    assert_eq!(calls.len(), 2);
+                    assert_eq!(calls[1].1 - calls[0].1, Duration::from_secs(60));
+                } else {
+                    assert_eq!(
+                        result.unwrap_err().status,
+                        if outcome == "quota" {
+                            StatusCode::TOO_MANY_REQUESTS
+                        } else {
+                            StatusCode::INTERNAL_SERVER_ERROR
+                        }
+                    );
+                    assert_eq!(calls.len(), 1);
+                    assert_eq!(tokio::time::Instant::now(), start);
+                }
+                drop(calls);
+                coordinator.tasks.join().await.unwrap();
+                server.abort();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn standalone_round_error_eligibility_preserves_same_round_failover_and_immediate_retries() {
+    for (cap, status) in [
+        (0, StatusCode::PAYMENT_REQUIRED),
+        (1, StatusCode::PAYMENT_REQUIRED),
+        (0, StatusCode::INTERNAL_SERVER_ERROR),
+        (1, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let router = Router::new().route(
+            "/chat/completions",
+            post(move |headers: HeaderMap| {
+                let seen = seen.clone();
+                async move {
+                    seen.lock()
+                        .unwrap()
+                        .push(headers["authorization"].to_str().unwrap().to_owned());
+                    (status, "upstream failure")
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let mut auths = vec![
+            credential("c1", "compatible"),
+            credential("c2", "compatible"),
+        ];
+        for auth in &mut auths {
+            auth.attributes
+                .insert("api_key".into(), auth.id.to_string());
+            auth.attributes.insert("base_url".into(), base.clone());
+            auth.metadata.insert("disable_cooling".into(), json!(true));
+        }
+        let coordinator = coordinator(
+            auths,
+            RetryConfig {
+                request_retry: 2,
+                max_retry_credentials: cap,
+                ..Default::default()
+            },
+        );
+        install_native_generation(&coordinator, "compatible");
+        let error = coordinator
+            .execute(
+                request("nonretryable-round"),
+                context(),
+                CancellationToken::new(),
+            )
+            .await
+            .err()
+            .expect("upstream failure should remain an error");
+        assert_eq!(error.status, status);
+        let round = if cap == 0 {
+            vec!["Bearer c1", "Bearer c2"]
+        } else {
+            vec!["Bearer c1"]
+        };
+        assert_eq!(
+            *calls.lock().unwrap(),
+            round.repeat(if status == StatusCode::PAYMENT_REQUIRED {
+                1
+            } else {
+                3
+            })
+        );
+        coordinator.tasks.join().await.unwrap();
+        server.abort();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn standalone_round_recovery_ignores_unreachable_credentials_and_excessive_waits() {
+    for constraint in [
+        "scope", "pin", "provider", "model", "disabled", "budget", "ceiling",
+    ] {
+        let calls = Arc::new(Mutex::new(0));
+        let seen = calls.clone();
+        let router = Router::new().route(
+            "/chat/completions",
+            post(move || {
+                let seen = seen.clone();
+                async move {
+                    *seen.lock().unwrap() += 1;
+                    (StatusCode::INTERNAL_SERVER_ERROR, "temporary failure")
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let mut first = credential("c1", "compatible");
+        first.attributes.insert("api_key".into(), "c1".into());
+        first.attributes.insert("base_url".into(), base);
+        first.metadata.insert(
+            "request_retry".into(),
+            json!(if constraint == "ceiling" { 1 } else { 0 }),
+        );
+        let mut unreachable = credential(
+            "c2",
+            if constraint == "provider" {
+                "other"
+            } else {
+                "compatible"
+            },
+        );
+        if constraint == "model" {
+            unreachable.models = Arc::from([Arc::from("different")]);
+        }
+        if constraint == "budget" {
+            unreachable
+                .metadata
+                .insert("request_retry".into(), json!(0));
+        }
+        let coordinator = coordinator(
+            vec![first, unreachable],
+            RetryConfig {
+                request_retry: 2,
+                max_retry_interval: Duration::from_secs(if constraint == "ceiling" {
+                    59
+                } else {
+                    90
+                }),
+                ..Default::default()
+            },
+        );
+        install_native_generation(&coordinator, "compatible");
+        install_native_generation(&coordinator, "other");
+        // A cooling credential must not cause a wait if this request cannot ever select it.
+        if constraint != "model" {
+            let lease = coordinator
+                .scheduler
+                .acquire(
+                    &SelectionRequest {
+                        provider: if constraint == "provider" {
+                            "other"
+                        } else {
+                            "compatible"
+                        }
+                        .into(),
+                        model: "public".into(),
+                        pinned: Some("c2".into()),
+                        ..Default::default()
+                    },
+                    tokio::time::Instant::now().into_std(),
+                )
+                .unwrap();
+            coordinator.scheduler.complete_at(
+                lease,
+                oxyproxy_api::core::AttemptOutcome {
+                    status: Some(500),
+                    ..Default::default()
+                },
+                tokio::time::Instant::now().into_std(),
+            );
+        }
+        if constraint == "disabled" {
+            let mut disabled = (*coordinator.scheduler.credential("c2").unwrap()).clone();
+            disabled.disabled = true;
+            coordinator.scheduler.register(Arc::new(disabled)).unwrap();
+        }
+        let mut input = request("unreachable-recovery");
+        if constraint == "pin" {
+            input.metadata.insert("auth_id".into(), json!("c1"));
+        }
+        if constraint == "provider" {
+            input
+                .metadata
+                .insert("forced_provider".into(), json!("compatible"));
+        }
+        let mut supplied = context();
+        if constraint == "scope" || constraint == "ceiling" {
+            Arc::make_mut(&mut supplied).scope.credentials =
+                Some(Arc::new([Arc::from("c1")].into_iter().collect()));
+        }
+        let start = tokio::time::Instant::now();
+        let running = coordinator.clone();
+        let execution = tokio::spawn(async move {
+            running
+                .execute(input, supplied, CancellationToken::new())
+                .await
+        });
+        for _ in 0..100_000 {
+            if execution.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            execution.is_finished(),
+            "waited for unreachable recovery: {constraint}"
+        );
+        assert_eq!(
+            execution
+                .await
+                .unwrap()
+                .err()
+                .expect("500 must fail")
+                .status,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(*calls.lock().unwrap(), 1, "{constraint}");
+        assert_eq!(tokio::time::Instant::now(), start, "{constraint}");
+        coordinator.tasks.join().await.unwrap();
+        server.abort();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn standalone_round_recovery_checks_the_blocked_credentials_stored_failure() {
+    for credential_scoped in [false, true] {
+        for (status, wait) in [(404, 0), (403, 1800), (429, 1), (500, 60)] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let seen = calls.clone();
+            let router = Router::new().route("/chat/completions", post(move |headers: HeaderMap| {
+                let seen = seen.clone();
+                async move {
+                    let authorization = headers["authorization"].to_str().unwrap().to_owned();
+                    seen.lock().unwrap().push(authorization.clone());
+                    if authorization == "Bearer c1" {
+                        (StatusCode::INTERNAL_SERVER_ERROR, Body::from("temporary failure"))
+                    } else {
+                        (StatusCode::OK, Body::from(r#"{"id":"ok","object":"chat.completion","model":"public","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#))
+                    }
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                axum::serve(listener, router).await.unwrap();
+            });
+            let mut auths = vec![
+                credential("c1", "compatible"),
+                credential("c2", "compatible"),
+            ];
+            for auth in &mut auths {
+                auth.attributes
+                    .insert("api_key".into(), auth.id.to_string());
+                auth.attributes.insert("base_url".into(), base.clone());
+            }
+            auths[0].metadata.insert("request_retry".into(), json!(0));
+            let coordinator = coordinator(
+                auths,
+                RetryConfig {
+                    request_retry: 1,
+                    max_retry_interval: Duration::from_secs(13 * 3600),
+                    ..Default::default()
+                },
+            );
+            install_native_generation(&coordinator, "compatible");
+            let now = tokio::time::Instant::now().into_std();
+            let lease = coordinator
+                .scheduler
+                .acquire(
+                    &SelectionRequest {
+                        provider: "compatible".into(),
+                        model: "public".into(),
+                        pinned: Some("c2".into()),
+                        ..Default::default()
+                    },
+                    now,
+                )
+                .unwrap();
+            coordinator.scheduler.complete_at(
+                lease,
+                oxyproxy_api::core::AttemptOutcome {
+                    status: Some(status),
+                    credential_scoped,
+                    ..Default::default()
+                },
+                now,
+            );
+            let start = tokio::time::Instant::now();
+            let running = coordinator.clone();
+            let execution = tokio::spawn(async move {
+                let response = running
+                    .execute(
+                        request("stored-recovery"),
+                        context(),
+                        CancellationToken::new(),
+                    )
+                    .await?;
+                let status = response.status;
+                response.body.collect().await.unwrap();
+                Ok::<_, oxyproxy_api::core::ExecutionError>(status)
+            });
+            let mut attempted = false;
+            for _ in 0..100_000 {
+                tokio::task::yield_now().await;
+                if coordinator
+                    .scheduler
+                    .cooldowns(tokio::time::Instant::now().into_std())
+                    .iter()
+                    .any(|record| record.credential_id.as_ref() == "c1")
+                {
+                    attempted = true;
+                    break;
+                }
+            }
+            assert!(attempted);
+            if wait == 0 {
+                for _ in 0..100_000 {
+                    if execution.is_finished() {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                assert!(
+                    execution.is_finished(),
+                    "404 cannot justify waiting for another round"
+                );
+                assert_eq!(
+                    execution.await.unwrap().unwrap_err().status,
+                    StatusCode::INTERNAL_SERVER_ERROR
+                );
+                assert_eq!(*calls.lock().unwrap(), ["Bearer c1"]);
+                assert_eq!(tokio::time::Instant::now(), start);
+            } else {
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
+                }
+                assert!(!execution.is_finished());
+                tokio::time::advance(Duration::from_secs(wait - 1)).await;
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(*calls.lock().unwrap(), ["Bearer c1"]);
+                assert!(!execution.is_finished());
+                tokio::time::advance(Duration::from_secs(1)).await;
+                for _ in 0..100_000 {
+                    if execution.is_finished() {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                assert!(
+                    execution.is_finished(),
+                    "status={status}/credential_scoped={credential_scoped}"
+                );
+                assert_eq!(execution.await.unwrap().unwrap(), StatusCode::OK);
+                assert_eq!(*calls.lock().unwrap(), ["Bearer c1", "Bearer c2"]);
+            }
+            coordinator.tasks.join().await.unwrap();
+            server.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn standalone_shared_model_uses_cross_provider_priority_rotation_and_weights() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let router = Router::new().route("/chat/completions", post(move |headers: HeaderMap| {
+        let seen = seen.clone();
+        async move {
+            seen.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_owned());
+            axum::Json(json!({"id":"ok","object":"chat.completion","model":"public","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    for (strategy, high_priority, weighted) in [
+        (Strategy::FillFirst, true, false),
+        (Strategy::RoundRobin, false, false),
+        (Strategy::WeightedRoundRobin, false, true),
+    ] {
+        let mut a = credential("a", "a-provider");
+        let mut b = credential("b", "b-provider");
+        b.priority = if high_priority { 10 } else { 0 };
+        a.weight = 1;
+        b.weight = if weighted { 3 } else { 1 };
+        for auth in [&mut a, &mut b] {
+            auth.attributes
+                .insert("api_key".into(), auth.id.to_string());
+            auth.attributes.insert("base_url".into(), base.clone());
+        }
+        let coordinator = coordinator(vec![a, b], RetryConfig::default());
+        coordinator.scheduler.set_strategy(strategy);
+        install_native_generation(&coordinator, "a-provider");
+        install_native_generation(&coordinator, "b-provider");
+        calls.lock().unwrap().clear();
+        for _ in 0..8 {
+            let response = coordinator
+                .execute(
+                    request("cross-provider"),
+                    context(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status, StatusCode::OK);
+            response.body.collect().await.unwrap();
+            coordinator.tasks.join().await.unwrap();
+        }
+        let calls = calls.lock().unwrap();
+        let a = calls
+            .iter()
+            .filter(|auth| auth.as_str() == "Bearer a")
+            .count();
+        let b = calls
+            .iter()
+            .filter(|auth| auth.as_str() == "Bearer b")
+            .count();
+        assert_eq!(
+            (a, b),
+            if high_priority {
+                (0, 8)
+            } else if weighted {
+                (2, 6)
+            } else {
+                (4, 4)
+            },
+            "{strategy:?}"
+        );
+    }
+    for marker in ["downstream", "legacy", "none"] {
+        let mut http = credential("http", "codex");
+        let mut websocket = credential("websocket", "codex");
+        http.priority = 10;
+        websocket.metadata.insert("websockets".into(), json!(true));
+        for auth in [&mut http, &mut websocket] {
+            auth.attributes
+                .insert("api_key".into(), auth.id.to_string());
+            auth.attributes.insert("base_url".into(), base.clone());
+        }
+        let coordinator = coordinator(vec![http, websocket], RetryConfig::default());
+        install_native_generation(&coordinator, "codex");
+        let mut input = request("websocket-preference");
+        if marker == "downstream" {
+            input
+                .metadata
+                .insert("downstream_websocket".into(), json!(true));
+            input.metadata.insert("transport".into(), json!("http"));
+        } else if marker == "legacy" {
+            input.metadata.insert("transport".into(), json!("ws"));
+        }
+        calls.lock().unwrap().clear();
+        let response = coordinator
+            .execute(input, context(), CancellationToken::new())
+            .await
+            .unwrap();
+        response.body.collect().await.unwrap();
+        coordinator.tasks.join().await.unwrap();
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [if marker == "none" {
+                "Bearer http"
+            } else {
+                "Bearer websocket"
+            }],
+            "{marker}"
+        );
+    }
+    server.abort();
 }
 
 fn generation_policy_credential(
@@ -1417,6 +2620,7 @@ async fn home_generation_request_scoped_actions_keep_dispatch_authority_and_rele
             Duration::from_secs(60),
             Duration::from_secs(60),
         );
+        let release_worker = tokio::spawn(flusher.clone().run(stop.clone()));
         let coordinator = coordinator(vec![], RetryConfig::default());
         coordinator.set_config(Arc::new(
             Config::parse_yaml(
@@ -1495,8 +2699,421 @@ async fn home_generation_request_scoped_actions_keep_dispatch_authority_and_rele
         subscription.await.unwrap().unwrap();
         client.close();
         stop.cancel();
+        release_worker.await.unwrap().unwrap();
         peer.await.unwrap();
         server.abort();
+    }
+}
+
+#[tokio::test]
+async fn home_retry_rounds_follow_dispatch_limits_selection_errors_and_pending_cooldowns() {
+    struct Case {
+        mode: &'static str,
+        responses: Vec<Value>,
+        retry: u32,
+        cap: usize,
+        pinned: bool,
+        rounds: Vec<u32>,
+        attempts: u64,
+        status: StatusCode,
+    }
+    let auth = |aggregate, credential_limit| {
+        json!({"selection_id":"retry-selection","executor_plugin":"coordinator-contract",
+            "request_retry":aggregate,"model":"public","auth_index":"c1",
+            "concurrency":{"accounted":true,"credential_id":"c1","model":"public"},
+            "auth":{"id":"c1","provider":"fixture","status":"active",
+                "metadata":{"request_retry":credential_limit}}})
+    };
+    let rejection = json!({"error":{"type":"scheduler_rejected","code":"policy_denied","message":"policy denied"}});
+    let cooldown = |delay, limit| json!({"error":{"type":"model_cooldown","message":"cooling down","retry_after_ms":delay,"request_retry":limit}});
+    let credits =
+        json!({"error":{"type":"user_credits_insufficient","message":"credits exhausted"}});
+    for count in [false, true] {
+        let mut cases = vec![
+            Case {
+                mode: "home-retry-pinned",
+                responses: vec![auth(3, 1), auth(3, 1)],
+                retry: 0,
+                cap: 1,
+                pinned: true,
+                rounds: vec![0, 1],
+                attempts: 2,
+                status: StatusCode::BAD_GATEWAY,
+            },
+            Case {
+                mode: "home-retry-aggregate",
+                responses: vec![auth(1, 0), auth(1, 0)],
+                retry: 0,
+                cap: 1,
+                pinned: false,
+                rounds: vec![0, 1],
+                attempts: 2,
+                status: StatusCode::OK,
+            },
+            Case {
+                mode: "home-retry-release-ack-gate",
+                responses: vec![auth(1, 1), auth(1, 1)],
+                retry: 1,
+                cap: 1,
+                pinned: false,
+                rounds: vec![0, 1],
+                attempts: 2,
+                status: StatusCode::OK,
+            },
+            Case {
+                mode: "home-retry-rejection",
+                responses: vec![auth(1, 1), rejection.clone(), auth(1, 1)],
+                retry: 1,
+                cap: 0,
+                pinned: false,
+                rounds: vec![0, 0, 1],
+                attempts: 2,
+                status: StatusCode::OK,
+            },
+            Case {
+                mode: "home-retry-round-limit",
+                responses: vec![auth(0, 0), rejection.clone()],
+                retry: 0,
+                cap: 0,
+                pinned: false,
+                rounds: vec![0, 0],
+                attempts: 1,
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+            },
+            Case {
+                mode: "home-retry-initial-rejection",
+                responses: vec![rejection.clone()],
+                retry: 1,
+                cap: 0,
+                pinned: false,
+                rounds: vec![0],
+                attempts: 0,
+                status: StatusCode::SERVICE_UNAVAILABLE,
+            },
+            Case {
+                mode: "home-retry-pending",
+                responses: vec![auth(1, 1), cooldown(1, 1), auth(1, 1)],
+                retry: 1,
+                cap: 1,
+                pinned: false,
+                rounds: vec![0, 1, 1],
+                attempts: 2,
+                status: StatusCode::OK,
+            },
+            Case {
+                mode: "home-retry-one-wait",
+                responses: vec![auth(3, 3), cooldown(1, 3), cooldown(1, 3)],
+                retry: 3,
+                cap: 1,
+                pinned: false,
+                rounds: vec![0, 1, 1],
+                attempts: 1,
+                status: StatusCode::TOO_MANY_REQUESTS,
+            },
+            Case {
+                mode: "home-retry-wait-limit",
+                responses: vec![auth(1, 1), cooldown(2000, 1)],
+                retry: 1,
+                cap: 1,
+                pinned: false,
+                rounds: vec![0, 1],
+                attempts: 1,
+                status: StatusCode::TOO_MANY_REQUESTS,
+            },
+            Case {
+                mode: "home-retry-credits",
+                responses: vec![auth(1, 1), credits.clone()],
+                retry: 1,
+                cap: 0,
+                pinned: false,
+                rounds: vec![0, 0],
+                attempts: 1,
+                status: StatusCode::PAYMENT_REQUIRED,
+            },
+            Case {
+                mode: "home-retry-pending-credits",
+                responses: vec![auth(1, 1), credits.clone()],
+                retry: 1,
+                cap: 1,
+                pinned: false,
+                rounds: vec![0, 1],
+                attempts: 1,
+                status: StatusCode::PAYMENT_REQUIRED,
+            },
+        ];
+        for model in [Value::Null, json!("  ")] {
+            cases.push(Case {
+                mode: "home-retry-plugin-model",
+                responses: vec![
+                    json!({"executor_plugin":"coordinator-contract","model":model,
+                    "auth":{"id":"c1","provider":"fixture","status":"active"}}),
+                ],
+                retry: 0,
+                cap: 0,
+                pinned: false,
+                rounds: vec![0],
+                attempts: 0,
+                status: StatusCode::BAD_GATEWAY,
+            });
+        }
+        for code in [
+            "auth_not_found",
+            "auth_unavailable",
+            "request_retry_exceeded",
+        ] {
+            cases.push(Case {
+                mode: "home-retry-selection-exhausted",
+                responses: vec![auth(1, 1), json!({"error":{"type":code}}), auth(1, 1)],
+                retry: 1,
+                cap: 0,
+                pinned: false,
+                rounds: vec![0, 0, 1],
+                attempts: 2,
+                status: StatusCode::OK,
+            });
+        }
+        for case in cases {
+            let mut plugin = PluginFixture::with_code(r#"
+ else if((!strcmp(method,"executor.execute") || !strcmp(method,"executor.count_tokens")) && strstr(input,"home-retry")) {
+  atomic_fetch_add(first ? &c1_count : &c2_count,1);
+  unsigned attempt=atomic_fetch_add(&changed,1);
+  if(strstr(input,"home-retry-pinned")) rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"upstream_error\",\"message\":\"pinned upstream failed\",\"http_status\":502}}");
+  else if(attempt==0) rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"upstream_error\",\"message\":\"first upstream failed\",\"http_status\":500}}");
+  else rc=reply(out,"{\"ok\":true,\"result\":{\"Payload\":\"b2s6YzE=\"}}");
+ }
+"#).await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut config = HomeConfig::new(listener.local_addr().unwrap().to_string());
+            config.cluster_discovery = false;
+            let stop = CancellationToken::new();
+            let peer_stop = stop.clone();
+            let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let observed_requests = requests.clone();
+            let (released, mut releases) = mpsc::unbounded_channel::<ReleaseFrame>();
+            let (dispatch_seen, mut dispatch_seen_rx) = mpsc::unbounded_channel();
+            let dispatch_events = dispatch_seen.clone();
+            let (release_seen, mut release_seen_rx) = mpsc::unbounded_channel();
+            let release_events = release_seen.clone();
+            let (release_ack, release_ack_rx) = oneshot::channel();
+            let release_ack_rx = Arc::new(tokio::sync::Mutex::new(Some(release_ack_rx)));
+            let gate_release_ack = case.mode == "home-retry-release-ack-gate";
+            let responses = Arc::new(case.responses);
+            let peer = tokio::spawn(async move {
+                let mut connections = tokio::task::JoinSet::new();
+                loop {
+                    let socket = tokio::select! { _ = peer_stop.cancelled() => break, socket = listener.accept() => socket.unwrap().0 };
+                    let stop = peer_stop.clone();
+                    let requests = observed_requests.clone();
+                    let responses = responses.clone();
+                    let dispatch_events = dispatch_events.clone();
+                    let release_events = release_events.clone();
+                    let release_ack_rx = release_ack_rx.clone();
+                    let gate_release_ack = gate_release_ack;
+                    let released = released.clone();
+                    connections.spawn(async move {
+                        let mut connection = Connection::new(socket);
+                        loop {
+                            let frame = tokio::select! { _ = stop.cancelled() => break, frame = connection.receive() => match frame { Ok(frame) => frame, Err(_) => break } };
+                            let Frame::Array(Some(args)) = frame else { panic!("expected command"); };
+                            let args: Vec<_> = args.into_iter().map(|arg| arg.bytes().unwrap().unwrap()).collect();
+                            let body = match args[0].as_ref() {
+                                b"PING" => { connection.stream.write_all(b"+PONG\r\n").await.unwrap(); continue; }
+                                b"SUBSCRIBE" => { connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap(); continue; }
+                                b"GET" if args[1] == "config" => Bytes::from_static(b"port: 0\n"),
+                                b"RPOP" => {
+                                    let request: Value = serde_json::from_slice(&args[1]).unwrap();
+                                    let mut requests = requests.lock().unwrap();
+                                    let index = requests.len();
+                                    requests.push(request);
+                                    dispatch_events.send(index).unwrap();
+                                    Bytes::from(responses[index].to_string())
+                                }
+                                b"LPUSH" => {
+                                    if args[1] == "concurrency-release" {
+                                        let release = serde_json::from_slice::<ReleaseFrame>(&args[2]).unwrap();
+                                        released.send(release.clone()).unwrap();
+                                        if gate_release_ack && release.release_seq == 1 {
+                                            release_events.send(release).unwrap();
+                                            if let Some(gate) = release_ack_rx.lock().await.take() {
+                                                let _ = gate.await;
+                                            }
+                                        }
+                                    }
+                                    connection.stream.write_all(b":1\r\n").await.unwrap();
+                                    continue;
+                                }
+                                _ => panic!("unexpected command {args:?}"),
+                            };
+                            let mut wire = format!("${}\r\n", body.len()).into_bytes();
+                            wire.extend_from_slice(&body);
+                            wire.extend_from_slice(b"\r\n");
+                            connection.stream.write_all(&wire).await.unwrap();
+                        }
+                    });
+                }
+                connections.abort_all();
+                while connections.join_next().await.is_some() {}
+            });
+            let client = HomeClient::new(
+                config,
+                Arc::new(Transport::new(Default::default()).unwrap()),
+            );
+            let subscription_stop = CancellationToken::new();
+            let subscribing = subscription_stop.clone();
+            let subscribed = client.clone();
+            let (ready, ready_rx) = oneshot::channel();
+            let subscription = tokio::spawn(async move {
+                subscribed
+                    .run_subscription(
+                        subscribing,
+                        |_| async { Ok(()) },
+                        || {
+                            let _ = ready.send(());
+                        },
+                    )
+                    .await
+            });
+            ready_rx.await.unwrap();
+            let flusher = ReleaseFlusher::new(
+                client.clone(),
+                Duration::from_secs(60),
+                Duration::from_secs(60),
+            );
+            let release_worker = tokio::spawn(flusher.clone().run(stop.clone()));
+            let coordinator = coordinator(
+                vec![],
+                RetryConfig {
+                    request_retry: case.retry,
+                    max_retry_credentials: case.cap,
+                    max_retry_interval: Duration::from_secs(1),
+                },
+            );
+            coordinator.set_config(Arc::new(
+                Config::parse_yaml(b"home:\n  enabled: true\n").unwrap(),
+            ));
+            coordinator.set_home(client.clone(), flusher.clone());
+            install_plugin(&coordinator, &plugin);
+            let mut input = request(case.mode);
+            input.payload = Bytes::from_static(br#"{"session_id":"child","parent_session_id":"parent","labels":{"cascade_id":"cascade"}}"#);
+            input.original_payload = input.payload.clone();
+            input
+                .metadata
+                .insert("node_kind".into(), json!("compaction"));
+            if case.pinned {
+                input.metadata.insert("auth_id".into(), json!("c1"));
+            }
+            let request = tokio::spawn({
+                let coordinator = coordinator.clone();
+                async move {
+                    if count {
+                        coordinator
+                            .count_tokens(input, context(), CancellationToken::new())
+                            .await
+                    } else {
+                        coordinator
+                            .execute(input, context(), CancellationToken::new())
+                            .await
+                    }
+                }
+            });
+            if gate_release_ack {
+                let release = tokio::time::timeout(Duration::from_secs(3), release_seen_rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(release.release_seq, 1);
+                assert_eq!(dispatch_seen_rx.recv().await, Some(0));
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(50), dispatch_seen_rx.recv())
+                        .await
+                        .is_err(),
+                    "Home redispatched before the release acknowledgement"
+                );
+                release_ack.send(()).unwrap();
+            }
+            let result = tokio::time::timeout(Duration::from_secs(3), request)
+                .await
+                .unwrap()
+                .unwrap();
+            let status = match result {
+                Ok(response) => {
+                    assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok:c1");
+                    StatusCode::OK
+                }
+                Err(error) => {
+                    if case.status == StatusCode::PAYMENT_REQUIRED {
+                        let body: Value = serde_json::from_slice(&error.body).unwrap();
+                        assert_eq!(body["error"]["code"], "user_credits_insufficient");
+                    }
+                    error.status
+                }
+            };
+            assert_eq!(status, case.status, "{} count={count}", case.mode);
+            plugin.completed().await;
+            coordinator.tasks.join().await.unwrap();
+            let state = plugin.state().await;
+            assert_eq!(state["c1"], case.attempts, "{} count={count}", case.mode);
+            assert_eq!(state["c2"], 0);
+            {
+                let requests = requests.lock().unwrap();
+                let rounds: Vec<_> = requests
+                    .iter()
+                    .map(|request| request["retry_round"].as_u64().unwrap() as u32)
+                    .collect();
+                assert_eq!(rounds, case.rounds, "{} count={count}", case.mode);
+                for (index, request) in requests.iter().enumerate() {
+                    assert_eq!(
+                        request["executor_plugins"],
+                        json!({"coordinator-contract":["fixture"]})
+                    );
+                    assert_eq!(request["node_kind"], "compaction");
+                    assert_eq!(request["headers"]["x-node-kind"], "compaction");
+                    if count {
+                        assert_eq!(request.get("session_id"), None);
+                        assert_eq!(request.get("parent_session_id"), None);
+                        assert_eq!(request.get("session_aliases"), None);
+                    } else {
+                        assert_eq!(request["session_id"], "session:cascade");
+                        assert_eq!(request["parent_session_id"], "session:parent");
+                    }
+                    assert_eq!(
+                        request["pinned_auth_id"].as_str().unwrap_or_default(),
+                        if case.pinned { "c1" } else { "" }
+                    );
+                    let excluded = request["excluded_auth_ids"].as_array().unwrap();
+                    if index > 0 && rounds[index] == 0 {
+                        assert_eq!(excluded, &[json!("c1")]);
+                    } else {
+                        assert!(excluded.is_empty());
+                    }
+                }
+            }
+            flusher.flush_once(&CancellationToken::new()).await;
+            if case.attempts > 0 {
+                let mut release = tokio::time::timeout(Duration::from_secs(3), releases.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                while release.release_seq < case.attempts as i64 {
+                    release = tokio::time::timeout(Duration::from_secs(3), releases.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                }
+                assert_eq!(release.credential_id, "c1");
+                assert_eq!(release.model, "public");
+                assert_eq!(release.release_seq, case.attempts as i64);
+            }
+            assert!(flusher.idle());
+            coordinator.clear_home();
+            coordinator.tasks.shutdown().await.unwrap();
+            subscription_stop.cancel();
+            subscription.await.unwrap().unwrap();
+            client.close();
+            stop.cancel();
+            release_worker.await.unwrap().unwrap();
+            peer.await.unwrap();
+        }
     }
 }
 
@@ -1587,7 +3204,7 @@ impl SchedulerFixture {
         )
         .unwrap();
         native.rpc::<Value>(CancellationToken::new(), "fixture.registration", &json!({"ok":true,"result":{
-            "schema_version":11,"metadata":{"name":id,"version":"fixture"},
+            "schema_version":11,"metadata":{"name":id,"version":"fixture","author":"fixture","githubrepository":"https://example.invalid/fixture"},
             "capabilities":{"scheduler":true,"scheduler_across_priorities":across,"scheduler_pick_cancel":true}
         }})).await.unwrap();
         let adapter = PluginAdapter::register(native, CancellationToken::new(), b"{}")
@@ -2041,4 +3658,498 @@ async fn runtime_native_scheduler_reload_timeout_does_not_hold_execution_forever
     assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok:c1");
     assert!(plugin.picks.try_recv().is_err());
     drop(boundary);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_enrichment_keeps_affinity_separate_from_execution_authority() {
+    let coordinator = coordinator(vec![credential("c1", "fixture")], RetryConfig::default());
+    let mut plugin = PluginFixture::new().await;
+    install_plugin(&coordinator, &plugin);
+    let trusted = Arc::<str>::from(Uuid::new_v4().to_string());
+    for source in ["header", "prompt", "inherited"] {
+        for execution_session in [None, Some(trusted.clone())] {
+            let mut input = request("normal");
+            let mut supplied = (*context()).clone();
+            supplied.execution_session_id = execution_session.clone();
+            supplied.parent_session_id = Some("outer-parent".into());
+            supplied.client_key_hash = Some(Sha256::digest(b"caller-a").into());
+            let canonical = match source {
+                "header" => {
+                    input
+                        .headers
+                        .insert("session_id", "shared".parse().unwrap());
+                    "codex:shared"
+                }
+                "prompt" => {
+                    let mut body: Value = serde_json::from_slice(&input.payload).unwrap();
+                    body["prompt_cache_key"] = json!("shared");
+                    input.payload = Bytes::from(body.to_string());
+                    input.original_payload = input.payload.clone();
+                    "pck:shared"
+                }
+                _ => {
+                    supplied.session_id = Some("outer-session".into());
+                    input.payload = Bytes::from_static(br#"{"model":"public","messages":[]}"#);
+                    input.original_payload = input.payload.clone();
+                    input
+                        .metadata
+                        .insert("skip_interceptor_plugin_id".into(), json!("outer"));
+                    "outer-session"
+                }
+            };
+            let response = coordinator
+                .execute(input, Arc::new(supplied.clone()), CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok:c1");
+            let observed = loop {
+                let (event, context) = plugin.events.recv().await.unwrap();
+                if event == "execute" {
+                    break context.unwrap();
+                }
+            };
+            assert_eq!(observed.session_id.as_deref(), Some(canonical), "{source}");
+            assert_eq!(observed.parent_session_id, supplied.parent_session_id);
+            assert_eq!(observed.execution_session_id, execution_session, "{source}");
+            assert_eq!(observed.client_key_hash, supplied.client_key_hash);
+            assert_eq!(observed.caller_scope, supplied.caller_scope);
+            plugin.completed().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn coordinator_kimi_replay_fences_client_sessions_by_caller_and_disables_anonymous() {
+    let cached = json!([
+        {"type":"thinking","thinking":"caller-a-private-reasoning","signature":"signed-reasoning"},
+        {"type":"text","text":"hello"},
+        {"type":"tool_use","id":"call-1","name":"f","input":{"x":1}}
+    ]);
+    let (sent, mut seen) = mpsc::unbounded_channel();
+    let router = Router::new().route(
+        "/v1/messages",
+        post(move |axum::Json(body): axum::Json<Value>| {
+            let seed = body["messages"][0]["content"][0]["text"] == "seed";
+            sent.send(body).unwrap();
+            let content = if seed {
+                cached.clone()
+            } else {
+                json!([{"type":"text","text":"done"}])
+            };
+            async move {
+                axum::Json(json!({
+                    "id":"msg-fixture","type":"message","role":"assistant","model":"k3",
+                    "content":content,"stop_reason":if seed {"tool_use"} else {"end_turn"},
+                    "usage":{"input_tokens":1,"output_tokens":1}
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut auth = credential("kimi-fixture", "kimi");
+    auth.models = Arc::from([Arc::from("kimi-k3")]);
+    auth.attributes.insert(
+        "base_url".into(),
+        format!("http://{}/v1", listener.local_addr().unwrap()),
+    );
+    auth.attributes
+        .insert("api_key".into(), "native-token".into());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let coordinator = coordinator(vec![auth], RetryConfig::default());
+    coordinator.registry.register(
+        "kimi-fixture".into(),
+        "kimi".into(),
+        Arc::from([Arc::new(ModelInfo {
+            id: "kimi-k3".into(),
+            ..Default::default()
+        })]),
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let state = ClaudeState::Local(Arc::new(
+        BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+    ));
+    let transport = Arc::new(Transport::new(Default::default()).unwrap());
+    let config = Arc::new(json!({}));
+    let catalogs = Arc::new(Catalogs::embedded().unwrap());
+    let claude = Arc::new(ClaudeProvider::new(
+        transport.clone(),
+        None,
+        config.clone(),
+        catalogs.clone(),
+        state.clone(),
+    ));
+    coordinator.register_executor(
+        "kimi".into(),
+        Arc::new(ProviderExecutor::Kimi(KimiProvider::new(
+            transport, None, config, catalogs, None, claude, state,
+        ))),
+    );
+    for source in ["session_id", "prompt_cache_key"] {
+        // Only actual upstream responses seed replay; no direct cache writes or provider shortcuts.
+        for (caller, seed, restored) in [
+            ("caller-a", true, false),
+            ("caller-b", false, false),
+            ("", false, false),
+            ("caller-a", false, true),
+            ("", true, false),
+            ("", false, false),
+        ] {
+            let messages = if seed {
+                json!([{"role":"user","content":[{"type":"text","text":"seed"}]}])
+            } else {
+                json!([
+                    {"role":"assistant","content":[
+                        {"type":"text","text":"hello"},
+                        {"type":"tool_use","id":"call-1","name":"f","input":{"x":1}}
+                    ]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"ok"}]}
+                ])
+            };
+            let mut body = json!({"model":"kimi-k3","max_tokens":100,"messages":messages});
+            let mut input = request("normal");
+            if source == "session_id" {
+                input
+                    .headers
+                    .insert("session_id", "shared".parse().unwrap());
+            } else {
+                body["prompt_cache_key"] = json!("shared");
+            }
+            input.model = "kimi-k3".into();
+            input.source_format = "claude".into();
+            input.response_format = "claude".into();
+            input.path = "/v1/messages".into();
+            input.payload = Bytes::from(body.to_string());
+            input.original_payload = input.payload.clone();
+            input.proxy_override = Some("direct".into());
+            let mut supplied = (*context()).clone();
+            supplied.requested_model = input.model.clone();
+            supplied.caller_scope = caller.into();
+            supplied.access.principal = caller.into();
+            supplied.client_key_hash =
+                (!caller.is_empty()).then(|| Sha256::digest(caller.as_bytes()).into());
+            let response = coordinator
+                .execute(input, Arc::new(supplied), CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(response.status, StatusCode::OK);
+            response.body.collect().await.unwrap();
+            let wire = seen.recv().await.unwrap();
+            let thinking = wire["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|message| message["content"].as_array().into_iter().flatten())
+                .find(|part| part["type"] == "thinking");
+            assert_eq!(
+                thinking.is_some(),
+                restored,
+                "{source}, caller={caller:?}, seed={seed}"
+            );
+            if let Some(thinking) = thinking {
+                assert_eq!(thinking["thinking"], "caller-a-private-reasoning");
+            }
+        }
+    }
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn force_mapping_uses_upstream_model_and_restores_client_model_for_stream_and_body() {
+    for (streaming, upstream_body) in [
+        (
+            false,
+            r#"{"model":"upstream-model","response":{"model":"upstream-model"},"usage":{"total_tokens":4}}"#,
+        ),
+        (
+            true,
+            "data: {\"model\":\"upstream-model\",\"response\":{\"model\":\"upstream-model\"}}\n\n",
+        ),
+    ] {
+        let result = if streaming {
+            json!({"chunks":[{"Payload":STANDARD.encode(upstream_body)}]})
+        } else {
+            json!({"Payload":STANDARD.encode(upstream_body)})
+        };
+        let reply = json!({"ok":true,"result":result});
+        let method = if streaming {
+            "executor.execute_stream"
+        } else {
+            "executor.execute"
+        };
+        let code = format!(
+            " else if(!strcmp(method,{})) {{ if(!strstr(input,\"\\\"Model\\\":\\\"upstream-model\\\"\")) return 1; rc=reply(out,{}); }}",
+            json!(method),
+            json!(reply.to_string())
+        );
+        let mut plugin = PluginFixture::with_code(&code).await;
+        let mut auth = credential("c1", "fixture");
+        auth.metadata.insert(
+            "models".into(),
+            json!([{"name":"upstream-model","alias":"public","force-mapping":true}]),
+        );
+        let coordinator = coordinator(vec![auth], RetryConfig::default());
+        install_plugin(&coordinator, &plugin);
+        let mut input = request("normal");
+        input.stream = streaming;
+        input
+            .metadata
+            .insert("forced_provider".into(), json!("fixture"));
+        let response = coordinator
+            .execute(input, context(), CancellationToken::new())
+            .await
+            .unwrap();
+        let bytes = response.body.collect().await.unwrap().to_bytes();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["model"], "public");
+        assert_eq!(value["response"]["model"], "public");
+        if !streaming {
+            assert_eq!(value["usage"]["total_tokens"], 4);
+        }
+        plugin.completed().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn home_selected_metadata_reaches_interceptors_execution_control_and_usage() {
+    let mut plugin = PluginFixture::with_code(r#"
+ else if(!strcmp(method,"executor.execute") && strstr(input,"selected-metadata")) {
+  if(!strstr(input,"canonical_session_id") && !strstr(input,"selected-clear")) rc=1;
+  else if(strstr(input,"selected-after-auth") && first && strstr(input,"selected-clear") && (strstr(input,"canonical_session_id") || strstr(input,"parent_session_id") || strstr(input,"lcp_affinity_session_id"))) rc=1;
+  else if(strstr(input,"selected-after-auth") && first && !strstr(input,"selected-clear") && !strstr(input,strstr(input,"selected-header") ? "\"canonical_session_id\":\"header:after-auth\"" : "\"canonical_session_id\":\"session:after-auth\"")) rc=1;
+  else if(strstr(input,"selected-after-auth") && first && !strstr(input,"selected-clear") && !strstr(input,strstr(input,"selected-header") ? "\"parent_session_id\":\"header:after-auth-parent\"" : "\"parent_session_id\":\"session:after-auth-parent\"")) rc=1;
+  else if(strstr(input,"selected-after-auth") && !first && !strstr(input,strstr(input,"selected-header") ? "\"canonical_session_id\":\"header:header-dispatch\"" : strstr(input,"selected-clear") ? "\"canonical_session_id\":\"session:clear-dispatch\"" : "\"canonical_session_id\":\"session:after-auth-dispatch\"")) rc=1;
+  else if(!first && !strstr(input,"selected-binding") && !strstr(input,"\"cross_account_failover\":true")) rc=1;
+  else if(strstr(input,"selected-history") && !strstr(input,"\"cross_account_failover\":true")) rc=1;
+  else {
+   rc=callback("{\"event\":\"selected-execute\"}");
+   if(!rc && first && strstr(input,"selected-failover")) rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"upstream_error\",\"message\":\"switch auth\",\"http_status\":500}}");
+   else if(!rc) rc=reply(out,"{\"ok\":true,\"result\":{\"Payload\":\"b2s=\"}}");
+  }
+ }
+ else if(!strcmp(method,"executor.http_request") && strstr(input,"selected-control")) {
+  rc=callback("{\"event\":\"selected-control\"}");
+  if(!rc) rc=reply(out,"{\"ok\":true,\"result\":{\"StatusCode\":200,\"Body\":\"b2s=\"}}");
+ }
+"#).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = HomeConfig::new(listener.local_addr().unwrap().to_string());
+    config.cluster_discovery = false;
+    let stop = CancellationToken::new();
+    let peer_stop = stop.clone();
+    let (dispatched, mut dispatches) = mpsc::unbounded_channel::<Value>();
+    let (published, mut usages) = mpsc::unbounded_channel::<Value>();
+    let peer = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            let socket = tokio::select! { _ = peer_stop.cancelled() => break, socket = listener.accept() => socket.unwrap().0 };
+            let stop = peer_stop.clone();
+            let dispatched = dispatched.clone();
+            let published = published.clone();
+            connections.spawn(async move {
+                let mut connection = Connection::new(socket);
+                loop {
+                    let frame = tokio::select! { _ = stop.cancelled() => break, frame = connection.receive() => match frame { Ok(frame) => frame, Err(_) => break } };
+                    let Frame::Array(Some(args)) = frame else { panic!("expected command"); };
+                    let args: Vec<_> = args.into_iter().map(|arg| arg.bytes().unwrap().unwrap()).collect();
+                    let body = match args[0].as_ref() {
+                        b"PING" => { connection.stream.write_all(b"+PONG\r\n").await.unwrap(); continue; }
+                        b"SUBSCRIBE" => { connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap(); continue; }
+                        b"GET" => Bytes::from_static(b"port: 0\n"),
+                        b"RPOP" => {
+                            let request: Value = serde_json::from_slice(&args[1]).unwrap();
+                            let binding_check = request["pinned_auth_id"] == "c2";
+                            let id = if binding_check || request["excluded_auth_ids"].as_array().is_some_and(|ids| ids.contains(&json!("c1"))) { "c2" } else { "c1" };
+                            let provider = if request["session_id"].as_str().is_some_and(|id| id.contains("after-auth-dispatch") || id.contains("header-dispatch") || id.contains("clear-dispatch")) { "antigravity" } else { "fixture" };
+                            dispatched.send(request).unwrap();
+                            Bytes::from(json!({"executor_plugin":"coordinator-contract","model":"public","auth":{"id":id,"provider":provider,"status":"active"}}).to_string())
+                        }
+                        b"LPUSH" => {
+                            if args[1] == "usage" { published.send(serde_json::from_slice(&args[2]).unwrap()).unwrap(); }
+                            connection.stream.write_all(b":1\r\n").await.unwrap(); continue;
+                        }
+                        _ => panic!("unexpected command {args:?}"),
+                    };
+                    connection.stream.write_all(format!("${}\r\n{}\r\n", body.len(), String::from_utf8_lossy(&body)).as_bytes()).await.unwrap();
+                }
+            });
+        }
+        connections.abort_all();
+        while connections.join_next().await.is_some() {}
+    });
+    let client = HomeClient::new(
+        config,
+        Arc::new(Transport::new(Default::default()).unwrap()),
+    );
+    let subscription_stop = CancellationToken::new();
+    let (ready, ready_rx) = oneshot::channel();
+    let subscription = tokio::spawn(client.clone().run_subscription(
+        subscription_stop.clone(),
+        |_| async { Ok(()) },
+        || {
+            let _ = ready.send(());
+        },
+    ));
+    ready_rx.await.unwrap();
+    let flusher = ReleaseFlusher::new(
+        client.clone(),
+        Duration::from_secs(1),
+        Duration::from_secs(5),
+    );
+    let coordinator = coordinator(
+        vec![],
+        RetryConfig {
+            request_retry: 1,
+            ..Default::default()
+        },
+    );
+    coordinator.scheduler.configure(SchedulerConfig {
+        affinity: oxyproxy_api::scheduler::AffinityConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        retry: RetryConfig {
+            request_retry: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    coordinator.set_config(Arc::new(
+        Config::parse_yaml(b"home:\n  enabled: true\n").unwrap(),
+    ));
+    coordinator.set_home(client.clone(), flusher);
+    install_plugin(&coordinator, &plugin);
+    coordinator.register_plugin_executor(
+        "antigravity".into(),
+        plugin.adapter.clone(),
+        StreamBridge::new(
+            tokio::runtime::Handle::current(),
+            Arc::new(|_, _, _| unreachable!()),
+        ),
+        Catalogs::embedded().unwrap().into(),
+        Arc::from([]),
+    );
+    let trajectory = |last: &str| json!({"messages":[{"role":"user","content":"common"},{"role":"assistant","content":"answer"},{"role":"user","content":last}]});
+    for (index, mut payload) in [
+        json!({"session_id":"canonical"}),
+        json!({"session_id":"alias","labels":{"cascade_id":"canonical"},"parent_session_id":"parent"}),
+        trajectory("branch-a"), trajectory("branch-b"), trajectory("branch-b"),
+        json!({"session_id":"failover"}), json!({"session_id":"failover"}),
+        trajectory("branch-b"), trajectory("branch-c"),
+        json!({"session_id":"after-auth-dispatch","parent_session_id":"dispatch-parent"}),
+        json!({"session_id":"after-auth-dispatch","parent_session_id":"dispatch-parent"}),
+        json!({"session_id":"header-dispatch","parent_session_id":"dispatch-parent"}),
+        json!({"session_id":"header-dispatch","parent_session_id":"dispatch-parent"}),
+        json!({"session_id":"clear-dispatch","parent_session_id":"dispatch-parent"}),
+        json!({"session_id":"clear-dispatch","parent_session_id":"dispatch-parent"}),
+    ].into_iter().enumerate() {
+        let control = index == 8;
+        let binding_check = matches!(index, 10 | 12 | 14);
+        let keepalive = index == 4 || binding_check;
+        if keepalive { payload["labels"] = json!({"prompt_cache_keep_alive":true}); }
+        let mut input = request("selected-metadata");
+        input.payload = Bytes::from(payload.to_string());
+        input.original_payload = input.payload.clone();
+        if index == 1 { input.headers.insert("session_id", "alias".parse().unwrap()); }
+        if index == 5 { input.headers.insert("selected-failover", "true".parse().unwrap()); }
+        if index == 6 { input.headers.insert("selected-history", "true".parse().unwrap()); }
+        let after_auth = matches!(index, 9 | 11 | 13);
+        if after_auth {
+            input.headers.insert("selected-after-auth", "true".parse().unwrap());
+            input.headers.insert("selected-failover", "true".parse().unwrap());
+        }
+        if index == 11 {
+            input.headers.insert("selected-header", "true".parse().unwrap());
+            input.headers.insert("x-session-id", "header-dispatch".parse().unwrap());
+        }
+        if index == 12 {
+            input.headers.insert("x-session-id", "header-dispatch".parse().unwrap());
+        }
+        if index == 13 { input.headers.insert("selected-clear", "true".parse().unwrap()); }
+        if binding_check { input.headers.insert("selected-binding", "true".parse().unwrap()); }
+        let mut supplied = (*context()).clone();
+        if index == 5 || keepalive || after_auth {
+            supplied.client_metadata.is_compaction = true;
+            supplied.client_metadata.node_kind = "compaction".into();
+        }
+        let result = if control {
+            coordinator.http_request(PreparedRequest { method: Method::POST, url: "http://127.0.0.1/selected-control".parse().unwrap(), headers: input.headers, body: input.payload, proxy_override: None }, Arc::new(supplied), CancellationToken::new()).await
+        } else {
+            coordinator.execute(input, Arc::new(supplied), CancellationToken::new()).await
+        };
+        assert_eq!(result.unwrap().body.collect().await.unwrap().to_bytes(), "ok");
+        coordinator.tasks.join().await.unwrap();
+        let mut selected = dispatches.recv().await.unwrap();
+        if index == 1 { assert_eq!(selected["session_id"], "session:canonical"); }
+        if index == 7 { assert_eq!(selected["pinned_auth_id"], "c1"); }
+        if index == 3 || control { assert_eq!(selected["node_kind"], "fork"); }
+        if keepalive {
+            assert_eq!(selected.get("node_kind"), None);
+            assert_eq!(selected.get("parent_session_id"), None);
+            assert_eq!(selected.get("session_aliases"), None);
+            assert_eq!(selected["pinned_auth_id"], if binding_check { "c2" } else { "c1" });
+        }
+        if index == 5 { assert_eq!(selected["node_kind"], "compaction"); }
+        if index == 9 || index == 10 { assert_eq!(selected["session_id"], "session:after-auth-dispatch"); }
+        if index == 11 || index == 12 { assert_eq!(selected["session_id"], "header:header-dispatch"); }
+        if index == 13 || index == 14 { assert_eq!(selected["session_id"], "session:clear-dispatch"); }
+        if after_auth { assert_eq!(selected["node_kind"], "compaction"); }
+        let mut consumers = 0;
+        while let Some((event, context)) = plugin.events.recv().await {
+            if event == "complete" { break; }
+            if !event.starts_with("selected-") { continue; }
+            if (index == 5 || after_auth) && consumers == 2 {
+                let retried = dispatches.recv().await.unwrap();
+                assert_eq!(retried["session_id"], selected["session_id"]);
+                assert_eq!(retried["parent_session_id"], selected["parent_session_id"]);
+                selected = retried;
+            }
+            let context = context.unwrap();
+            let edited = after_auth && consumers == 1;
+            let expected_session = if edited {
+                if index == 13 { None } else { Some(if index == 11 { "header:after-auth" } else { "session:after-auth" }) }
+            } else { selected["session_id"].as_str() };
+            let expected_parent = if edited {
+                if index == 13 { None } else { Some(if index == 11 { "header:after-auth-parent" } else { "session:after-auth-parent" }) }
+            } else { selected.get("parent_session_id").and_then(Value::as_str) };
+            assert_eq!(context.session_id.as_deref(), expected_session, "{index} {event}");
+            assert_eq!(context.parent_session_id.as_deref(), expected_parent, "{index} {event}");
+            assert_eq!(context.client_metadata.node_kind.as_ref(), selected["node_kind"].as_str().unwrap_or_default(), "{index} {event}");
+            assert_eq!(context.client_metadata.is_fork, index == 3 || control);
+            assert_eq!(context.client_metadata.is_compaction, index == 5 || after_auth);
+            consumers += 1;
+        }
+        assert_eq!(consumers, if control { 1 } else if index == 5 || after_auth { 4 } else { 2 });
+        if !control {
+            for attempt in 0..if index == 5 || after_auth { 2 } else { 1 } {
+                let usage = tokio::time::timeout(Duration::from_secs(3), usages.recv()).await.unwrap().unwrap();
+                if index == 13 && attempt == 0 {
+                    assert_eq!(usage.get("session_id"), None);
+                    assert_eq!(usage.get("parent_session_id"), None);
+                    assert_eq!(usage["node_kind"], "compaction");
+                    assert_eq!(usage["is_compaction"], true);
+                    continue;
+                }
+                let identity = if after_auth && attempt == 0 {
+                    if index == 11 { "header:after-auth" } else { "session:after-auth" }
+                } else { selected["session_id"].as_str().unwrap() };
+                let identity = identity.strip_prefix("session:").or_else(|| identity.strip_prefix("header:")).or_else(|| identity.strip_prefix("lcp:v1:")).unwrap_or(identity);
+                let digest = Sha256::digest([b"cpa:canonical-uuid:v1\0".as_slice(), identity.as_bytes()].concat());
+                let mut uuid = [0; 16];
+                uuid.copy_from_slice(&digest[..16]);
+                uuid[6] = (uuid[6] & 0x0f) | 0x80;
+                uuid[8] = (uuid[8] & 0x3f) | 0x80;
+                assert_eq!(usage["session_id"], Uuid::from_bytes(uuid).to_string());
+                assert_eq!(usage["node_kind"].as_str().unwrap_or_default(), selected["node_kind"].as_str().unwrap_or_default());
+                assert_eq!(usage["is_fork"].as_bool().unwrap_or(false), index == 3);
+                assert_eq!(usage["is_compaction"].as_bool().unwrap_or(false), index == 5 || after_auth);
+            }
+        }
+    }
+    coordinator.clear_home();
+    coordinator.tasks.shutdown().await.unwrap();
+    subscription_stop.cancel();
+    subscription.await.unwrap().unwrap();
+    client.close();
+    stop.cancel();
+    peer.await.unwrap();
 }

@@ -46,6 +46,47 @@ fn parses_presence_precedence_and_v8_group_inheritance() {
         serde_json::from_str(include_str!("fixtures/config/presence.expected.json"))
             .expect("Go fixture");
     assert_runtime_projection(&config.value, &expected, "config");
+
+    let mut source = Config::document_value(fixture).expect("source groups");
+    let group = &mut source["api-keys"]["gemini"][0];
+    group["priority"] = serde_json::json!(7);
+    group["keys"][0]["priority"] = serde_json::Value::Null;
+    group["keys"][0]["connection-pool"]["enabled"] = serde_json::Value::Null;
+    for weight in [-2, 0, 1_000_000] {
+        source["api-keys"]["gemini"][0]["keys"][0]["weight"] = serde_json::json!(weight);
+        let bytes = serde_json::to_vec(&source).expect("grouped source");
+        for prepared in [
+            bytes.clone(),
+            Config::prepare_upload(&bytes).expect("grouped upload"),
+            Config::replace_v8_management(fixture, &bytes).expect("grouped management replacement"),
+        ] {
+            let config = Config::parse_yaml(&prepared).expect("weighted grouped config");
+            let key = &config.value["gemini-api-key"][0];
+            assert_eq!(key["weight"], weight);
+            assert_eq!(key["priority"], 7);
+            assert_eq!(key["connection-pool"]["enabled"], true);
+            assert_eq!(key["connection-pool"]["max-idle-conns-per-host"], 3);
+        }
+
+        let mut invalid = source.clone();
+        invalid["api-keys"]["gemini"][0]["keys"][0]["weight"] = serde_json::Value::Null;
+        let invalid = serde_json::to_vec(&invalid).expect("invalid grouped weight");
+        assert!(Config::parse_yaml(&invalid).is_err());
+        assert!(Config::prepare_upload(&invalid).is_err());
+        assert_eq!(
+            Config::prepare_upload_optional(&invalid, true).expect("optional decode failure"),
+            None
+        );
+        assert!(Config::replace_v8_management(&bytes, &invalid).is_err());
+        let repaired = Config::replace_v8_management(&bytes, &bytes)
+            .expect("valid grouped replacement after rejection");
+        assert_eq!(
+            Config::parse_yaml(&repaired)
+                .expect("recovered config")
+                .value["gemini-api-key"][0]["weight"],
+            weight
+        );
+    }
 }
 
 #[test]
@@ -396,6 +437,331 @@ fn save_cannot_orphan_plaintext_and_rejection_preserves_cas_snapshot() {
     manager
         .replace(Some(&updated.etag), b"port: 9000\n")
         .expect("remove secret and copy together");
+}
+
+#[tokio::test]
+async fn local_authority_persists_startup_management_secret_hash_once() {
+    use oxyproxy_api::{
+        runtime::backends::{Authority, BackendConfig},
+        transport::Transport,
+    };
+    use std::sync::Arc;
+    let directory = tempfile::tempdir().unwrap();
+    let auth_dir = directory.path().join("auth");
+    let path = directory.path().join("config.yaml");
+    fs::write(
+        &path,
+        "port: 8317\nmanagement:\n  secret-key: fixture-startup-key\n",
+    )
+    .unwrap();
+    let transport = Arc::new(Transport::new(Default::default()).unwrap());
+    let authority = Authority::open(
+        BackendConfig::Local {
+            auth_dir: auth_dir.clone(),
+            config_path: path.clone(),
+        },
+        transport.clone(),
+        Default::default(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    authority.load_config(false).unwrap().unwrap();
+    let rewritten = fs::read(&path).unwrap();
+    let parsed = Config::document_value(&rewritten).unwrap();
+    let hash = parsed["management"]["secret-key"].as_str().unwrap();
+    assert!(
+        !uuid::Uuid::parse_str(parsed["server"]["server-id"].as_str().unwrap())
+            .unwrap()
+            .is_nil()
+    );
+    assert!(bcrypt::verify("fixture-startup-key", hash).unwrap());
+    drop(authority);
+    let reopened = Authority::open(
+        BackendConfig::Local {
+            auth_dir,
+            config_path: path.clone(),
+        },
+        transport,
+        Default::default(),
+        None,
+    )
+    .await
+    .unwrap();
+    reopened.unwrap().load_config(false).unwrap().unwrap();
+    assert_eq!(fs::read(path).unwrap(), rewritten);
+}
+
+#[tokio::test]
+async fn local_reload_persists_new_secret_and_reuses_startup_identity() {
+    use oxyproxy_api::runtime::{
+        assembly::{Application, ApplicationOptions},
+        backends::BackendConfig,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.yaml");
+    let bytes = b"port: 8317\nremote-management: {secret-key: initial-key}\n";
+    fs::write(&path, bytes).unwrap();
+    let app = Application::open(
+        Config::parse_yaml(bytes).unwrap(),
+        BackendConfig::Local {
+            auth_dir: directory.path().join("auth"),
+            config_path: path.clone(),
+        },
+        ApplicationOptions {
+            log_directory: Some(directory.path().join("logs")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let startup = fs::read(&path).unwrap();
+    let original = Config::document_value(&startup).unwrap();
+    let edited = Config::edit_management(
+        &startup,
+        &["remote-management".into(), "secret-key".into()],
+        Some(&serde_json::json!("replacement-key")),
+        false,
+    )
+    .unwrap();
+    fs::write(&path, edited).unwrap();
+    app.reload().await.unwrap();
+    let saved = fs::read(&path).unwrap();
+    let document = Config::document_value(&saved).unwrap();
+    assert_eq!(
+        document["server"]["server-id"],
+        original["server"]["server-id"]
+    );
+    assert!(
+        bcrypt::verify(
+            "replacement-key",
+            document["remote-management"]["secret-key"]
+                .as_str()
+                .unwrap()
+        )
+        .unwrap()
+    );
+    app.reload().await.unwrap();
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(
+        app.config.read().unwrap().value["remote-management"]["secret-key"],
+        document["remote-management"]["secret-key"]
+    );
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn local_startup_retains_secret_evidence_and_persists_identity() {
+    use oxyproxy_api::{
+        runtime::backends::{Authority, BackendConfig},
+        transport::Transport,
+    };
+    use std::sync::Arc;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.yaml");
+    let bytes = b"# retained\nmanagement: {secret-key: startup-fixture-key}\ncopy: startup-fixture-key\n---\nopaque: retained\n";
+    fs::write(&path, bytes).unwrap();
+    let authority = Authority::open(
+        BackendConfig::Local {
+            auth_dir: directory.path().join("auth"),
+            config_path: path.clone(),
+        },
+        Arc::new(Transport::new(Default::default()).unwrap()),
+        Default::default(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let config = authority.load_config(false).unwrap().unwrap();
+    assert!(
+        bcrypt::verify(
+            "startup-fixture-key",
+            config.value["remote-management"]["secret-key"]
+                .as_str()
+                .unwrap()
+        )
+        .unwrap()
+    );
+    let saved = fs::read(&path).unwrap();
+    let document = Config::document_value(&saved).unwrap();
+    assert_eq!(document["management"]["secret-key"], "startup-fixture-key");
+    assert_eq!(document["copy"], "startup-fixture-key");
+    assert!(
+        !uuid::Uuid::parse_str(document["server"]["server-id"].as_str().unwrap())
+            .unwrap()
+            .is_nil()
+    );
+    assert!(saved.starts_with(b"# retained\n"));
+    assert!(saved.ends_with(b"---\nopaque: retained\n"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_startup_preserves_symlinks_hardlinks_and_unwritable_parent() {
+    use oxyproxy_api::{
+        runtime::backends::{Authority, BackendConfig},
+        transport::Transport,
+    };
+    use std::{
+        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        sync::Arc,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("settings");
+    fs::create_dir(&parent).unwrap();
+    let target = parent.join("target.yaml");
+    let path = parent.join("config.yaml");
+    let hardlink = parent.join("alias.yaml");
+    let original = b"# retained\nport: 8317\nmanagement: {secret-key: inode-fixture-key}\n---\nopaque: exact\n";
+    fs::write(&target, original).unwrap();
+    symlink("target.yaml", &path).unwrap();
+    fs::hard_link(&target, &hardlink).unwrap();
+    let before = fs::metadata(&target).unwrap();
+    let authority = Authority::open(
+        BackendConfig::Local {
+            auth_dir: directory.path().join("auth"),
+            config_path: path.clone(),
+        },
+        Arc::new(Transport::new(Default::default()).unwrap()),
+        Default::default(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o500)).unwrap();
+    let loaded = authority.load_config(false);
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+    let loaded = loaded.unwrap().unwrap();
+    let saved = fs::read(&target).unwrap();
+    let after = fs::metadata(&target).unwrap();
+    assert_eq!((after.dev(), after.ino()), (before.dev(), before.ino()));
+    assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(fs::read(&hardlink).unwrap(), saved);
+    assert_eq!(
+        fs::read_dir(&parent).unwrap().count(),
+        3,
+        "startup must not create a sidecar"
+    );
+    assert_eq!(
+        loaded.source_hash(),
+        Config::parse_yaml(&saved).unwrap().source_hash()
+    );
+    let document = Config::document_value(&saved).unwrap();
+    assert_eq!(
+        loaded.value["server"]["server-id"],
+        document["server"]["server-id"]
+    );
+    assert_eq!(
+        loaded.value["remote-management"]["secret-key"],
+        document["management"]["secret-key"]
+    );
+    assert!(
+        bcrypt::verify(
+            "inode-fixture-key",
+            document["management"]["secret-key"].as_str().unwrap()
+        )
+        .unwrap()
+    );
+    assert!(saved.starts_with(b"# retained\n"));
+    assert!(saved.ends_with(b"---\nopaque: exact\n"));
+    assert_eq!(authority.load_config(false).unwrap().unwrap(), loaded);
+    assert_eq!(fs::read(&target).unwrap(), saved);
+}
+
+#[tokio::test]
+async fn local_startup_keeps_malformed_inactive_secrets_as_upload_evidence() {
+    use oxyproxy_api::{
+        runtime::backends::{Authority, BackendConfig},
+        transport::Transport,
+    };
+    use std::sync::Arc;
+    let transport = Arc::new(Transport::new(Default::default()).unwrap());
+    let hash = bcrypt::hash("active-fixture-key", 4).unwrap();
+    for original in [
+        format!(
+            "# retained\nremote-management: {{secret-key: [archived-key]}}\nmanagement: {{secret-key: '{hash}'}}\n"
+        ),
+        format!(
+            "management: {{secret-key: '{hash}'}}\n---\nmanagement: {{secret-key: {{archived: key}}}}\n"
+        ),
+        format!(
+            "defaults: &inactive {{management: {{secret-key: [archived-key]}}}}\n<<: *inactive\nmanagement: {{secret-key: '{hash}'}}\n"
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.yaml");
+        fs::write(&path, &original).unwrap();
+        let authority = Authority::open(
+            BackendConfig::Local {
+                auth_dir: directory.path().join("auth"),
+                config_path: path.clone(),
+            },
+            transport.clone(),
+            Default::default(),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let config = authority.load_config(false).unwrap().unwrap();
+        let saved = fs::read(&path).unwrap();
+        let id = config.value["server"]["server-id"].as_str().unwrap();
+        let (identity_only, _) = Config::project_server_id(original.as_bytes(), id).unwrap();
+        assert_eq!(
+            saved, identity_only,
+            "only the ID may change when upload verification fails"
+        );
+        assert_eq!(config.value["remote-management"]["secret-key"], hash);
+        assert_eq!(
+            config.source_hash(),
+            Config::parse_yaml(&saved).unwrap().source_hash()
+        );
+        assert!(Config::prepare_upload(&saved).is_err());
+        assert!(Config::prepare_upload_optional(&saved, true).is_err());
+        let repeated = authority.load_config(true).unwrap().unwrap();
+        assert_eq!(repeated, config);
+        assert_eq!(fs::read(&path).unwrap(), saved);
+    }
+}
+
+#[tokio::test]
+async fn local_startup_does_not_hide_runtime_errors_behind_secret_fallback() {
+    use oxyproxy_api::{
+        runtime::backends::{Authority, BackendConfig},
+        transport::Transport,
+    };
+    use std::sync::Arc;
+    let transport = Arc::new(Transport::new(Default::default()).unwrap());
+    for original in [
+        "trusted-proxies: [localhost]\n---\nmanagement: {secret-key: []}\n".to_owned(),
+        format!(
+            "management: {{secret-key: {}}}\n---\nmanagement: {{secret-key: []}}\n",
+            "s".repeat(73)
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.yaml");
+        fs::write(&path, &original).unwrap();
+        let authority = Authority::open(
+            BackendConfig::Local {
+                auth_dir: directory.path().join("auth"),
+                config_path: path.clone(),
+            },
+            transport.clone(),
+            Default::default(),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(authority.load_config(false).is_err());
+        assert!(authority.load_config(true).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
+    }
 }
 
 #[test]

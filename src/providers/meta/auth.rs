@@ -302,40 +302,19 @@ impl MetaProvider {
             return result
                 .clone()
                 .map(|minted| apply_minted(&credential, &token, &minted))
-                .map_err(|err| ExecutionError {
-                    status: err.status,
-                    message: err.message.clone(),
-                    body: err.body.clone(),
-                    headers: err.headers.clone(),
-                    retry_after: err.retry_after,
-                    request_scoped: err.request_scoped,
-                    credential_scoped: err.credential_scoped,
-                    stream_truncated: err.stream_truncated,
-                    transient_rate_limit: err.transient_rate_limit,
-                    accepted: err.accepted,
-                    replay: err.replay,
-                });
+                .map_err(|err| err.as_ref().clone());
         }
         let endpoint = std::env::var("META_MINT_URL")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "https://api.meta.ai/muse-code/key".into());
         let result = self.mint(&credential, &token, &cancel, &endpoint).await;
-        *guard = Some(result.as_ref().map(Clone::clone).map_err(|err| {
-            Arc::new(ExecutionError {
-                status: err.status,
-                message: err.message.clone(),
-                body: err.body.clone(),
-                headers: err.headers.clone(),
-                retry_after: err.retry_after,
-                request_scoped: err.request_scoped,
-                credential_scoped: err.credential_scoped,
-                stream_truncated: err.stream_truncated,
-                transient_rate_limit: err.transient_rate_limit,
-                accepted: err.accepted,
-                replay: err.replay,
-            })
-        }));
+        *guard = Some(
+            result
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(|err| Arc::new(err.clone())),
+        );
         self.refresh_gates
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -376,7 +355,7 @@ impl MetaProvider {
             &request,
             TransportProfile::Standard,
             self.proxy(None, &credential),
-            ConnectionPool::Shared,
+            ConnectionPool::for_credential(&credential),
             vec![],
         );
         let response = tokio::select! {biased; _=cancel.cancelled()=>return Err(cancelled()),r=self.transport.send(outbound)=>r.map_err(|e|error(StatusCode::BAD_GATEWAY,format!("meta executor: mint API key failed: {e}")))?};

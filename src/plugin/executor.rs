@@ -6,9 +6,12 @@ use axum::body::Body;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio_util::sync::CancellationToken;
+
+use super::translation::{decode_wire_response, deserialize_bytes};
 
 impl PluginAdapter {
     /// Credentials remain exact provider-owned JSON; host callback policy is supplied by the owner.
@@ -22,6 +25,7 @@ impl PluginAdapter {
     ) -> Result<ExecutionResponse, ExecutionError> {
         self.execute_request_inner(request, credential, storage_json, format, cancel, None)
             .await
+            .map_err(execution_error)
     }
 
     pub async fn execute_request_with_context(
@@ -42,9 +46,10 @@ impl PluginAdapter {
             Some(context),
         )
         .await
+        .map_err(execution_error)
     }
 
-    async fn execute_request_inner(
+    pub(crate) async fn execute_request_inner(
         &self,
         request: &ExecutionRequest,
         credential: &CredentialSnapshot,
@@ -52,21 +57,23 @@ impl PluginAdapter {
         format: &str,
         cancel: CancellationToken,
         context: Option<Arc<crate::core::RequestContext>>,
-    ) -> Result<ExecutionResponse, ExecutionError> {
+    ) -> Result<ExecutionResponse, PluginError> {
         let input = executor_input(request, credential, storage_json, format);
         let method = if request.operation.as_ref() == "count_tokens" {
             "executor.count_tokens"
         } else {
             "executor.execute"
         };
-        let response = if let Some(context) = context {
-            self.invoke_with_context(cancel, method, input, context)
-                .await
-        } else {
-            self.invoke(cancel, method, input).await
-        }
-        .map_err(execution_error)?;
-        executor_response(response, false).map_err(execution_error)
+        let response = self
+            .invoke_inner(
+                cancel,
+                method,
+                input,
+                context,
+                Some(executor_proxy(request, credential)),
+            )
+            .await?;
+        executor_response(response, false)
     }
 
     pub async fn execute_request_stream(
@@ -88,6 +95,7 @@ impl PluginAdapter {
             None,
         )
         .await
+        .map_err(execution_error)
     }
 
     pub async fn execute_request_stream_with_context(
@@ -110,9 +118,10 @@ impl PluginAdapter {
             Some(context),
         )
         .await
+        .map_err(execution_error)
     }
 
-    async fn execute_request_stream_inner(
+    pub(crate) async fn execute_request_stream_inner(
         &self,
         bridge: &Arc<StreamBridge>,
         request: &ExecutionRequest,
@@ -121,16 +130,18 @@ impl PluginAdapter {
         format: &str,
         cancel: CancellationToken,
         context: Option<Arc<crate::core::RequestContext>>,
-    ) -> Result<ExecutionResponse, ExecutionError> {
+    ) -> Result<ExecutionResponse, PluginError> {
         let input = executor_input(request, credential, storage_json, format);
-        let stream = if let Some(context) = context {
-            self.execute_stream_with_context(bridge, cancel, input, context)
-                .await
-        } else {
-            self.execute_stream(bridge, cancel, input).await
-        }
-        .map_err(execution_error)?;
-        let headers = decode_headers(&stream.headers).map_err(execution_error)?;
+        let stream = self
+            .execute_stream_scoped(
+                bridge,
+                cancel,
+                input,
+                context,
+                Some(executor_proxy(request, credential)),
+            )
+            .await?;
+        let headers = decode_headers(&stream.headers)?;
         let mut metadata = BTreeMap::new();
         if let Some(attribution) = &stream.attribution {
             metadata.insert("plugin_attribution".into(), attribution.clone());
@@ -179,16 +190,31 @@ impl PluginAdapter {
         cancel: CancellationToken,
         context: Option<Arc<crate::core::RequestContext>>,
     ) -> Result<ExecutionResponse, ExecutionError> {
-        let input = json!({"AuthID":credential.id,"AuthProvider":credential.provider,"Method":request.method.as_str(),"URL":request.url.as_str(),"Headers":encode_headers(&request.headers),"Body":STANDARD.encode(&request.body),"StorageJSON":STANDARD.encode(storage_json),"Metadata":credential.metadata,"Attributes":credential.attributes});
-        let response = if let Some(context) = context {
-            self.invoke_with_context(cancel, "executor.http_request", input, context)
-                .await
-        } else {
-            self.invoke(cancel, "executor.http_request", input).await
-        }
-        .map_err(execution_error)?;
+        let input = json!({"AuthID":credential.id,"AuthProvider":credential.provider,"Method":request.method.as_str(),"URL":request.url.as_str(),"Headers":encode_headers(&request.headers),"Body":(!request.body.is_empty()).then(|| STANDARD.encode(&request.body)),"StorageJSON":(!storage_json.is_empty()).then(|| STANDARD.encode(storage_json)),"Metadata":(!credential.metadata.is_empty()).then_some(&credential.metadata),"Attributes":(!credential.attributes.is_empty()).then_some(&credential.attributes)});
+        let response = self
+            .invoke_inner(
+                cancel,
+                "executor.http_request",
+                input,
+                context,
+                Some(&credential.proxy_url),
+            )
+            .await
+            .map_err(execution_error)?;
         executor_response(response, true).map_err(execution_error)
     }
+}
+
+fn executor_proxy<'a>(
+    request: &'a ExecutionRequest,
+    credential: &'a CredentialSnapshot,
+) -> &'a str {
+    request
+        .proxy_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|proxy| !proxy.is_empty())
+        .unwrap_or(&credential.proxy_url)
 }
 
 fn executor_input(
@@ -201,18 +227,11 @@ fn executor_input(
     for (name, value) in &request.query {
         query.entry(name).or_default().push(value);
     }
-    json!({"AuthID":credential.id,"AuthProvider":credential.provider,"Model":request.model,"Format":format,"Stream":request.stream,"Alt":request.metadata.get("alt").and_then(Value::as_str).unwrap_or(""),"Headers":encode_headers(&request.headers),"Query":query,"OriginalRequest":STANDARD.encode(&request.original_payload),"SourceFormat":request.source_format,"Payload":STANDARD.encode(&request.payload),"Metadata":request.metadata,"StorageJSON":STANDARD.encode(storage_json),"AuthMetadata":credential.metadata,"AuthAttributes":credential.attributes})
+    json!({"AuthID":credential.id,"AuthProvider":credential.provider,"Model":request.model,"Format":format,"Stream":request.stream,"Alt":request.metadata.get("alt").and_then(Value::as_str).unwrap_or(""),"Headers":encode_headers(&request.headers),"Query":(!query.is_empty()).then_some(query),"OriginalRequest":(!request.original_payload.is_empty()).then(|| STANDARD.encode(&request.original_payload)),"SourceFormat":request.source_format,"Payload":(!request.payload.is_empty()).then(|| STANDARD.encode(&request.payload)),"Metadata":(!request.metadata.is_empty()).then_some(&request.metadata),"StorageJSON":(!storage_json.is_empty()).then(|| STANDARD.encode(storage_json)),"AuthMetadata":(!credential.metadata.is_empty()).then_some(&credential.metadata),"AuthAttributes":(!credential.attributes.is_empty()).then_some(&credential.attributes)})
 }
 
-fn encode_headers(headers: &HeaderMap) -> BTreeMap<&str, Vec<String>> {
-    let mut result = BTreeMap::<&str, Vec<String>>::new();
-    for (name, value) in headers {
-        result
-            .entry(name.as_str())
-            .or_default()
-            .push(String::from_utf8_lossy(value.as_bytes()).into_owned());
-    }
-    result
+fn encode_headers(headers: &HeaderMap) -> Option<BTreeMap<String, Vec<String>>> {
+    (!headers.is_empty()).then(|| crate::logging::header_values(headers))
 }
 
 fn decode_headers(value: &Value) -> Result<HeaderMap, PluginError> {
@@ -220,11 +239,11 @@ fn decode_headers(value: &Value) -> Result<HeaderMap, PluginError> {
     if value.is_null() {
         return Ok(headers);
     }
-    let values: BTreeMap<String, Vec<String>> = serde_json::from_value(value.clone())?;
+    let values: BTreeMap<String, Option<Vec<String>>> = serde_json::from_value(value.clone())?;
     for (name, values) in values {
         let name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|error| PluginError::Call(error.to_string()))?;
-        for value in values {
+        for value in values.unwrap_or_default() {
             headers.append(
                 name.clone(),
                 HeaderValue::from_str(&value)
@@ -235,61 +254,85 @@ fn decode_headers(value: &Value) -> Result<HeaderMap, PluginError> {
     Ok(headers)
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ExecutorReply {
+    #[serde(deserialize_with = "deserialize_bytes")]
+    payload: Option<Bytes>,
+    headers: Value,
+    metadata: Option<BTreeMap<String, Value>>,
+    attribution: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ExecutorHttpReply {
+    statuscode: Option<u16>,
+    headers: Value,
+    #[serde(deserialize_with = "deserialize_bytes")]
+    body: Option<Bytes>,
+}
+
 fn executor_response(value: Value, http: bool) -> Result<ExecutionResponse, PluginError> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| PluginError::Call("executor response must be an object".into()))?;
-    let payload = object
-        .get(if http { "Body" } else { "Payload" })
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let body = STANDARD
-        .decode(payload)
-        .map_err(|error| PluginError::Call(error.to_string()))?;
-    let headers = decode_headers(object.get("Headers").unwrap_or(&Value::Null))?;
-    let status = if http {
-        object
-            .get("StatusCode")
-            .and_then(Value::as_u64)
-            .and_then(|status| u16::try_from(status).ok())
-            .and_then(|status| StatusCode::from_u16(status).ok())
-            .ok_or_else(|| PluginError::Call("invalid executor HTTP status".into()))?
+    let (body, headers, status, metadata) = if http {
+        let reply: ExecutorHttpReply = decode_wire_response(value)?;
+        let status = match reply.statuscode.unwrap_or_default() {
+            0 => StatusCode::OK,
+            status => StatusCode::from_u16(status)
+                .map_err(|_| PluginError::Call("invalid executor HTTP status".into()))?,
+        };
+        (reply.body, reply.headers, status, BTreeMap::new())
     } else {
-        StatusCode::OK
+        let reply: ExecutorReply = decode_wire_response(value)?;
+        let mut metadata = reply.metadata.unwrap_or_default();
+        if !reply.attribution.is_null() {
+            metadata.insert("plugin_attribution".into(), reply.attribution);
+        }
+        (reply.payload, reply.headers, StatusCode::OK, metadata)
     };
-    let mut metadata = match object.get("Metadata") {
-        Some(value) if !value.is_null() => serde_json::from_value(value.clone())?,
-        _ => BTreeMap::new(),
-    };
-    if let Some(attribution) = object.get("attribution").filter(|value| !value.is_null()) {
-        metadata.insert("plugin_attribution".into(), attribution.clone());
-    }
     Ok(ExecutionResponse {
         status,
-        headers,
-        body: Body::from(body),
+        headers: decode_headers(&headers)?,
+        body: Body::from(body.unwrap_or_default()),
         incomplete: false,
         metadata,
     })
 }
 
-fn execution_error(error: PluginError) -> ExecutionError {
-    let (status, request_scoped, truncated, retry_after, transient, body) =
+pub(crate) fn execution_error(error: PluginError) -> ExecutionError {
+    let (status, request_scoped, truncated, retry_after, transient, body, credential_scoped) =
         if let PluginError::Rpc(detail) = &error {
+            let code = detail.code.trim();
+            let normalized = code.to_ascii_lowercase();
             let status = StatusCode::from_u16(detail.http_status)
                 .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let request_scoped = matches!(
+                normalized.as_str(),
+                "request_scoped"
+                    | "stream_truncated"
+                    | "connection_lifecycle"
+                    | "transient_transport"
+            );
+            let credential_scoped = detail.credential_scoped || normalized == "credential_quota";
+            let body = Bytes::from(
+                serde_json::json!({
+                    "error": { "code": code, "message": detail.message }
+                })
+                .to_string(),
+            );
             (
                 status,
-                matches!(
-                    detail.code.as_str(),
-                    "request_scoped" | "stream_truncated" | "connection_lifecycle"
-                ),
-                detail.code == "stream_truncated",
+                request_scoped && !credential_scoped,
+                normalized == "stream_truncated" && !credential_scoped,
                 detail
                     .retry_after_seconds
-                    .map(std::time::Duration::from_secs),
-                detail.code == "transient_rate_limit",
-                Bytes::new(),
+                    .filter(|seconds| *seconds != 0)
+                    .map(|seconds| {
+                        std::time::Duration::from_secs(seconds.min(i64::MAX as u64 / 1_000_000_000))
+                    }),
+                normalized == "transient_rate_limit" && !credential_scoped,
+                body,
+                credential_scoped,
             )
         } else {
             (
@@ -299,20 +342,31 @@ fn execution_error(error: PluginError) -> ExecutionError {
                 None,
                 false,
                 Bytes::new(),
+                false,
             )
         };
+    let mut headers = HeaderMap::new();
+    if let Some(retry_after) = retry_after {
+        headers.insert(
+            http::header::RETRY_AFTER,
+            HeaderValue::from_str(&retry_after.as_secs().to_string())
+                .expect("retry delay contains only digits"),
+        );
+    }
     ExecutionError {
         status,
         message: error.to_string().into(),
         body,
-        headers: HeaderMap::new(),
+        headers,
         retry_after,
         request_scoped,
-        credential_scoped: matches!(&error, PluginError::Rpc(detail) if detail.code == "credential_scoped"),
+        credential_scoped,
         stream_truncated: truncated,
         transient_rate_limit: transient,
         accepted: truncated,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 
@@ -327,7 +381,12 @@ mod tests {
             result.metadata["plugin_attribution"]["auth_index"],
             "credential"
         );
-        assert!(executor_response(json!({"StatusCode":0,"Body":""}), true).is_err());
+        for wire in [json!({"StatusCode":0,"Body":""}), json!({"Body":""})] {
+            assert_eq!(
+                executor_response(wire, true).unwrap().status,
+                StatusCode::OK
+            );
+        }
         let error = execution_error(
             super::super::RpcError {
                 code: "request_scoped".into(),
@@ -339,5 +398,40 @@ mod tests {
         );
         assert!(error.request_scoped);
         assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        let error = execution_error(
+            super::super::RpcError {
+                code: "model_not_found".into(),
+                message: "missing".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+        assert!(!error.request_scoped);
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&error.body)
+                .unwrap()
+                .pointer("/error/code")
+                .and_then(Value::as_str),
+            Some("model_not_found")
+        );
+        let error = execution_error(
+            super::super::RpcError {
+                code: "quota_exceeded".into(),
+                message: "quota".into(),
+                credential_scoped: true,
+                ..Default::default()
+            }
+            .into(),
+        );
+        assert!(error.credential_scoped);
+        assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&error.body)
+                .unwrap()
+                .pointer("/error/code")
+                .and_then(Value::as_str),
+            Some("quota_exceeded")
+        );
     }
 }

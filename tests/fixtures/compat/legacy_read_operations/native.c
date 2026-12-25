@@ -8,7 +8,7 @@ static void release(void *ptr,size_t len){(void)len;free(ptr);}
 static void shutdown_plugin(void){}
 static int reply(buffer*out,const char*text){out->len=strlen(text);out->ptr=malloc(out->len);if(!out->ptr)return 1;memcpy(out->ptr,text,out->len);return 0;}
 static int call(const char*method,const uint8_t*request,size_t len,buffer*out){(void)request;(void)len;
- if(!strcmp(method,"plugin.register"))return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"Name\":\"fixture\"},\"capabilities\":{\"model_provider\":true}}}");
+ if(!strcmp(method,"plugin.register"))return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"Name\":\"fixture\",\"Version\":\"fixture\",\"Author\":\"fixture\",\"GitHubRepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"model_provider\":true}}}");
  if(!strcmp(method,"model.static"))return reply(out,"{\"ok\":true,\"result\":{\"registrations\":[{\"provider\":\"WorkBuddy\",\"models\":[{\"id\":\"plugin-static-model\",\"object\":\"model\",\"owned_by\":\"fixture\"}]}]}}");
  if(!strcmp(method,"plugin.shutdown")||!strcmp(method,"plugin.quiesce"))return reply(out,"{\"ok\":true,\"result\":{}}");
  return 1;

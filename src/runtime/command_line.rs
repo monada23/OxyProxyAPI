@@ -19,13 +19,69 @@ pub struct HostConfigSummary {
     pub force_model_prefix: bool,
     #[serde(rename = "OAuthModelAlias")]
     pub oauth_model_alias: Option<BTreeMap<String, Vec<ModelAlias>>>,
-    pub excluded_models: Option<BTreeMap<String, Vec<String>>>,
+    pub excluded_models: Option<BTreeMap<String, Option<Vec<String>>>>,
+}
+
+impl HostConfigSummary {
+    pub(crate) fn from_config(config: &Value, auth_dir: &str) -> Self {
+        let mut aliases = BTreeMap::<String, Vec<ModelAlias>>::new();
+        if let Some(providers) = config["oauth-model-alias"].as_object() {
+            for (provider, entries) in providers {
+                let provider = provider.trim().to_lowercase();
+                if provider.is_empty() {
+                    continue;
+                }
+                for entry in entries.as_array().into_iter().flatten() {
+                    let name = entry["name"].as_str().unwrap_or_default().trim();
+                    let alias = entry["alias"].as_str().unwrap_or_default().trim();
+                    if !name.is_empty() && !alias.is_empty() {
+                        aliases
+                            .entry(provider.clone())
+                            .or_default()
+                            .push(ModelAlias {
+                                name: name.into(),
+                                alias: alias.into(),
+                            });
+                    }
+                }
+            }
+        }
+        let mut exclusions = BTreeMap::new();
+        if let Some(providers) = config["oauth-excluded-models"].as_object() {
+            for (provider, entries) in providers {
+                let provider = provider.trim().to_lowercase();
+                if !provider.is_empty() {
+                    let values: Vec<_> = entries
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    exclusions.insert(provider, (!values.is_empty()).then_some(values));
+                }
+            }
+        }
+        Self {
+            auth_dir: auth_dir.trim().into(),
+            proxy_url: config["proxy-url"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .into(),
+            force_model_prefix: config["force-model-prefix"] == true,
+            oauth_model_alias: (!aliases.is_empty()).then_some(aliases),
+            excluded_models: (!exclusions.is_empty()).then_some(exclusions),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ModelAlias {
+    #[serde(alias = "name")]
     pub name: String,
+    #[serde(alias = "alias")]
     pub alias: String,
 }
 
@@ -123,21 +179,19 @@ struct OwnedFlag {
 }
 
 pub struct CommandLine {
-    plugins: Vec<Arc<PluginAdapter>>,
     specs: BTreeMap<String, FlagSpec>,
     owners: BTreeMap<String, OwnedFlag>,
 }
 
 impl CommandLine {
     /// Adapters must be the startup snapshot in host active-record priority order.
-    pub async fn register(plugins: Vec<Arc<PluginAdapter>>, cancel: CancellationToken) -> Self {
+    pub async fn register(plugins: &[Arc<PluginAdapter>], cancel: CancellationToken) -> Self {
         let mut registrar = Self {
-            plugins,
             specs: BTreeMap::new(),
             owners: BTreeMap::new(),
         };
         let builtins = flag_specs();
-        for (owner, plugin) in registrar.plugins.iter().enumerate() {
+        for plugin in plugins {
             if !plugin.is_active()
                 || plugin.registration.capabilities["command_line_plugin"].as_bool() != Some(true)
             {
@@ -165,6 +219,7 @@ impl CommandLine {
                     continue;
                 }
             };
+            let owner = plugin.native.instance_id();
             for flag in registration.flags.unwrap_or_default() {
                 let name = flag.name.trim();
                 let kind = flag.kind.trim().to_ascii_lowercase();
@@ -229,13 +284,13 @@ impl CommandLine {
     pub fn flag_specs(&self) -> &BTreeMap<String, FlagSpec> {
         &self.specs
     }
-
     pub fn has_triggered(&self, options: &CliOptions) -> bool {
         !options.discover_subcommand && self.owners.keys().any(|name| options.is_set(name))
     }
 
     pub async fn execute(
-        &self,
+        &mut self,
+        plugins: &[Arc<PluginAdapter>],
         options: &CliOptions,
         program: &str,
         args: &[String],
@@ -246,6 +301,11 @@ impl CommandLine {
         stdout: &mut dyn Write,
         stderr: &mut dyn Write,
     ) -> CommandLineResult {
+        self.owners.retain(|_, flag| {
+            plugins
+                .iter()
+                .any(|plugin| plugin.native.instance_id() == flag.owner)
+        });
         let mut result = CommandLineResult::default();
         if !self.has_triggered(options) {
             return result;
@@ -267,14 +327,18 @@ impl CommandLine {
                 },
             );
         }
-        for (owner, plugin) in self.plugins.iter().enumerate() {
-            if !plugin.is_active() {
+        for plugin in plugins {
+            if !plugin.is_active()
+                || plugin.registration.capabilities["command_line_plugin"].as_bool() != Some(true)
+            {
                 continue;
             }
             let triggered_flags: BTreeMap<_, _> = self
                 .owners
                 .iter()
-                .filter(|(name, flag)| flag.owner == owner && options.is_set(name))
+                .filter(|(name, flag)| {
+                    flag.owner == plugin.native.instance_id() && options.is_set(name)
+                })
                 .filter_map(|(name, _)| flags.get(name).map(|value| (name.clone(), value.clone())))
                 .collect();
             if triggered_flags.is_empty() {

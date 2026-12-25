@@ -1,7 +1,61 @@
 use chrono::{DateTime, Local};
-use std::time::Duration;
+use std::{
+    sync::{
+        RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 pub const CPA_TRACE_ID_HEADER: &str = "X-CPA-TRACE-ID";
+
+#[derive(Clone, Copy)]
+pub(crate) struct RequestId(pub uuid::Uuid);
+
+#[derive(Debug)]
+pub struct RequestLogState {
+    request_id: Option<uuid::Uuid>,
+    selected_trace: RwLock<String>,
+    used_credit: AtomicBool,
+}
+
+impl RequestLogState {
+    pub fn new(request_id: Option<uuid::Uuid>) -> Self {
+        Self {
+            request_id,
+            selected_trace: RwLock::new(String::new()),
+            used_credit: AtomicBool::new(false),
+        }
+    }
+
+    pub fn trace_id(&self) -> String {
+        self.selected_trace
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    pub fn credits_used(&self) -> bool {
+        self.used_credit.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn select_credential(&self, selected_at: DateTime<Local>, auth_index: &str) {
+        let Some(request_id) = self.request_id else {
+            return;
+        };
+        let trace = format_cpa_trace_id(selected_at, auth_index, &request_id.to_string());
+        if !trace.is_empty() {
+            *self
+                .selected_trace
+                .write()
+                .unwrap_or_else(|error| error.into_inner()) = trace;
+        }
+    }
+
+    pub(crate) fn mark_credits_used(&self) {
+        self.used_credit.store(true, Ordering::Relaxed);
+    }
+}
 
 pub fn format_cpa_trace_id(
     selected_at: DateTime<Local>,
@@ -115,4 +169,37 @@ pub fn format_access_log(entry: &AccessLog<'_>) -> Option<FormattedAccessLog> {
         },
         message,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn selected_trace_uses_captured_request_identity_and_latest_nonempty_selection() {
+        let id = uuid::Uuid::from_u128(1);
+        let selected_at = Local.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let state = RequestLogState::new(Some(id));
+        assert_eq!(state.trace_id(), "");
+        state.select_credential(selected_at, " first ");
+        assert_eq!(state.trace_id(), format!("20260102030405-first-{id}"));
+        state.select_credential(selected_at + chrono::Duration::seconds(1), "second");
+        assert_eq!(state.trace_id(), format!("20260102030406-second-{id}"));
+        state.select_credential(selected_at, " ");
+        assert_eq!(state.trace_id(), format!("20260102030406-second-{id}"));
+        let missing = RequestLogState::new(None);
+        missing.select_credential(selected_at, "auth");
+        assert_eq!(missing.trace_id(), "");
+    }
+
+    #[test]
+    fn credits_bit_survives_shared_ownership_until_request_completion() {
+        let state = std::sync::Arc::new(RequestLogState::new(None));
+        let attempt = state.clone();
+        assert!(!state.credits_used());
+        attempt.mark_credits_used();
+        drop(attempt);
+        assert!(state.credits_used());
+    }
 }

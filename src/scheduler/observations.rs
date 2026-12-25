@@ -1,4 +1,5 @@
 use super::*;
+use crate::registry::ModelRegistry;
 use chrono::{DateTime, Local, Utc};
 use serde::Serialize;
 use serde_json::Value;
@@ -20,6 +21,8 @@ pub struct QuotaObservation {
 }
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct AuthObservation {
+    #[serde(skip)]
+    pub(crate) last_result_at: Option<DateTime<Utc>>,
     pub success: i64,
     pub failed: i64,
     pub recent_requests: Vec<RecentRequestBucket>,
@@ -31,6 +34,11 @@ pub struct AuthObservation {
     pub unavailable: bool,
     pub next_retry_after: Option<DateTime<Utc>>,
 }
+impl AuthObservation {
+    pub(crate) fn empty(wall: DateTime<Utc>) -> Self {
+        Observations::default().snapshot(wall)
+    }
+}
 #[derive(Clone, Copy, Default)]
 struct Bucket {
     id: i64,
@@ -39,6 +47,7 @@ struct Bucket {
 }
 #[derive(Default)]
 pub(super) struct Observations {
+    last_result_at: Option<DateTime<Utc>>,
     success: i64,
     failed: i64,
     buckets: [Bucket; BUCKET_COUNT],
@@ -53,6 +62,7 @@ impl Observations {
         outcome: &AttemptOutcome,
         wall: DateTime<Utc>,
     ) {
+        self.last_result_at = Some(wall);
         let id = wall.timestamp() / BUCKET_SECONDS;
         let bucket = &mut self.buckets[id.rem_euclid(BUCKET_COUNT as i64) as usize];
         if bucket.id != id {
@@ -101,6 +111,7 @@ impl Observations {
             })
             .collect();
         AuthObservation {
+            last_result_at: self.last_result_at,
             success: self.success,
             failed: self.failed,
             recent_requests,
@@ -128,14 +139,25 @@ impl Scheduler {
         {
             return Err(SelectionError::StaleUpdate);
         }
+        let model: Arc<str> = Arc::from(model);
+        let state_model = self.with_state_model(expected, &model, |key| {
+            if key == model.as_ref() {
+                Arc::clone(&model)
+            } else {
+                Arc::from(key)
+            }
+        });
         slot.in_flight.fetch_add(1, Ordering::AcqRel);
         Ok(CredentialLease {
             credential: expected.clone(),
             epoch: expected.registration_epoch,
             version: expected.credential_version,
             sequence: self.sequence.fetch_add(1, Ordering::AcqRel) + 1,
-            model: Arc::from(model),
+            model,
+            state_model,
             acquired_at: Instant::now(),
+            affinity_keys: Vec::new(),
+            lcp_binding: None,
             in_flight: slot.in_flight.clone(),
         })
     }
@@ -174,15 +196,42 @@ impl Scheduler {
         self.complete_inner(lease, outcome, now, wall);
     }
 
-    pub fn reset_auth_quota(&self, id: &str) -> Option<Vec<Arc<str>>> {
+    pub fn reset_auth_quota(
+        &self,
+        id: &str,
+        registry: &ModelRegistry,
+        track_persistence: bool,
+    ) -> Option<(Vec<Arc<str>>, bool)> {
         let snapshot = Arc::clone(&self.snapshot.read().unwrap());
         let slot = snapshot.credentials.get(id)?;
-        Some(slot.state.update(None, |state| {
+        let credential = &slot.credential;
+        let cooling_disabled =
+            (track_persistence && !credential.disabled && credential.status.as_ref() != "disabled")
+                .then(|| {
+                    credential
+                        .metadata
+                        .get("disable_cooling")
+                        .and_then(Value::as_bool)
+                        .unwrap_or_else(|| self.config.read().unwrap().disable_cooling)
+                });
+        let (mut models, cleared_persisted_state) = slot.state.update(None, |state| {
+            let now = Instant::now();
+            let wall = Utc::now();
+            let cleared_persisted_state = slot.state.may_block()
+                && cooling_disabled
+                    .is_some_and(|disabled| state.has_persistable_cooldown(disabled, now));
             let mut models: Vec<_> = state.models.keys().cloned().collect();
             models.sort();
-            state.reset(None, Utc::now());
-            models
-        }))
+            state.reset(None, wall);
+            self.project_slot(slot, state, now);
+            (models, cleared_persisted_state)
+        });
+        if models.is_empty()
+            && let Some((_, registered)) = registry.models_for_credential(id)
+        {
+            models.extend(registered.iter().map(|model| model.id.clone()));
+        }
+        Some((models, cleared_persisted_state))
     }
 }
 fn quota_signals(provider: &str, headers: &http::HeaderMap) -> BTreeMap<String, String> {
@@ -191,25 +240,7 @@ fn quota_signals(provider: &str, headers: &http::HeaderMap) -> BTreeMap<String, 
         let lower = name.as_str();
         let accepted = match provider.trim().to_ascii_lowercase().as_str() {
             "claude" => lower == "retry-after" || lower.starts_with("anthropic-ratelimit-unified-"),
-            "codex" => {
-                lower == "retry-after"
-                    || lower.starts_with("x-ratelimit-")
-                    || (lower.starts_with("x-codex-")
-                        && (matches!(lower, "x-codex-active-limit" | "x-codex-plan-type")
-                            || lower.starts_with("x-codex-credits-")
-                            || [
-                                "-allowed",
-                                "-limit-reached",
-                                "-limit-name",
-                                "-used-percent",
-                                "-window-minutes",
-                                "-reset-after-seconds",
-                                "-reset-at",
-                                "-over-secondary-limit-percent",
-                            ]
-                            .iter()
-                            .any(|marker| lower.contains(marker))))
-            }
+            "codex" => crate::providers::codex::is_quota_header(lower),
             _ => false,
         };
         if !accepted {
@@ -322,6 +353,7 @@ mod tests {
         scheduler.replace(vec![refreshed.clone()]).unwrap();
         let stats = scheduler.auth_observation("a", now, wall).unwrap();
         assert_eq!((stats.success, stats.failed), (0, 1));
+        assert_eq!(stats.last_result_at, Some(wall));
         assert!(stats.cooldowns.is_empty());
         let current = scheduler.lease_for_management(&refreshed, "m").unwrap();
         scheduler.complete_observed_at(

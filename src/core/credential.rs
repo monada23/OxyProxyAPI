@@ -1,13 +1,113 @@
 // Stable credential indices follow CLIProxyAPI sdk/cliproxy/auth/types.go (MIT).
 use super::CredentialSnapshot;
+use crate::scheduler::{CandidateAuthKind, auth_kind};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
+    fs::Metadata,
+    io,
     path::{Component, PathBuf},
     sync::Arc,
 };
 
+pub(crate) struct FileSource<'a> {
+    pub(crate) runtime_only: bool,
+    pub(crate) path: &'a str,
+    pub(crate) metadata: Option<io::Result<Metadata>>,
+}
+
 impl CredentialSnapshot {
+    pub(crate) fn attribute(&self, key: &str) -> &str {
+        self.attributes.get(key).map_or("", String::as_str)
+    }
+
+    pub(crate) fn file_source(&self) -> Option<FileSource<'_>> {
+        let runtime_only = self
+            .attribute("runtime_only")
+            .trim()
+            .eq_ignore_ascii_case("true");
+        let disabled = self.disabled || self.status.as_ref() == "disabled";
+        let path = self.attribute("path").trim();
+        if (runtime_only && disabled) || (!runtime_only && path.is_empty()) {
+            return None;
+        }
+        let metadata = if path.is_empty() {
+            None
+        } else {
+            match std::fs::metadata(path) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    if !runtime_only
+                        && (disabled
+                            || self
+                                .attribute("status_message")
+                                .trim()
+                                .eq_ignore_ascii_case("removed via management api"))
+                    {
+                        return None;
+                    }
+                    None
+                }
+                info => Some(info),
+            }
+        };
+        Some(FileSource {
+            runtime_only,
+            path,
+            metadata,
+        })
+    }
+
+    pub(crate) fn account_info(&self) -> Option<(&'static str, &str)> {
+        match auth_kind(self)? {
+            CandidateAuthKind::ApiKey => Some(("api_key", self.attribute("api_key").trim())),
+            CandidateAuthKind::OAuth => {
+                let email = self
+                    .metadata
+                    .get("email")
+                    .and_then(|value| value.as_str())
+                    .map(str::trim)
+                    .filter(|email| !email.is_empty())
+                    .or_else(|| {
+                        self.metadata
+                            .get("service_account")?
+                            .get("client_email")?
+                            .as_str()
+                            .map(str::trim)
+                    })
+                    .unwrap_or("");
+                Some(("oauth", email))
+            }
+        }
+    }
+
+    pub(crate) fn websocket_override(&self) -> Option<bool> {
+        let parse = |s: &str| match s.trim() {
+            "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
+            "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),
+            _ => None,
+        };
+        self.attributes
+            .get("websockets")
+            .and_then(|s| parse(s))
+            .or_else(|| {
+                let value = self.metadata.get("websockets")?;
+                value.as_bool().or_else(|| value.as_str().and_then(parse))
+            })
+    }
+
+    pub(crate) fn request_retry_override(&self) -> Option<i64> {
+        ["request_retry", "request-retry"]
+            .into_iter()
+            .find_map(|key| {
+                let value = self.metadata.get(key)?;
+                value
+                    .as_i64()
+                    .or_else(|| value.as_str()?.trim().parse().ok())
+                    .or_else(|| value.as_f64().map(|n| n as i64))
+            })
+            .filter(|n| *n >= 0)
+    }
+
     pub fn ensure_index(&mut self) -> &str {
         let existing = self.auth_index.trim();
         if !existing.is_empty() {
@@ -97,13 +197,9 @@ impl CredentialSnapshot {
                 digest.update(attr("base_url").as_bytes());
                 digest.update(b"+");
                 digest.update(key.as_bytes());
-                if let Some(pool) = self
-                    .metadata
-                    .get("connection_pool")
-                    .filter(|pool| pool.is_object())
-                {
+                if let Some(pool) = &self.proxy_connection_pool {
                     digest.update(b"\0pool:");
-                    if let Some(enabled) = pool["enabled"].as_bool() {
+                    if let Some(enabled) = pool.enabled {
                         digest.update(if enabled {
                             b"true".as_slice()
                         } else {
@@ -111,15 +207,9 @@ impl CredentialSnapshot {
                         });
                     }
                     digest.update(b"\0");
-                    digest.update(
-                        pool["idle-conn-timeout"]
-                            .as_str()
-                            .unwrap_or("")
-                            .trim()
-                            .as_bytes(),
-                    );
+                    digest.update(pool.idle_conn_timeout.trim().as_bytes());
                     digest.update(b"\0");
-                    if let Some(max) = pool["max-idle-conns-per-host"].as_i64() {
+                    if let Some(max) = pool.max_idle_conns_per_host {
                         digest.update(max.to_string().as_bytes());
                     }
                 }

@@ -32,6 +32,9 @@ fn context(model: &str) -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: Arc::from(""),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }

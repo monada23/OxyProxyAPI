@@ -2,7 +2,7 @@
 pub mod hooks;
 mod request;
 mod response;
-mod responses_tools;
+pub(crate) mod responses_tools;
 pub mod tool_input;
 use std::sync::atomic::{AtomicBool, Ordering};
 static CLIENT_TOOL_SEARCH: AtomicBool = AtomicBool::new(false);
@@ -121,6 +121,8 @@ pub(crate) fn error(message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 pub(crate) fn text(value: &Value) -> &str {

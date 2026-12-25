@@ -1007,5 +1007,23 @@
     "root": "",
     "source_protocol": "",
     "touched": {}
+  },
+  {
+    "name": "disabled-images-preserve-allowed-tool-selection",
+    "config": {"disable-image-generation": true},
+    "executor": "codex",
+    "headers": {},
+    "input": {
+      "tools": [{"type":"function","name":"lookup"},{"type":"image_generation"}],
+      "tool_choice": {"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"lookup"},{"type":"image_generation"}]}
+    },
+    "output": {
+      "tools": [{"type":"function","name":"lookup"}],
+      "tool_choice": {"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"lookup"},{"type":"image_generation"}]}
+    },
+    "protocol": "codex",
+    "root": "",
+    "source_protocol": "",
+    "touched": {}
   }
 ]

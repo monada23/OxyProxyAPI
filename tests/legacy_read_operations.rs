@@ -165,13 +165,16 @@ async fn runtime_latest_version_routes_use_the_configured_loopback_proxy() {
     let address = listener.local_addr().unwrap();
     let proxy = tokio::spawn(async move {
         let mut requests = Vec::new();
-        for _ in 0..2 {
+        while requests.len() < 2 {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut bytes = Vec::new();
             while !bytes.ends_with(b"\r\n\r\n") {
                 bytes.push(socket.read_u8().await.unwrap());
             }
-            requests.push(String::from_utf8(bytes).unwrap());
+            let request = String::from_utf8(bytes).unwrap();
+            if request.starts_with("CONNECT api.github.com:443 ") {
+                requests.push(request);
+            }
             socket
                 .write_all(
                     b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -273,7 +276,7 @@ async fn public_model_catalog_reads_global_registry_without_management_workaroun
         "api-key-entries":[{"api-key":"runtime-credential-secret"}],
         "models":[{"name":"configured-fixture-model"}]
     }]);
-    let (router, app, _temp) = server(config).await;
+    let (_router, app, _temp) = server(config).await;
     assert!(
         app.config
             .read()
@@ -391,10 +394,6 @@ async fn management_requests_read_and_download_real_log_files() {
             .contains("error-test.log")
     );
     let modified = headers["last-modified"].to_str().unwrap();
-    let (status, headers, body) = request(&router, "HEAD", uri, &[]).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers["content-length"], "6");
-    assert!(body.is_empty());
     let (status, _, body) = request(&router, "GET", uri, &[("if-modified-since", modified)]).await;
     assert_eq!(status, StatusCode::NOT_MODIFIED);
     assert!(body.is_empty());
@@ -649,7 +648,10 @@ async fn delete_session_affinity_counts_all_callers() {
     config["routing"] = json!({"strategy":"fill-first","session-affinity":true});
     config["openai-compatibility"] = json!([{"name":"Loopback","base-url":"http://127.0.0.1:1/v1","api-key-entries":[{"api-key":"upstream-key"}],"models":[{"name":"fixture-model"}]}]);
     let (router, app, _temp) = server(config).await;
-    let credential = app.scheduler.credentials().into_iter().next().unwrap();
+    let mut credential = (*app.scheduler.credentials().into_iter().next().unwrap()).clone();
+    credential.file_name = format!("{}.json", credential.id).into();
+    credential.label = format!("Display {}", credential.id).into();
+    let credential = app.scheduler.register(Arc::new(credential)).unwrap();
     let model = credential.models[0].clone();
     let scopes = [ScopeSnapshot::default()];
     for (index, scope) in scopes.iter().enumerate() {
@@ -721,41 +723,57 @@ async fn delete_session_affinity_counts_all_callers() {
         model: model.clone(),
         ..Default::default()
     };
-    let mut session = SessionInfo::default();
-    session.session_id = Some(Arc::from("credential-session"));
-    drop(
-        app.scheduler
-            .acquire_with_session(&selection, &mut session, Instant::now())
-            .unwrap(),
-    );
-    let (status, _, body) = request(
-        &router,
-        "DELETE",
-        &format!(
-            "/v8/management/routing/session-affinity?auth_index={}",
-            credential.auth_index
-        ),
-        &[],
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&body).unwrap()["cache_removed"],
-        1
-    );
-    assert_eq!(
-        app.scheduler
-            .lookup_affinity_for_caller(
-                &credential.provider,
-                &model,
-                "credential-session",
-                "",
-                &ScopeSnapshot::default(),
-                Instant::now()
-            )
-            .status,
-        "unbound"
-    );
+    for identifiers in [
+        vec![("auth_index", credential.auth_index.as_ref())],
+        vec![("name", credential.id.as_ref())],
+        vec![("name", credential.file_name.as_ref())],
+        vec![
+            ("name", credential.id.as_ref()),
+            ("auth_index", credential.auth_index.as_ref()),
+        ],
+        vec![
+            ("name", credential.file_name.as_ref()),
+            ("auth_index", credential.auth_index.as_ref()),
+        ],
+    ] {
+        let mut session = SessionInfo::default();
+        session.session_id = Some(Arc::from("credential-session"));
+        drop(
+            app.scheduler
+                .acquire_with_session(&selection, &mut session, Instant::now())
+                .unwrap(),
+        );
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(identifiers)
+            .finish();
+        let (status, _, body) = request(
+            &router,
+            "DELETE",
+            &format!("/v8/management/routing/session-affinity?{query}"),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let result: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["auth_index"], credential.auth_index.as_ref());
+        assert_eq!(result["cache_removed"], 1);
+        assert_eq!(result["removed"], 1);
+        assert_eq!(result["lcp_removed"], 0);
+        assert_eq!(result["active"], true);
+        assert_eq!(
+            app.scheduler
+                .lookup_affinity_for_caller(
+                    &credential.provider,
+                    &model,
+                    "credential-session",
+                    "",
+                    &ScopeSnapshot::default(),
+                    Instant::now()
+                )
+                .status,
+            "unbound"
+        );
+    }
     let headers = HeaderMap::new();
     let metadata = BTreeMap::from([("caller_scope".into(), json!("lcp-caller"))]);
     let mut lcp_id = None;

@@ -64,6 +64,7 @@ pub(super) fn body(capture: Option<AttemptCapture>, body: Body) -> Body {
 mod tests {
     use super::*;
     use crate::logging::{Logger, LoggingConfig, RequestInfo};
+    use http_body_util::BodyExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use uuid::Uuid;
 
@@ -103,6 +104,9 @@ mod tests {
             translation_hooks: None,
             caller_scope: Arc::from(""),
             client_key_hash: None,
+            http_log: None,
+            plugin_nested_execution: None,
+            antigravity_credits: false,
             request_capture: Some(request_capture.clone()),
         };
         let credential = CredentialSnapshot {

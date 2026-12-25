@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <pthread.h>
 #include <time.h>
+#ifndef AUTH_FLAGS
+#define AUTH_FLAGS ""
+#endif
 
 typedef struct { void *ptr; size_t len; } buffer;
 typedef struct { uint32_t abi_version; void *host_ctx; int (*call)(void *,const char *,const uint8_t *,size_t,buffer *); void (*free_buffer)(void *,size_t); } host_api;
@@ -14,7 +17,9 @@ static pthread_cond_t ready=PTHREAD_COND_INITIALIZER;
 static pthread_t thread;
 static int running, released, protocol;
 static int hold_execution, fail_execution;
-static int intercept_enabled, stream_calls, hold_first, first_released;
+static int intercept_enabled, hold_first, first_released;
+static int fragment_stream, omit_done;
+static int identifier_failure;
 static char intercept_body[4096];
 static char stream_id[64];
 static const char *alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -54,23 +59,42 @@ static void *worker(void *unused) {
  (void)unused;
  if(chunk(""))return NULL;
  pthread_mutex_lock(&gate);while(hold_first&&!first_released)pthread_cond_wait(&ready,&gate);pthread_mutex_unlock(&gate);
- const char *first=protocol==1?"{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"first\"}]}}]}":protocol==2?"event: content.delta\ndata: {\"delta\":\"first\"}\n\n":protocol==3?"event: message_start\ndata: {\"type\":\"message_start\"}\n\n":"data: {\"id\":\"chat-fixed\",\"created\":123,\"model\":\"public\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"},\"finish_reason\":null}]}\n\n";
- if(chunk(first))return NULL;
+ const char *first=protocol==1?"{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"first\"}]}}]}":protocol==2?"event: content.delta\ndata: {\"event_type\":\"content.delta\",\"delta\":\"first\"}\n\n":protocol==3?"event: message_start\ndata: {\"type\":\"message_start\"}\n\n":"data: {\"id\":\"chat-fixed\",\"created\":123,\"model\":\"public\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"},\"finish_reason\":null}]}\n\n";
+ if(fragment_stream && protocol==0) {
+  if(chunk("da") || chunk("ta: {\"id\":\"chat-fragmented\",\"choices\":[{\"index\":0,\"delta\":{\"content\":") || chunk("\"first\"}}]}\r\n\r") || chunk("\n: keepalive\n\n"))return NULL;
+ } else if(chunk(first))return NULL;
  pthread_mutex_lock(&gate);while(!released)pthread_cond_wait(&ready,&gate);pthread_mutex_unlock(&gate);
- const char *last=protocol==1?"{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2}}":protocol==2?"event: interaction.complete\ndata: {\"status\":\"completed\"}\n\n":protocol==3?"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n":"data: {\"id\":\"chat-fixed\",\"created\":123,\"model\":\"public\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\ndata: [DONE]\n\n";
- chunk(last);char json[128];snprintf(json,sizeof(json),"{\"stream_id\":\"%s\"}",stream_id);emit("host.stream.close",json);return NULL;
+ const char *last=protocol==1?"{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2}}":protocol==2?"event: interaction.complete\ndata: {\"event_type\":\"interaction.complete\",\"status\":\"completed\"}\n\n":protocol==3?"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n":"data: {\"id\":\"chat-fixed\",\"created\":123,\"model\":\"public\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\ndata: [DONE]\n\n";
+ if(fragment_stream && protocol==0 && omit_done) {
+  char tail[1024];snprintf(tail,sizeof(tail),"%s",last);char *done=strstr(tail,"data: [DONE]");if(done)*done=0;chunk(tail);
+ } else {
+  chunk(last);
+  if(fragment_stream && protocol==0)chunk("data: {\"choices\":[{\"delta\":{\"content\":\"post-done\"}}]}\n\n");
+ }
+ char json[128];snprintf(json,sizeof(json),"{\"stream_id\":\"%s\"}",stream_id);emit("host.stream.close",json);return NULL;
 }
 static void finish(void) {pthread_mutex_lock(&gate);released=1;first_released=1;pthread_cond_broadcast(&ready);pthread_mutex_unlock(&gate);if(running){pthread_join(thread,NULL);running=0;}}
 static int call(const char *method,const uint8_t *bytes,size_t len,buffer *out) {
  char *input=malloc(len+1);if(!input)return 1;memcpy(input,bytes,len);input[len]=0;int rc=0;
- if(!strcmp(method,"plugin.register"))rc=reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"public-text\"},\"capabilities\":{\"executor\":true,\"frontend_auth_provider\":true,\"request_interceptor\":true,\"response_interceptor\":true,\"request_lifecycle_plugin\":true,\"response_stream_interceptor\":true}}}");
- else if(!strcmp(method,"frontend_auth.identifier"))rc=reply(out,"{\"ok\":true,\"result\":\"public-text\"}");
- else if(!strcmp(method,"frontend_auth.authenticate")){rc=log_request("frontend",input);if(!rc)rc=reply(out,strstr(input,"front-secret")?"{\"ok\":true,\"result\":{\"Authenticated\":true,\"Principal\":\"frontend-user\"}}":"{\"ok\":true,\"result\":{\"Authenticated\":false}}");}
+ if(!strcmp(method,"plugin.register"))rc=reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"public-text\",\"version\":\"fixture\",\"author\":\"fixture\",\"GitHubRepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"executor\":true,\"executor_input_formats\":[\"openai\",\"claude\",\"gemini\",\"interactions\",\"openai-decisions\"],\"executor_output_formats\":[\"openai\",\"claude\",\"gemini\",\"interactions\",\"openai-decisions\"],\"frontend_auth_provider\":true," AUTH_FLAGS "\"request_interceptor\":true,\"response_interceptor\":true,\"request_lifecycle_plugin\":true,\"response_stream_interceptor\":true}}}");
+ else if(!strcmp(method,"plugin.reconfigure"))rc=reply(out,"{\"ok\":false,\"error\":{\"code\":\"rejected\",\"message\":\"config rejected\"}}");
+ else if(!strcmp(method,"plugin.shutdown")){finish();rc=reply(out,"{\"ok\":true,\"result\":null}");}
+ else if(!strcmp(method,"executor.identifier"))rc=reply(out,"{\"ok\":true,\"result\":{\"identifier\":\"fixture\"}}");
+ else if(!strcmp(method,"frontend_auth.identifier"))rc=reply(out,identifier_failure==1?"{\"ok\":true,\"result\":{\"identifier\":\"\"}}":identifier_failure==2?"{\"ok\":false,\"error\":{\"code\":\"failed\",\"message\":\"identifier unavailable\"}}":identifier_failure==3?"{\"ok\":true,\"result\":{\"identifier\":\"current\"}}":"{\"ok\":true,\"result\":{\"identifier\":\"public-text\"}}");
+ else if(!strcmp(method,"fixture.identifier_failure")){identifier_failure=strstr(input,"empty")?1:strstr(input,"current")?3:2;rc=reply(out,"{\"ok\":true,\"result\":null}");}
+ else if(!strcmp(method,"frontend_auth.authenticate")){rc=log_request("frontend",input);if(!rc)rc=reply(out,strstr(input,"front-secret")?"{\"ok\":true,\"result\":{\"Authenticated\":true,\"Principal\":\"frontend-user\",\"Metadata\":{\"tenant\":\"fixture-tenant\"}}}":"{\"ok\":true,\"result\":{\"Authenticated\":false}}");}
  else if(!strcmp(method,"request.intercept_before")){rc=log_request("before",input);if(!rc)rc=reply(out,strstr(input,"x-rewrite")?"{\"ok\":true,\"result\":{\"Body\":\"eyJtb2RlbCI6InB1YmxpYyIsIm1lc3NhZ2VzIjpbeyJyb2xlIjoidXNlciIsImNvbnRlbnQiOiJtb2RpZmllZCJ9XX0=\"}}":"{\"ok\":true,\"result\":{}}");}
  else if(!strcmp(method,"request.intercept_after")){rc=log_request("after",input);if(!rc)rc=reply(out,"{\"ok\":true,\"result\":{}}");}
- else if(!strcmp(method,"response.intercept_after")){rc=log_request("models",input);if(!rc)rc=reply(out,"{\"ok\":true,\"result\":{}}");}
+ else if(!strcmp(method,"response.intercept_after")){
+  if(strstr(input,"\"Kind\":\"execution\"") && strstr(input,"\"RequestedModel\":\"wire-model\"")){
+   rc=log_request("wire_after",input);
+   if(!rc)rc=reply(out,"{\"ok\":true,\"result\":{\"Body\":\"eyJpZCI6IndpcmUiLCJtb2RlbCI6IndpcmUtbW9kZWwiLCJjaG9pY2VzIjpbeyJpbmRleCI6MCwibWVzc2FnZSI6eyJjb250ZW50Ijoid2lyZS1pbnRlcmNlcHRlZCJ9LCJmaW5pc2hfcmVhc29uIjoic3RvcCJ9XSwidXNhZ2UiOnsicHJvbXB0X3Rva2VucyI6MSwiY29tcGxldGlvbl90b2tlbnMiOjEsInRvdGFsX3Rva2VucyI6Mn19\",\"Headers\":{\"X-Plugin-Result\":[\"first\",\"second\"]}}}");
+  }
+  else{if(strstr(input,"\"Kind\":\"model_list\""))rc=log_request("models",input);if(!rc)rc=reply(out,"{\"ok\":true,\"result\":{}}");}
+ }
  else if(!strcmp(method,"request.complete")){rc=log_request("complete",input);if(!rc)rc=reply(out,"{\"ok\":true,\"result\":null}");}
  else if(!strcmp(method,"fixture.release")){finish();rc=reply(out,"{\"ok\":true,\"result\":{}}");}
+ else if(!strcmp(method,"fixture.fragment")){fragment_stream=1;omit_done=strstr(input,"true")!=NULL;rc=reply(out,"{\"ok\":true,\"result\":{}}");}
  else if(!strcmp(method,"fixture.hold")){pthread_mutex_lock(&gate);hold_execution=1;fail_execution=strstr(input,"true")!=NULL;pthread_mutex_unlock(&gate);rc=reply(out,"{\"ok\":true,\"result\":{}}");}
  else if(!strcmp(method,"fixture.unblock")){pthread_mutex_lock(&gate);hold_execution=0;pthread_cond_broadcast(&ready);pthread_mutex_unlock(&gate);rc=reply(out,"{\"ok\":true,\"result\":{}}");}
  else if(!strcmp(method,"fixture.configure_interception")){
@@ -80,11 +104,12 @@ static int call(const char *method,const uint8_t *bytes,size_t len,buffer *out) 
   rc=reply(out,"{\"ok\":true,\"result\":null}");
  }
  else if(!strcmp(method,"fixture.first")){pthread_mutex_lock(&gate);first_released=1;pthread_cond_broadcast(&ready);pthread_mutex_unlock(&gate);rc=reply(out,"{\"ok\":true,\"result\":null}");}
- else if(!strcmp(method,"fixture.stream_calls")){char json[80];snprintf(json,sizeof(json),"{\"ok\":true,\"result\":%d}",stream_calls);rc=reply(out,json);}
  else if(!strcmp(method,"response.intercept_stream_chunk")){
-  if(intercept_enabled){stream_calls++;rc=log_request("own_stream_intercept",input);}
   const char *index_field=strstr(input,"\"ChunkIndex\":");long index=index_field?strtol(index_field+13,NULL,10):-2;
-  if(!rc&&intercept_enabled&&index==1){
+  if(index==0 && strstr(input,"\"RequestedModel\":\"wire-model\""))rc=log_request("wire_stream_after",input);
+  if(!rc&&intercept_enabled&&index==-1){
+   rc=reply(out,"{\"ok\":true,\"result\":{\"Headers\":{\"X-Executor-Hook\":[\"init\"]}}}");
+  }else if(!rc&&intercept_enabled&&index==1){
    char json[4608];snprintf(json,sizeof(json),"{\"ok\":true,\"result\":{\"Body\":\"%s\",\"Headers\":{\"X-Chain-Step\":[\"middle\"]}}}",intercept_body);rc=reply(out,json);
   }else if(!rc)rc=reply(out,"{\"ok\":true,\"result\":{}}");
  }

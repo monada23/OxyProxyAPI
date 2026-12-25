@@ -94,6 +94,11 @@ async fn initial_runtime_identity_projects_authenticated_json_and_yaml_without_d
         let raw = encode(&text, encoding);
         std::fs::write(&path, &raw).unwrap();
         let expected_etag = format!("\"{}\"", Config::parse_yaml(&raw).unwrap().source_hash());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        }
         let app = Application::open(
             Config::parse_yaml(&raw).unwrap(),
             BackendConfig::Local {
@@ -109,11 +114,6 @@ async fn initial_runtime_identity_projects_authenticated_json_and_yaml_without_d
         )
         .await
         .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
-        }
         let redis = Arc::new(RedisOutput::new(
             app.config.clone(),
             ManagementAuth::new(ManagementAuthConfig::default()),
@@ -188,26 +188,44 @@ async fn initial_runtime_identity_projects_authenticated_json_and_yaml_without_d
                     let value = Config::document_value(&body).unwrap();
                     assert_eq!(value["server"]["server-id"], id);
                     let original = Config::document_value(&raw).unwrap();
-                    assert_eq!(value["plugins"]["configs"]["fixture"], original["plugins"]["configs"]["fixture"]);
-                    assert_eq!(value["plugins"]["configs"]["fixture"]["config"]["auth_index"], "plugin-owned");
-                    assert_eq!(value["api-keys"]["gemini"][0]["keys"][0]["auth_index"], "keep-on-read");
+                    assert_eq!(
+                        value["plugins"]["configs"]["fixture"],
+                        original["plugins"]["configs"]["fixture"]
+                    );
+                    assert_eq!(
+                        value["plugins"]["configs"]["fixture"]["config"]["auth_index"],
+                        "plugin-owned"
+                    );
+                    assert_eq!(
+                        value["api-keys"]["gemini"][0]["keys"][0]["auth_index"],
+                        "keep-on-read"
+                    );
                     assert!(value.get("native").is_none());
                     let text = if encoding == 0 {
                         Cow::Borrowed(std::str::from_utf8(&body[3..]).unwrap())
                     } else {
-                        Cow::Owned(String::from_utf16(
-                            &body[2..].chunks_exact(2).map(|unit| {
-                                if encoding == 1 {
-                                    u16::from_le_bytes([unit[0], unit[1]])
-                                } else {
-                                    u16::from_be_bytes([unit[0], unit[1]])
-                                }
-                            }).collect::<Vec<_>>(),
-                        ).unwrap())
+                        Cow::Owned(
+                            String::from_utf16(
+                                &body[2..]
+                                    .chunks_exact(2)
+                                    .map(|unit| {
+                                        if encoding == 1 {
+                                            u16::from_le_bytes([unit[0], unit[1]])
+                                        } else {
+                                            u16::from_be_bytes([unit[0], unit[1]])
+                                        }
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
+                            .unwrap(),
+                        )
                     };
                     let archived = text.lines().find_map(|line| {
                         let entry = line.strip_prefix("# ")?;
-                        Config::document_value(entry.as_bytes()).ok()?.get("native").cloned()
+                        Config::document_value(entry.as_bytes())
+                            .ok()?
+                            .get("native")
+                            .cloned()
                     });
                     assert_eq!(archived.as_ref(), Some(&original["native"]));
                 } else {

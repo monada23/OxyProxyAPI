@@ -702,8 +702,12 @@ impl Stream {
             // Prune ancestors before deleting their last child turns a block mapping into null.
             while path.len() > 1 {
                 let length = path.len() - 1;
-                let Some(index) = self.effective(root, &path[..length]) else { break };
-                let Kind::Map(pairs) = &self.nodes[index].kind else { break };
+                let Some(index) = self.effective(root, &path[..length]) else {
+                    break;
+                };
+                let Kind::Map(pairs) = &self.nodes[index].kind else {
+                    break;
+                };
                 if pairs.len() != 1
                     || self.is_merge(pairs[0].0)
                     || self.scalar(pairs[0].0) != Some(path[length])
@@ -878,7 +882,12 @@ impl Stream {
                 let offset = if index == self.roots[0] {
                     self.suffix.min(node.span.end)
                 } else {
-                    node.span.end
+                    let start = line_start(&self.text, node.span.end);
+                    if self.text[start..node.span.end].trim().is_empty() {
+                        start
+                    } else {
+                        node.span.end
+                    }
                 };
                 let indent = pairs
                     .first()
@@ -1334,7 +1343,12 @@ pub(super) fn patch_v8(
         for (key, value) in update {
             let mut child = path.to_vec();
             child.push(key.clone());
-            bytes = patch_v8(bytes, &child, before.get(key).unwrap_or(&Value::Null), value)?;
+            bytes = patch_v8(
+                bytes,
+                &child,
+                before.get(key).unwrap_or(&Value::Null),
+                value,
+            )?;
         }
         Ok(bytes)
     } else {
@@ -1342,24 +1356,38 @@ pub(super) fn patch_v8(
     }
 }
 
-
 struct V8Layout {
     structs: Vec<(String, String)>,
     children: HashMap<String, HashSet<String>>,
 }
 
 static V8_LAYOUT: LazyLock<V8Layout> = LazyLock::new(|| {
-    let mut layout = V8Layout { structs: Vec::new(), children: HashMap::new() };
-    fn include_struct(layout: &mut V8Layout, schema: &Value, old: &str, current: &str, remap: bool) {
+    let mut layout = V8Layout {
+        structs: Vec::new(),
+        children: HashMap::new(),
+    };
+    fn include_struct(
+        layout: &mut V8Layout,
+        schema: &Value,
+        old: &str,
+        current: &str,
+        remap: bool,
+    ) {
         if schema["kind"] != "struct" || schema["pointer"] == true {
             return;
         }
         let destination;
         let current = if remap && old.contains('.') {
-            let candidates: Vec<_> = super::typed::paths("paths").filter_map(|(leaf, target)| {
-                leaf.strip_prefix(&format!("{old}.")).and_then(|suffix| target.strip_suffix(&format!(".{suffix}")))
-            }).collect();
-            destination = candidates.first().filter(|first| candidates.iter().all(|candidate| candidate == *first)).copied();
+            let candidates: Vec<_> = super::typed::paths("paths")
+                .filter_map(|(leaf, target)| {
+                    leaf.strip_prefix(&format!("{old}."))
+                        .and_then(|suffix| target.strip_suffix(&format!(".{suffix}")))
+                })
+                .collect();
+            destination = candidates
+                .first()
+                .filter(|first| candidates.iter().all(|candidate| candidate == *first))
+                .copied();
             destination.unwrap_or(current)
         } else {
             current
@@ -1380,21 +1408,35 @@ static V8_LAYOUT: LazyLock<V8Layout> = LazyLock::new(|| {
     }
     // Struct prefixes from buildV8Paths; leaf mappings remain owned by the pinned field graph.
     for (old, current) in [
-        ("tls", "server.tls"), ("discovery", "server.discovery"),
-        ("kv-store", "server.kv-store"), ("remote-management", "management"),
+        ("tls", "server.tls"),
+        ("discovery", "server.discovery"),
+        ("kv-store", "server.kv-store"),
+        ("remote-management", "management"),
         ("credential-concurrency", "credentials.concurrency"),
         ("credential-in-flight", "credentials.in-flight"),
-        ("streaming", "requests.streaming"), ("payload", "requests.payload"),
+        ("streaming", "requests.streaming"),
+        ("payload", "requests.payload"),
         ("response-compression", "server.response-compression"),
         ("codex", "oauth.providers.codex"),
-        ("codex-header-defaults", "oauth.providers.codex.header-defaults"),
-        ("claude", "upstream.claude"), ("claude-code", "upstream.claude"),
+        (
+            "codex-header-defaults",
+            "oauth.providers.codex.header-defaults",
+        ),
+        ("claude", "upstream.claude"),
+        ("claude-code", "upstream.claude"),
         ("claude-header-defaults", "upstream.claude.header-defaults"),
         ("antigravity", "oauth.providers.antigravity"),
-        ("xai", "upstream.xai"), ("devin", "oauth.providers.devin"),
+        ("xai", "upstream.xai"),
+        ("devin", "oauth.providers.devin"),
         ("pprof", "observability.pprof"),
     ] {
-        include_struct(&mut layout, &super::typed::SOURCE["schema"]["fields"][old], old, current, true);
+        include_struct(
+            &mut layout,
+            &super::typed::SOURCE["schema"]["fields"][old],
+            old,
+            current,
+            true,
+        );
     }
     for (old, current) in super::typed::paths("shared") {
         layout.structs.push((old.to_owned(), current.to_owned()));
@@ -1405,21 +1447,75 @@ static V8_LAYOUT: LazyLock<V8Layout> = LazyLock::new(|| {
     for (_, current) in &layout.structs {
         include_layout_path(&mut layout.children, current);
     }
-    for root in ["models", "config-version", "api-keys", "plugins", "quota-exceeded", "client"] {
+    for root in [
+        "models",
+        "config-version",
+        "api-keys",
+        "plugins",
+        "quota-exceeded",
+        "client",
+    ] {
         include_layout_path(&mut layout.children, root);
     }
     include_layout_path(&mut layout.children, "server.server-id");
     let roots: Vec<_> = layout.children[""].iter().cloned().collect();
     for root in roots {
-        include_struct(&mut layout, &super::typed::SOURCE["schema"]["fields"][&root], &root, &root, false);
+        include_struct(
+            &mut layout,
+            &super::typed::SOURCE["schema"]["fields"][&root],
+            &root,
+            &root,
+            false,
+        );
     }
     layout
 });
 
+pub(crate) fn is_v8_layout(root: &Value) -> bool {
+    let Some(fields) = root.as_object() else {
+        return false;
+    };
+    // Startup adds server.server-id even to legacy documents.
+    if fields.iter().any(|(key, value)| match key.as_str() {
+        "server" => !value
+            .as_object()
+            .is_some_and(|server| server.len() == 1 && server.contains_key("server-id")),
+        "api-keys" => value.is_object(),
+        "plugins" | "quota-exceeded" | "routing" | "client" => false,
+        _ => V8_LAYOUT.children[""].contains(key),
+    }) {
+        return true;
+    }
+    let present = |path: &str| {
+        path.split('.')
+            .try_fold(root, |node, key| node.get(key))
+            .is_some()
+    };
+    super::typed::paths("paths")
+        .chain(super::typed::paths("aliases"))
+        .any(|(old, current)| {
+            if old.starts_with("providers.") && present(old) {
+                return true;
+            }
+            if old == current {
+                return false;
+            }
+            if let Some(suffix) = current.strip_prefix("routing.") {
+                return root["routing"]
+                    .get(suffix.split('.').next().unwrap())
+                    .is_some();
+            }
+            present(current)
+        })
+}
+
 fn include_layout_path(children: &mut HashMap<String, HashSet<String>>, path: &str) {
     let mut parent = String::new();
     for key in path.split('.') {
-        children.entry(parent.clone()).or_default().insert(key.to_owned());
+        children
+            .entry(parent.clone())
+            .or_default()
+            .insert(key.to_owned());
         if !parent.is_empty() {
             parent.push('.');
         }
@@ -1428,7 +1524,9 @@ fn include_layout_path(children: &mut HashMap<String, HashSet<String>>, path: &s
 }
 
 fn unknown_v8_fields(value: &Value, path: &[String], out: &mut Vec<(Vec<String>, Value)>) {
-    let (Some(fields), Some(allowed)) = (value.as_object(), V8_LAYOUT.children.get(&path.join("."))) else {
+    let (Some(fields), Some(allowed)) =
+        (value.as_object(), V8_LAYOUT.children.get(&path.join(".")))
+    else {
         return;
     };
     for (key, value) in fields {
@@ -1442,13 +1540,20 @@ fn unknown_v8_fields(value: &Value, path: &[String], out: &mut Vec<(Vec<String>,
     }
 }
 
-fn move_layout_path(mut stream: Stream, old: &str, current: &str, empty_struct: bool) -> Result<Stream, ConfigError> {
+fn move_layout_path(
+    mut stream: Stream,
+    old: &str,
+    current: &str,
+    empty_struct: bool,
+) -> Result<Stream, ConfigError> {
     if old == current {
         return Ok(stream);
     }
     let old: Vec<_> = old.split('.').collect();
     let current: Vec<_> = current.split('.').collect();
-    let Some(index) = stream.effective(stream.roots[0], &old) else { return Ok(stream) };
+    let Some(index) = stream.effective(stream.roots[0], &old) else {
+        return Ok(stream);
+    };
     let value = stream.json(index);
     if old == ["api-keys"] && value.is_object() {
         return Ok(stream);
@@ -1457,7 +1562,11 @@ fn move_layout_path(mut stream: Stream, old: &str, current: &str, empty_struct: 
         return Ok(stream);
     }
     if stream.effective(stream.roots[0], &current).is_none() {
-        let value = if empty_struct { Value::Object(Map::new()) } else { value };
+        let value = if empty_struct {
+            Value::Object(Map::new())
+        } else {
+            value
+        };
         stream = Stream::from_text(stream.mutation(&current, Some(&value))?)?;
     }
     Stream::from_text(stream.mutation(&old, None)?)
@@ -1503,11 +1612,14 @@ fn expand_layout_aliases(mut stream: Stream) -> Result<Stream, ConfigError> {
             node.span.start < stream.suffix
                 && matches!(&node.kind, Kind::Map(pairs) if pairs.iter().any(|(key, _)| stream.is_merge(*key)))
         }));
-        let Some((index, node)) = candidate else { return Ok(stream) };
+        let Some((index, node)) = candidate else {
+            return Ok(stream);
+        };
         // Block collection spans include the separator before the following sibling.
-        let end = node.properties + stream.text[node.properties..node.span.end]
-            .trim_end_matches([' ', '\t', '\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'])
-            .len();
+        let end = node.properties
+            + stream.text[node.properties..node.span.end]
+                .trim_end_matches([' ', '\t', '\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'])
+                .len();
         let range = node.properties..end;
         let replacement = serde_json::to_string(&stream.json(index)).expect("JSON value");
         stream.text.replace_range(range, &replacement);
@@ -1517,17 +1629,36 @@ fn expand_layout_aliases(mut stream: Stream) -> Result<Stream, ConfigError> {
 
 pub(super) fn project_v8_layout(bytes: &[u8], path: &[String]) -> Result<Vec<u8>, ConfigError> {
     let original = Stream::parse(bytes)?;
-    super::value::startup_value(original.first_runtime_value()?)?;
+    original.first_value()?;
     let mut stream = expand_layout_aliases(Stream::parse(bytes)?)?;
     let allow = ["codex", "live-media-relay", "allow-private-remote-ips"];
     if let Some(index) = stream.effective(stream.roots[0], &allow) {
-        let current = ["oauth", "providers", "codex", "live-media-relay", "disable-private-remote-ips"];
+        let current = [
+            "oauth",
+            "providers",
+            "codex",
+            "live-media-relay",
+            "disable-private-remote-ips",
+        ];
         if stream.effective(stream.roots[0], &current).is_none()
-            && stream.effective(stream.roots[0], &["codex", "live-media-relay", "disable-private-remote-ips"]).is_none()
+            && stream
+                .effective(
+                    stream.roots[0],
+                    &["codex", "live-media-relay", "disable-private-remote-ips"],
+                )
+                .is_none()
         {
             let mut value = stream.json(index);
-            super::typed::decode(&mut value, &serde_json::json!({"kind":"bool"}), &Value::Bool(false), "allow-private-remote-ips")?;
-            stream = Stream::from_text(stream.mutation(&current, Some(&Value::Bool(!value.as_bool().expect("decoded bool"))))?)?;
+            super::typed::decode(
+                &mut value,
+                &serde_json::json!({"kind":"bool"}),
+                &Value::Bool(false),
+                "allow-private-remote-ips",
+            )?;
+            stream = Stream::from_text(stream.mutation(
+                &current,
+                Some(&Value::Bool(!value.as_bool().expect("decoded bool"))),
+            )?)?;
         }
         stream = Stream::from_text(stream.mutation(&allow, None)?)?;
     }
@@ -1538,8 +1669,13 @@ pub(super) fn project_v8_layout(bytes: &[u8], path: &[String]) -> Result<Vec<u8>
         stream = move_layout_path(stream, old, current, true)?;
     }
     for (legacy, provider) in super::value::KEY_FAMILIES {
-        let Some(index) = stream.effective(stream.roots[0], &[legacy]) else { continue };
-        if stream.effective(stream.roots[0], &["api-keys", provider]).is_none() {
+        let Some(index) = stream.effective(stream.roots[0], &[legacy]) else {
+            continue;
+        };
+        if stream
+            .effective(stream.roots[0], &["api-keys", provider])
+            .is_none()
+        {
             let groups = super::value::group_legacy_keys(&stream.json(index), provider);
             stream = Stream::from_text(stream.mutation(&["api-keys", provider], Some(&groups))?)?;
         }
@@ -1550,7 +1686,11 @@ pub(super) fn project_v8_layout(bytes: &[u8], path: &[String]) -> Result<Vec<u8>
     unknown_v8_fields(&stream.first_value()?, &[], &mut unknown);
     let mut archive = String::new();
     for (section, value) in unknown {
-        let line = format!("# {}: {}\n", serde_json::to_string(&section.join(".")).expect("JSON key"), serde_json::to_string(&value).expect("JSON value"));
+        let line = format!(
+            "# {}: {}\n",
+            serde_json::to_string(&section.join(".")).expect("JSON key"),
+            serde_json::to_string(&value).expect("JSON value")
+        );
         for character in line.chars() {
             match character {
                 '\u{0085}' => archive.push_str("\\u0085"),
@@ -1559,7 +1699,10 @@ pub(super) fn project_v8_layout(bytes: &[u8], path: &[String]) -> Result<Vec<u8>
                 _ => archive.push(character),
             }
         }
-        stream = Stream::from_text(stream.mutation(&section.iter().map(String::as_str).collect::<Vec<_>>(), None)?)?;
+        stream = Stream::from_text(stream.mutation(
+            &section.iter().map(String::as_str).collect::<Vec<_>>(),
+            None,
+        )?)?;
     }
     if !archive.is_empty() {
         if stream.suffix > 0 && !stream.text[..stream.suffix].ends_with('\n') {
@@ -1569,25 +1712,36 @@ pub(super) fn project_v8_layout(bytes: &[u8], path: &[String]) -> Result<Vec<u8>
         stream = Stream::from_text(stream.text)?;
     }
     let mut stream = preserve_layout_comments(&original, stream)?;
-    let mut runtime = super::value::startup_value(stream.first_runtime_value()?)?;
-    super::validation::validate_runtime(&mut runtime)?;
     let requested = path.join(".");
     if !requested.is_empty() {
         for (old, current) in super::typed::paths("aliases").chain(super::typed::paths("shared")) {
-            if requested != old && !old.starts_with(&format!("{requested}.")) && !requested.starts_with(&format!("{old}.")) {
+            if requested != old
+                && !old.starts_with(&format!("{requested}."))
+                && !requested.starts_with(&format!("{old}."))
+            {
                 continue;
             }
-            let Some(index) = stream.effective(stream.roots[0], &current.split('.').collect::<Vec<_>>()) else { continue };
+            let Some(index) =
+                stream.effective(stream.roots[0], &current.split('.').collect::<Vec<_>>())
+            else {
+                continue;
+            };
             let value = stream.json(index);
             if value.as_object().is_some_and(|fields| !fields.is_empty())
-                || (value.is_object() && stream.effective(stream.roots[0], &old.split('.').collect::<Vec<_>>()).is_some())
+                || (value.is_object()
+                    && stream
+                        .effective(stream.roots[0], &old.split('.').collect::<Vec<_>>())
+                        .is_some())
             {
                 continue;
             }
             stream = move_layout_path(stream, current, old, false)?;
         }
     }
-    Ok(encode(&preserve_layout_comments(&original, stream)?.text, bytes))
+    Ok(encode(
+        &preserve_layout_comments(&original, stream)?.text,
+        bytes,
+    ))
 }
 
 fn normalize_layout_aliases(bytes: &[u8]) -> Result<Vec<u8>, ConfigError> {
@@ -1595,8 +1749,15 @@ fn normalize_layout_aliases(bytes: &[u8]) -> Result<Vec<u8>, ConfigError> {
     let before = original.first_value()?;
     let mut after = before.clone();
     super::value::normalize_layout_aliases(&mut after);
-    fn apply(mut stream: Stream, before: &Value, after: &Value, path: &mut Vec<String>) -> Result<Stream, ConfigError> {
-        if before == after { return Ok(stream) }
+    fn apply(
+        mut stream: Stream,
+        before: &Value,
+        after: &Value,
+        path: &mut Vec<String>,
+    ) -> Result<Stream, ConfigError> {
+        if before == after {
+            return Ok(stream);
+        }
         if let (Some(before), Some(after)) = (before.as_object(), after.as_object()) {
             // Add destinations before pruning their sources, including the last root field.
             for (key, next) in after {
@@ -1604,40 +1765,70 @@ fn normalize_layout_aliases(bytes: &[u8]) -> Result<Vec<u8>, ConfigError> {
                 stream = if let Some(previous) = before.get(key) {
                     apply(stream, previous, next, path)?
                 } else {
-                    Stream::from_text(stream.mutation(&path.iter().map(String::as_str).collect::<Vec<_>>(), Some(next))?)?
+                    Stream::from_text(stream.mutation(
+                        &path.iter().map(String::as_str).collect::<Vec<_>>(),
+                        Some(next),
+                    )?)?
                 };
                 path.pop();
             }
             for key in before.keys().filter(|key| !after.contains_key(*key)) {
                 path.push(key.clone());
-                stream = Stream::from_text(stream.mutation(&path.iter().map(String::as_str).collect::<Vec<_>>(), None)?)?;
+                stream = Stream::from_text(
+                    stream.mutation(&path.iter().map(String::as_str).collect::<Vec<_>>(), None)?,
+                )?;
                 path.pop();
             }
         } else {
-            stream = Stream::from_text(stream.mutation(&path.iter().map(String::as_str).collect::<Vec<_>>(), Some(after))?)?;
+            stream = Stream::from_text(stream.mutation(
+                &path.iter().map(String::as_str).collect::<Vec<_>>(),
+                Some(after),
+            )?)?;
         }
         Ok(stream)
     }
     let updated = apply(Stream::parse(bytes)?, &before, &after, &mut Vec::new())?;
-    Ok(encode(&preserve_layout_comments(&original, updated)?.text, bytes))
+    Ok(encode(
+        &preserve_layout_comments(&original, updated)?.text,
+        bytes,
+    ))
 }
 
 fn validate_v8_fields(value: &Value, path: &mut Vec<String>) -> Result<(), ConfigError> {
     let schema = super::typed::source_schema(path);
-    if schema.is_some_and(|schema| matches!(schema["name"].as_str(), Some("PluginInstanceConfig" | "PayloadReplacement" | "PayloadReplaceTarget" | "CodexWebSearchResultCacheConfig"))) {
+    if schema.is_some_and(|schema| {
+        matches!(
+            schema["name"].as_str(),
+            Some(
+                "PluginInstanceConfig"
+                    | "PayloadReplacement"
+                    | "PayloadReplaceTarget"
+                    | "CodexWebSearchResultCacheConfig"
+            )
+        )
+    }) {
         return Ok(());
     }
     match value {
         Value::Object(fields) => {
             let group = path.len() == 3 && path[0] == "api-keys";
             if let Some(schema) = schema.filter(|schema| schema["kind"] == "struct") {
+                let layout_fields = V8_LAYOUT.children.get(&path.join("."));
                 for field in fields.keys() {
                     if group && path[1] != "openai-compatibility" {
                         continue;
                     }
-                    let field = if group && field == "keys" { "api-key-entries" } else { field.as_str() };
-                    if schema["fields"].get(field).is_none() {
-                        return Err(ConfigError::InvalidConfig("unknown v8 configuration field".into()));
+                    let field = if group && field == "keys" {
+                        "api-key-entries"
+                    } else {
+                        field.as_str()
+                    };
+                    if schema["fields"].get(field).is_none()
+                        && !layout_fields.is_some_and(|fields| fields.contains(field))
+                    {
+                        return Err(ConfigError::InvalidConfig(
+                            "unknown v8 configuration field".into(),
+                        ));
                     }
                 }
             }
@@ -1659,35 +1850,196 @@ fn validate_v8_fields(value: &Value, path: &mut Vec<String>) -> Result<(), Confi
     Ok(())
 }
 
+// Convert only flow collections in the first document. Keep scalar spellings, anchors,
+// source comments, the original encoding and the remainder of the stream.
+pub(super) fn block_collections(bytes: Vec<u8>) -> Result<Vec<u8>, ConfigError> {
+    let stream = Stream::parse(&bytes)?;
+    let mut changes = Vec::new();
+    let mut covered = 0;
+    for (index, node) in stream.nodes.iter().enumerate() {
+        if node.span.start >= stream.suffix {
+            break;
+        }
+        if node.span.start < covered {
+            continue;
+        }
+        if let Kind::Map(pairs) = &node.kind
+            && !node.flow
+        {
+            for &(key, _) in pairs {
+                let key = &stream.nodes[key];
+                if let Some(plain) = stream.plain_key(key) {
+                    changes.push((key.span.clone(), plain.to_owned()));
+                }
+            }
+        }
+        if !stream.block_candidate(index) {
+            continue;
+        }
+        let start = node.span.start;
+        let line = &stream.text[line_start(&stream.text, start)..start];
+        let prefix = line.trim_end();
+        let indent = if prefix.is_empty() || prefix == "-" {
+            line.len()
+        } else if index == stream.roots[0] {
+            0
+        } else {
+            let mut content = line.trim_start();
+            while let Some(rest) = content.strip_prefix("- ") {
+                content = rest.trim_start();
+            }
+            line.len() - content.len() + 2
+        };
+        let mut replacement = String::new();
+        let mut begin = start;
+        if !prefix.is_empty() && prefix != "-" {
+            begin -= line.len() - prefix.len();
+            replacement.push('\n');
+            replacement.extend(std::iter::repeat_n(' ', indent));
+        }
+        stream.write_block(index, indent, &mut replacement);
+        changes.push((begin..node.span.end, replacement));
+        covered = node.span.end;
+    }
+    if changes.is_empty() {
+        return Ok(bytes);
+    }
+    changes.sort_by_key(|(range, _)| range.start);
+    let mut text = String::with_capacity(stream.text.len());
+    let mut offset = 0;
+    for (span, replacement) in changes {
+        text.push_str(&stream.text[offset..span.start]);
+        text.push_str(&replacement);
+        offset = span.end;
+    }
+    text.push_str(&stream.text[offset..]);
+    let result = preserve_layout_comments(&stream, Stream::from_text(text)?)?;
+    if result.first_value()? != stream.first_value()? {
+        return Err(invalid(
+            "collection formatting changed configuration values",
+        ));
+    }
+    Ok(encode(&result.text, &bytes))
+}
+
+impl Stream {
+    fn plain_key<'a>(&'a self, node: &'a Node) -> Option<&'a str> {
+        let Kind::Scalar { value, .. } = &node.kind else {
+            return None;
+        };
+        (self.text[node.span.clone()].starts_with('"')
+            && value.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+            && value
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || b"_-./".contains(&ch))
+            && !matches!(
+                value.to_ascii_lowercase().as_str(),
+                "true" | "false" | "null" | "yes" | "no" | "on" | "off"
+            ))
+        .then_some(value)
+    }
+
+    fn block_candidate(&self, index: usize) -> bool {
+        let node = &self.nodes[index];
+        node.flow
+            && match &node.kind {
+                Kind::Map(pairs) => !pairs.is_empty(),
+                Kind::Seq(items) => !items.is_empty(),
+                _ => false,
+            }
+    }
+
+    fn write_block(&self, index: usize, indent: usize, out: &mut String) {
+        let node = &self.nodes[index];
+        let (pairs, items): (&[(usize, usize)], &[usize]) = match &node.kind {
+            Kind::Map(pairs) => (pairs, &[]),
+            Kind::Seq(items) => (&[], items),
+            _ => unreachable!(),
+        };
+        let entries = pairs
+            .iter()
+            .map(|&(key, child)| (Some(key), child))
+            .chain(items.iter().map(|&child| (None, child)));
+        for (pos, (key, child)) in entries.enumerate() {
+            if pos != 0 {
+                out.push('\n');
+                out.extend(std::iter::repeat_n(' ', indent));
+            }
+            if let Some(key) = key {
+                let key = &self.nodes[key];
+                out.push_str(
+                    self.plain_key(key)
+                        .unwrap_or(&self.text[key.properties..key.span.end]),
+                );
+                out.push(':');
+            } else {
+                out.push('-');
+            }
+            let item = &self.nodes[child];
+            if self.block_candidate(child) {
+                let properties = self.text[item.properties..item.span.start].trim();
+                if !properties.is_empty() {
+                    out.push(' ');
+                    out.push_str(properties);
+                }
+                if key.is_some() || !properties.is_empty() {
+                    out.push('\n');
+                    out.extend(std::iter::repeat_n(' ', indent + 2));
+                } else {
+                    out.push(' ');
+                }
+                self.write_block(child, indent + 2, out);
+            } else {
+                out.push(' ');
+                out.push_str(&self.text[item.properties..item.span.end]);
+            }
+        }
+    }
+}
+
 pub(super) fn prepare_v8_management(bytes: &[u8]) -> Result<Vec<u8>, ConfigError> {
     let bytes = normalize_layout_aliases(bytes)?;
     let bytes = strip_auth_indexes(&bytes)?.into_owned();
-    let bytes = ensure_management_server_id(&bytes)?;
+    let bytes = ensure_management_server_id(&bytes)
+        .map_err(|error| ConfigError::InvalidRuntime(error.to_string()))?;
+    super::Config::parse_yaml(&bytes)
+        .map_err(|error| ConfigError::InvalidRuntime(error.to_string()))?;
     let stream = Stream::parse(&bytes)?;
     let value = stream.first_value()?;
     let mut unknown = Vec::new();
     unknown_v8_fields(&value, &[], &mut unknown);
     if !unknown.is_empty() {
-        return Err(ConfigError::InvalidConfig("unknown v8 configuration field".into()));
+        return Err(ConfigError::InvalidConfig(
+            "unknown v8 configuration field".into(),
+        ));
     }
     for (old, _) in super::typed::paths("paths").chain(super::typed::paths("aliases")) {
         if let Some(index) = stream.effective(stream.roots[0], &old.split('.').collect::<Vec<_>>())
             && !(old == "api-keys" && matches!(stream.nodes[index].kind, Kind::Map(_)))
         {
-            return Err(ConfigError::InvalidConfig("legacy configuration field is not accepted by v8".into()));
+            return Err(ConfigError::InvalidConfig(
+                "legacy configuration field is not accepted by v8".into(),
+            ));
         }
     }
     if let Some(groups) = value.get("api-keys").and_then(Value::as_object)
-        && groups.keys().any(|provider| !super::value::KEY_FAMILIES.iter().any(|(_, known)| provider.as_str() == *known))
+        && groups.keys().any(|provider| {
+            !super::value::KEY_FAMILIES
+                .iter()
+                .any(|(_, known)| provider.as_str() == *known)
+        })
     {
-        return Err(ConfigError::InvalidConfig("unknown API-key provider".into()));
+        return Err(ConfigError::InvalidConfig(
+            "unknown API-key provider".into(),
+        ));
     }
     validate_v8_fields(&value, &mut Vec::new())?;
-    super::Config::parse_yaml(&bytes)?;
     let text = stream.mutation(&["config-version"], Some(&Value::from(8)))?;
     let bytes = encode(&text, &bytes);
-    Stream::parse(&bytes)?.first_runtime_value()?;
-    Ok(bytes)
+    Stream::parse(&bytes)?
+        .first_runtime_value()
+        .map_err(|error| ConfigError::InvalidRuntime(error.to_string()))?;
+    block_collections(bytes)
 }
 
 pub(super) fn validate_v8_save(original: &[u8], replacement: &[u8]) -> Result<(), ConfigError> {
@@ -1695,9 +2047,15 @@ pub(super) fn validate_v8_save(original: &[u8], replacement: &[u8]) -> Result<()
     let original = Stream::parse(original)?;
     let (secrets, _) = original.secrets(false)?;
     let updated = Stream::parse(replacement)?;
-    let comments = updated.comments.iter().map(|(_, comment)| format!("#{comment}\n")).collect::<String>();
+    let comments = updated
+        .comments
+        .iter()
+        .map(|(_, comment)| format!("#{comment}\n"))
+        .collect::<String>();
     if Stream::from_text(comments)?.contains(&secrets, HashSet::new()) {
-        return Err(ConfigError::InvalidConfig("save would retain a plaintext management key in archived comments".into()));
+        return Err(ConfigError::InvalidConfig(
+            "save would retain a plaintext management key in archived comments".into(),
+        ));
     }
     Ok(())
 }
@@ -1709,7 +2067,11 @@ pub(super) fn project_server_id(
     let stream = Stream::parse(bytes)?;
     stream.first_value()?;
     let id = configured_server_id(&stream)?;
-    let id = if id.is_empty() { fallback.to_owned() } else { id };
+    let id = if id.is_empty() {
+        fallback.to_owned()
+    } else {
+        id
+    };
     if id.is_empty()
         || stream
             .effective(stream.roots[0], &["server", "server-id"])
@@ -1725,12 +2087,21 @@ pub(super) fn ensure_management_server_id(bytes: &[u8]) -> Result<Vec<u8>, Confi
     let stream = Stream::parse(bytes)?;
     stream.first_value()?;
     if let Some(server) = stream.effective(stream.roots[0], &["server"])
-        && !matches!(stream.nodes[server].kind, Kind::Map(_) | Kind::Scalar { null: true, .. })
+        && !matches!(
+            stream.nodes[server].kind,
+            Kind::Map(_) | Kind::Scalar { null: true, .. }
+        )
     {
-        return Err(ConfigError::InvalidConfig("server must be a mapping".into()));
+        return Err(ConfigError::InvalidConfig(
+            "server must be a mapping".into(),
+        ));
     }
     let id = configured_server_id(&stream).unwrap_or_default();
-    let id = if id.is_empty() { uuid::Uuid::new_v4().to_string() } else { id };
+    let id = if id.is_empty() {
+        uuid::Uuid::new_v4().to_string()
+    } else {
+        id
+    };
     let text = stream.mutation(&["server", "server-id"], Some(&Value::String(id)))?;
     Ok(encode(&text, bytes))
 }
@@ -1741,15 +2112,25 @@ fn configured_server_id(stream: &Stream) -> Result<String, ConfigError> {
     };
     let value = match &stream.nodes[index].kind {
         Kind::Scalar { null: true, .. } => return Ok(String::new()),
-        Kind::Scalar { value, string: true, .. } => value.trim(),
-        _ => return Err(ConfigError::InvalidConfig("server.server-id must be a UUID string".into())),
+        Kind::Scalar {
+            value,
+            string: true,
+            ..
+        } => value.trim(),
+        _ => {
+            return Err(ConfigError::InvalidConfig(
+                "server.server-id must be a UUID string".into(),
+            ));
+        }
     };
     if value.is_empty() {
         return Ok(String::new());
     }
     match uuid::Uuid::parse_str(value) {
         Ok(id) if value.len() == 36 && !id.is_nil() => Ok(id.to_string()),
-        _ => Err(ConfigError::InvalidConfig("server.server-id must be a nonzero hyphenated UUID".into())),
+        _ => Err(ConfigError::InvalidConfig(
+            "server.server-id must be a nonzero hyphenated UUID".into(),
+        )),
     }
 }
 
@@ -1761,6 +2142,22 @@ pub(super) fn prepare_upload_optional(
     bytes: &[u8],
     optional: bool,
 ) -> Result<Option<Vec<u8>>, ConfigError> {
+    prepare_startup_optional(bytes, optional, true, None)
+        .map(|prepared| prepared.map(|prepared| prepared.bytes))
+}
+
+pub(super) struct PreparedStartup {
+    pub bytes: Vec<u8>,
+    pub config: super::Config,
+    pub generated_id: Option<String>,
+}
+
+pub(super) fn prepare_startup_optional(
+    bytes: &[u8],
+    optional: bool,
+    for_upload: bool,
+    fallback_id: Option<&str>,
+) -> Result<Option<PreparedStartup>, ConfigError> {
     let decoded = Stream::parse(bytes).and_then(|stream| {
         let value = super::value::startup_value(stream.first_runtime_value()?)?;
         Ok((stream, value))
@@ -1772,11 +2169,14 @@ pub(super) fn prepare_upload_optional(
     };
     super::validation::validate_runtime(&mut value)?;
     super::validation::resolve_plugins(&mut value)?;
-    let (original, _) = stream.secrets(true)?;
+    let original = stream.secrets(true);
     let root = stream.roots[0];
     let id = configured_server_id(&stream)?;
-    let id = if id.is_empty() {
-        uuid::Uuid::new_v4().to_string()
+    let generated = id.is_empty();
+    let id = if generated {
+        fallback_id
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
     } else {
         id
     };
@@ -1848,10 +2248,26 @@ pub(super) fn prepare_upload_optional(
             "rewritten config does not contain the expected startup settings".into(),
         ));
     }
-    prepared.verify(&original)?;
+    if let Err(error) = original.and_then(|(original, _)| prepared.verify(&original)) {
+        if for_upload {
+            return Err(error);
+        }
+        let text = stream.mutation(&["server", "server-id"], Some(&Value::String(id.clone())))?;
+        let bytes = encode(&text, bytes);
+        let config = super::Config::parse_yaml(&bytes)?;
+        return Ok(Some(PreparedStartup {
+            bytes,
+            config,
+            generated_id: generated.then_some(id),
+        }));
+    }
     let bytes = encode(&prepared.text, bytes);
-    super::Config::parse_yaml(&bytes)?;
-    Ok(Some(bytes))
+    let config = super::Config::parse_yaml(&bytes)?;
+    Ok(Some(PreparedStartup {
+        bytes,
+        config,
+        generated_id: generated.then_some(id),
+    }))
 }
 
 fn remove_conflicts(text: String) -> Result<String, ConfigError> {

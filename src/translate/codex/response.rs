@@ -20,6 +20,10 @@ pub struct StreamState {
     tool_count: usize,
     images: BTreeMap<String, String>,
     pub pair: Option<Pair>,
+    pub visible_commentary: bool,
+    commentary_items: HashSet<String>,
+    commentary_text: BTreeMap<String, String>,
+    completed_messages: HashSet<String>,
 }
 fn bytes(v: &Value) -> Bytes {
     serde_json::to_vec(v).unwrap_or_default().into()
@@ -49,7 +53,7 @@ fn key(v: &Value) -> String {
 fn terminal(ty: &str) -> bool {
     matches!(
         ty,
-        "response.completed" | "response.incomplete" | "response.failed"
+        "response.completed" | "response.done" | "response.incomplete" | "response.failed"
     )
 }
 fn response<'a>(v: &'a Value) -> &'a Value {
@@ -183,6 +187,9 @@ pub fn translate_response(
     }) else {
         return Vec::new();
     };
+    if s(field(&v, "type")) == "response.done" {
+        v["type"] = json!("response.completed");
+    }
     let ty = s(field(&v, "type")).to_owned();
     if pair == Pair::OpenAiResponses {
         if matches!(ty.as_str(), "response.created" | "response.in_progress")
@@ -384,9 +391,9 @@ fn message_text(item: &Value) -> String {
             "output_text" => Some(s(field(p, "text"))),
             "refusal" => Some(
                 p.get("refusal")
-                    .or_else(|| p.get("text"))
-                    .map(s)
-                    .unwrap_or(""),
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| s(field(p, "text"))),
             ),
             _ => None,
         })
@@ -426,21 +433,165 @@ fn start_block(
     ));
     index
 }
+const COMMENTARY_SIGNATURE: &str = "cli-proxy-api:codex-commentary";
+
+fn close_claude_block(state: &mut StreamState, block: &str, out: &mut Vec<Bytes>) {
+    let Some((index, kind)) = state.blocks.remove(block) else {
+        return;
+    };
+    if kind == "commentary" {
+        out.push(event("content_block_delta", &json!({"type":"content_block_delta","index":index,"delta":{"type":"signature_delta","signature":COMMENTARY_SIGNATURE}})));
+    }
+    out.push(event(
+        "content_block_stop",
+        &json!({"type":"content_block_stop","index":index}),
+    ));
+    if let Some(text) = state
+        .commentary_text
+        .remove(block)
+        .filter(|text| !text.is_empty())
+    {
+        let index = state.next_block;
+        state.next_block += 1;
+        out.push(event("content_block_start", &json!({"type":"content_block_start","index":index,"content_block":{"type":"text","text":""}})));
+        out.push(event("content_block_delta", &json!({"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":text}})));
+        out.push(event(
+            "content_block_stop",
+            &json!({"type":"content_block_stop","index":index}),
+        ));
+    }
+}
+
+fn claude_text(v: &Value, text: &str, state: &mut StreamState, out: &mut Vec<Bytes>) {
+    let commentary = state.commentary_items.contains(&key(v));
+    let block = block_key(v);
+    let (kind, initial, delta) = if commentary {
+        (
+            "commentary",
+            json!({"type":"thinking","thinking":""}),
+            json!({"type":"thinking_delta","thinking":text}),
+        )
+    } else {
+        (
+            "text",
+            json!({"type":"text","text":""}),
+            json!({"type":"text_delta","text":text}),
+        )
+    };
+    let index = start_block(state, block.clone(), kind, initial, out);
+    if !text.is_empty() {
+        out.push(event(
+            "content_block_delta",
+            &json!({"type":"content_block_delta","index":index,"delta":delta}),
+        ));
+        state.text_seen.insert(key(v));
+        if commentary && state.visible_commentary {
+            state
+                .commentary_text
+                .entry(block)
+                .or_default()
+                .push_str(text);
+        }
+    }
+}
+
 fn claude(v: &Value, state: &mut StreamState, original: &Value) -> Vec<Bytes> {
     let ty = s(field(v, "type"));
     let mut out = Vec::new();
-    match ty{
- "response.created"=>out.push(event("message_start",&json!({"type":"message_start","message":{"id":state.response_id,"type":"message","role":"assistant","model":state.model,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0},"content":[],"stop_reason":null}}))),
- "response.content_part.added"=>{let part=field(v,"part");if s(field(part,"type"))=="output_text"{start_block(state,block_key(v),"text",json!({"type":"text","text":""}),&mut out);}},
- "response.reasoning_summary_part.added"=>{start_block(state,key(v),"thinking",json!({"type":"thinking","thinking":""}),&mut out);},
- "response.output_text.delta"|"response.refusal.delta"=>{let index=start_block(state,block_key(v),"text",json!({"type":"text","text":""}),&mut out);out.push(event("content_block_delta",&json!({"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":field(v,"delta")}})));state.text_seen.insert(key(v));},
- "response.reasoning_summary_text.delta"|"response.reasoning_text.delta"=>{let index=start_block(state,key(v),"thinking",json!({"type":"thinking","thinking":""}),&mut out);out.push(event("content_block_delta",&json!({"type":"content_block_delta","index":index,"delta":{"type":"thinking_delta","thinking":field(v,"delta")}})));},
- "response.content_part.done"=>{if let Some((index,_))=state.blocks.remove(&block_key(v)){out.push(event("content_block_stop",&json!({"type":"content_block_stop","index":index})));}},
- "response.output_item.added"=>{let item=field(v,"item");if matches!(s(field(item,"type")),"function_call"|"custom_tool_call"){state.tool_count+=1;let index=start_block(state,key(v),"tool_use",json!({"type":"tool_use","id":field(item,"call_id"),"name":restore_name(original,s(field(item,"name"))),"input":{}}),&mut out);out.push(event("content_block_delta",&json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":""}})));}},
- "response.function_call_arguments.delta"|"response.custom_tool_call_input.delta"=>{let k=key(v);if let Some((index,_))=state.blocks.get(&k){out.push(event("content_block_delta",&json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":field(v,"delta")}})));state.tool_arguments.insert(k);}},
- "response.output_item.done"=>{let item=field(v,"item");let k=key(v);match s(field(item,"type")){"function_call"|"custom_tool_call"=>{let index=start_block(state,k.clone(),"tool_use",json!({"type":"tool_use","id":field(item,"call_id"),"name":restore_name(original,s(field(item,"name"))),"input":{}}),&mut out);if !state.tool_arguments.contains(&k){out.push(event("content_block_delta",&json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":item.get("arguments").or_else(||item.get("input")).cloned().unwrap_or(json!("{}"))}})));}state.blocks.remove(&k);out.push(event("content_block_stop",&json!({"type":"content_block_stop","index":index})));},"reasoning"=>{if let Some(signature)=item.get("encrypted_content").and_then(Value::as_str).filter(|s|!s.is_empty()){let index=start_block(state,k.clone(),"thinking",json!({"type":"thinking","thinking":""}),&mut out);out.push(event("content_block_delta",&json!({"type":"content_block_delta","index":index,"delta":{"type":"signature_delta","signature":signature}})));}if let Some((index,_))=state.blocks.remove(&k){out.push(event("content_block_stop",&json!({"type":"content_block_stop","index":index})));}},_=>{}}},
- "response.completed"|"response.incomplete"=>{for(_, (index,_))in std::mem::take(&mut state.blocks){out.push(event("content_block_stop",&json!({"type":"content_block_stop","index":index})));}let reason=if ty=="response.incomplete"{"max_tokens"}else if state.tool_count>0{"tool_use"}else{"end_turn"};let mut combined=event("message_delta",&json!({"type":"message_delta","delta":{"stop_reason":reason,"stop_sequence":null},"usage":claude_usage(response(v))})).to_vec();combined.extend_from_slice(&event("message_stop",&json!({"type":"message_stop"})));out.push(combined.into());},
- "response.failed"|"error"=>out.push(event("error",&json!({"type":"error","error":{"type":"api_error","message":error_value(v).pointer("/error/message").unwrap_or(&Value::Null)}}))),_=>{}}
+    match ty {
+        "response.created" => out.push(event("message_start", &json!({"type":"message_start","message":{"id":state.response_id,"type":"message","role":"assistant","model":state.model,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0},"content":[],"stop_reason":null}}))),
+        "response.content_part.added" => {
+            if matches!(s(field(field(v, "part"), "type")), "output_text" | "refusal") {
+                claude_text(v, "", state, &mut out);
+            }
+        }
+        "response.reasoning_summary_part.added" => {
+            start_block(state, key(v), "thinking", json!({"type":"thinking","thinking":""}), &mut out);
+        }
+        "response.output_text.delta" | "response.refusal.delta" => {
+            claude_text(v, s(field(v, "delta")), state, &mut out);
+        }
+        "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+            let index = start_block(state, key(v), "thinking", json!({"type":"thinking","thinking":""}), &mut out);
+            out.push(event("content_block_delta", &json!({"type":"content_block_delta","index":index,"delta":{"type":"thinking_delta","thinking":field(v,"delta")}})));
+        }
+        "response.content_part.done" => close_claude_block(state, &block_key(v), &mut out),
+        "response.output_item.added" => {
+            let item = field(v, "item");
+            match s(field(item, "type")) {
+                "message" => {
+                    if s(field(item, "phase")) == "commentary" {
+                        state.commentary_items.insert(key(v));
+                    }
+                }
+                "function_call" | "custom_tool_call" => {
+                    state.tool_count += 1;
+                    let index = start_block(state, key(v), "tool_use", json!({"type":"tool_use","id":field(item,"call_id"),"name":restore_name(original,s(field(item,"name"))),"input":{}}), &mut out);
+                    out.push(event("content_block_delta", &json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":""}})));
+                }
+                _ => {}
+            }
+        }
+        "response.function_call_arguments.delta" | "response.custom_tool_call_input.delta" => {
+            let k = key(v);
+            if let Some((index, _)) = state.blocks.get(&k) {
+                out.push(event("content_block_delta", &json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":field(v,"delta")}})));
+                state.tool_arguments.insert(k);
+            }
+        }
+        "response.output_item.done" => {
+            let item = field(v, "item");
+            let k = key(v);
+            match s(field(item, "type")) {
+                "message" if state.completed_messages.insert(k.clone()) => {
+                    if s(field(item, "phase")) == "commentary" {
+                        state.commentary_items.insert(k.clone());
+                    }
+                    if !state.text_seen.contains(&k) {
+                        let text = message_text(item);
+                        if !text.is_empty() {
+                            claude_text(v, &text, state, &mut out);
+                        }
+                    }
+                    let prefix = format!("{k}:");
+                    let blocks: Vec<_> = state.blocks.keys().filter(|block| block.starts_with(&prefix)).cloned().collect();
+                    for block in blocks {
+                        close_claude_block(state, &block, &mut out);
+                    }
+                }
+                "function_call" | "custom_tool_call" => {
+                    if !state.blocks.contains_key(&k) {
+                        state.tool_count += 1;
+                    }
+                    let index = start_block(state, k.clone(), "tool_use", json!({"type":"tool_use","id":field(item,"call_id"),"name":restore_name(original,s(field(item,"name"))),"input":{}}), &mut out);
+                    if !state.tool_arguments.contains(&k) {
+                        out.push(event("content_block_delta", &json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":item.get("arguments").or_else(||item.get("input")).cloned().unwrap_or(json!("{}"))}})));
+                    }
+                    close_claude_block(state, &k, &mut out);
+                }
+                "reasoning" => {
+                    if let Some(signature) = item.get("encrypted_content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        let index = start_block(state, k.clone(), "thinking", json!({"type":"thinking","thinking":""}), &mut out);
+                        out.push(event("content_block_delta", &json!({"type":"content_block_delta","index":index,"delta":{"type":"signature_delta","signature":signature}})));
+                    }
+                    close_claude_block(state, &k, &mut out);
+                }
+                _ => {}
+            }
+        }
+        "response.completed" | "response.done" | "response.incomplete" => {
+            let blocks: Vec<_> = state.blocks.keys().cloned().collect();
+            for block in blocks {
+                close_claude_block(state, &block, &mut out);
+            }
+            let reason = if ty == "response.incomplete" { "max_tokens" } else if state.tool_count > 0 { "tool_use" } else { "end_turn" };
+            let mut combined = event("message_delta", &json!({"type":"message_delta","delta":{"stop_reason":reason,"stop_sequence":null},"usage":claude_usage(response(v))})).to_vec();
+            combined.extend_from_slice(&event("message_stop", &json!({"type":"message_stop"})));
+            out.push(combined.into());
+        }
+        "response.failed" | "error" => out.push(event("error", &json!({"type":"error","error":{"type":"api_error","message":error_value(v).pointer("/error/message").unwrap_or(&Value::Null)}}))),
+        _ => {}
+    }
     if out.is_empty()
         && matches!(
             ty,
@@ -449,7 +600,7 @@ fn claude(v: &Value, state: &mut StreamState, original: &Value) -> Vec<Bytes> {
                 | "response.output_text.done"
         )
     {
-        out.push(Bytes::new())
+        out.push(Bytes::new());
     }
     out
 }
@@ -547,12 +698,26 @@ pub fn translate_nonstream(
     pair: Pair,
     model: &str,
     original: Bytes,
-    _translated: Bytes,
+    translated: Bytes,
     raw: Bytes,
 ) -> Bytes {
-    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+    translate_nonstream_with_options(pair, model, original, translated, raw, false)
+}
+
+pub fn translate_nonstream_with_options(
+    pair: Pair,
+    model: &str,
+    original: Bytes,
+    _translated: Bytes,
+    raw: Bytes,
+    visible_commentary: bool,
+) -> Bytes {
+    let Ok(mut v) = serde_json::from_slice::<Value>(&raw) else {
         return Bytes::new();
     };
+    if s(field(&v, "type")) == "response.done" {
+        v["type"] = json!("response.completed");
+    }
     let r = response(&v);
     if pair == Pair::OpenAiResponses {
         return if v.get("type").is_none() && r.get("output").is_some()
@@ -582,10 +747,27 @@ pub fn translate_nonstream(
                 let text = message_text(item);
                 text_output.push_str(&text);
                 for part in arr(field(item, "content")) {
-                    if s(field(part, "type")) == "output_text" {
-                        claude_parts.push(json!({"type":"text","text":field(part,"text")}));
-                        gemini_parts.push(json!({"text":field(part,"text")}));
+                    let text = match s(field(part, "type")) {
+                        "output_text" => s(field(part, "text")),
+                        "refusal" => part
+                            .get("refusal")
+                            .and_then(Value::as_str)
+                            .filter(|text| !text.is_empty())
+                            .unwrap_or_else(|| s(field(part, "text"))),
+                        _ => continue,
+                    };
+                    if text.is_empty() {
+                        continue;
                     }
+                    if s(field(item, "phase")) == "commentary" {
+                        claude_parts.push(json!({"type":"thinking","thinking":text,"signature":COMMENTARY_SIGNATURE}));
+                        if visible_commentary {
+                            claude_parts.push(json!({"type":"text","text":text}));
+                        }
+                    } else {
+                        claude_parts.push(json!({"type":"text","text":text}));
+                    }
+                    gemini_parts.push(json!({"text":text}));
                 }
                 steps.push(json!({"type":"model_output","content":[{"type":"text","text":text}]}));
             }

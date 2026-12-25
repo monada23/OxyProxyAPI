@@ -39,6 +39,23 @@ pub(crate) fn valid_gpt_signature(raw: &str) -> bool {
 fn attribution(s: &str) -> bool {
     s.trim_start().starts_with("x-anthropic-billing-header:")
 }
+pub(crate) fn claude_system_reminder(content: &Value) -> Option<String> {
+    let value = if let Some(value) = content.as_str() {
+        if attribution(value) {
+            return None;
+        }
+        value.to_owned()
+    } else {
+        array(content)
+            .iter()
+            .filter(|part| kind(part) == "text")
+            .filter_map(|part| part["text"].as_str())
+            .filter(|value| !value.is_empty() && !attribution(value))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    (!value.trim().is_empty()).then(|| format!("<system-reminder>\n{value}\n</system-reminder>"))
+}
 fn content_part(part: &Value) -> Vec<Value> {
     match kind(part) {
         "text" if !text(&part["text"]).trim().is_empty() && !attribution(text(&part["text"])) => {
@@ -113,7 +130,7 @@ fn media_kind(parts: &[Value]) -> &'static str {
         _ => "image",
     }
 }
-fn tool_result(content: &Value) -> (String, Vec<Value>) {
+fn tool_result(content: &Value, inline_tool_media: bool) -> (String, Vec<Value>) {
     if let Some(s) = content.as_str() {
         return (s.to_owned(), Vec::new());
     }
@@ -140,7 +157,12 @@ fn tool_result(content: &Value) -> (String, Vec<Value>) {
                     value_text(part)
                 });
             }
-            for p in converted {
+            for mut p in converted {
+                if inline_tool_media && kind(&p) == "image_url" {
+                    if let Some(description) = part["description"].as_str() {
+                        p["description"] = json!(description);
+                    }
+                }
                 if kind(&p) == "text" {
                     strings.push(text(&p["text"]).to_owned());
                 } else {
@@ -154,7 +176,7 @@ fn tool_result(content: &Value) -> (String, Vec<Value>) {
         }
     }
     let mut joined = strings.join("\n\n");
-    if joined.trim().is_empty() && !media.is_empty() {
+    if joined.trim().is_empty() && !media.is_empty() && !inline_tool_media {
         joined = match media_kind(&media) {
             "document" => {
                 "[Tool returned document content; the documents follow in the next user message.]"
@@ -165,7 +187,7 @@ fn tool_result(content: &Value) -> (String, Vec<Value>) {
             _ => "[Tool returned image content; the images follow in the next user message.]",
         }
         .into();
-    } else if joined.trim().is_empty() && content.is_array() {
+    } else if joined.trim().is_empty() && content.is_array() && media.is_empty() {
         joined = value_text(content);
     }
     (joined, media)
@@ -232,7 +254,7 @@ pub(super) fn normalize_schema(schema: &mut Value) {
         }
     }
 }
-fn align_tools(messages: &mut Vec<Value>) {
+fn align_tools(messages: &mut Vec<Value>, call_order: bool) {
     // Reorder only complete, unambiguous batches; never invent a missing tool result.
     let mut i = 0;
     while i < messages.len() {
@@ -261,6 +283,14 @@ fn align_tools(messages: &mut Vec<Value>) {
             for j in matches.into_iter().rev() {
                 results.push(messages.remove(j));
             }
+            if call_order {
+                results.sort_by_key(|result| {
+                    array(&messages[i]["tool_calls"])
+                        .iter()
+                        .position(|call| call["id"] == result["tool_call_id"])
+                });
+                results.reverse();
+            }
             for result in results {
                 messages.insert(i + 1, result);
             }
@@ -273,6 +303,7 @@ pub(super) fn claude(
     model: &str,
     stream: bool,
     preserve_thinking: bool,
+    inline_tool_media: bool,
 ) -> Result<Value, ExecutionError> {
     let mut out = json!({"model":model,"messages":[],"stream":stream});
     copy(input, &mut out, "max_tokens", "max_tokens");
@@ -310,6 +341,37 @@ pub(super) fn claude(
     if let Some(effort) = effort {
         out["reasoning_effort"] = json!(effort);
     }
+    let reasoning_active = preserve_thinking
+        && [model, text(&input["model"])]
+            .into_iter()
+            .find_map(|model| {
+                let suffix = thinking::parse_suffix(model.trim()).value?;
+                if suffix.eq_ignore_ascii_case("none") {
+                    Some(false)
+                } else if suffix.eq_ignore_ascii_case("auto")
+                    || suffix == "-1"
+                    || thinking::LEVELS
+                        .iter()
+                        .any(|level| suffix.eq_ignore_ascii_case(level))
+                {
+                    Some(true)
+                } else {
+                    suffix
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|budget| *budget >= 0)
+                        .map(|budget| budget > 0)
+                }
+            })
+            .unwrap_or_else(|| {
+                out["reasoning_effort"].as_str().is_some_and(|effort| {
+                    let effort = effort.trim();
+                    !effort.is_empty()
+                        && !["none", "0", "false"]
+                            .iter()
+                            .any(|value| effort.eq_ignore_ascii_case(value))
+                })
+            });
     let mut messages = Vec::new();
     let mut system = Vec::new();
     if let Some(s) = input["system"].as_str() {
@@ -330,17 +392,8 @@ pub(super) fn claude(
     for message in array(&input["messages"]) {
         let role = text(&message["role"]);
         if role == "system" {
-            let s = if message["content"].is_string() {
-                text(&message["content"]).to_owned()
-            } else {
-                array(&message["content"])
-                    .iter()
-                    .filter_map(|p| p["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            if s.contains("<system-reminder>") {
-                reminders.push(json!({"role":"user","content":[{"type":"text","text":s}]}));
+            if let Some(reminder) = claude_system_reminder(&message["content"]) {
+                reminders.push(json!({"role":"user","content":[{"type":"text","text":reminder}]}));
             }
             for part in array(&message["content"]) {
                 if kind(part) == "tool_addition" && part["tool"]["definition"].is_object() {
@@ -383,10 +436,18 @@ pub(super) fn claude(
                     calls.push(json!({"id":id,"type":"function","function":{"name":text(&part["name"]),"arguments":part.get("input").map_or_else(||"{}".into(),Value::to_string)}}));
                 }
                 "tool_result" => {
-                    let (s, mut attachments) = tool_result(&part["content"]);
-                    media.append(&mut attachments);
+                    let (s, mut attachments) = tool_result(&part["content"], inline_tool_media);
                     let id = text(&part["tool_use_id"]);
-                    let mut result = json!({"role":"tool","tool_call_id":id,"content":s});
+                    let content = if inline_tool_media && !attachments.is_empty() {
+                        if !s.is_empty() {
+                            attachments.insert(0, json!({"type":"text","text":s}));
+                        }
+                        json!(attachments)
+                    } else {
+                        media.append(&mut attachments);
+                        json!(s)
+                    };
+                    let mut result = json!({"role":"tool","tool_call_id":id,"content":content});
                     if let Some(name) = names.get(id).filter(|s| !s.is_empty()) {
                         result["name"] = json!(name);
                     }
@@ -428,12 +489,7 @@ pub(super) fn claude(
                 json!({"role":role,"content":if content.is_empty(){json!("")}else{json!(content)}});
             if !reasoning.is_empty() {
                 m["reasoning_content"] = json!(reasoning.join("\n\n"));
-            } else if !calls.is_empty()
-                && preserve_thinking
-                && out["reasoning_effort"]
-                    .as_str()
-                    .is_some_and(|s| !matches!(s, "none" | "0" | "false" | ""))
-            {
+            } else if !calls.is_empty() && preserve_thinking && reasoning_active {
                 m["reasoning_content"] = json!(" ");
             }
             if !calls.is_empty() {
@@ -445,7 +501,7 @@ pub(super) fn claude(
         }
     }
     messages.append(&mut reminders);
-    align_tools(&mut messages);
+    align_tools(&mut messages, inline_tool_media);
     out["messages"] = json!(messages);
     let mut tools = Vec::new();
     let mut indices = HashMap::new();
@@ -858,7 +914,9 @@ pub(super) fn qualified_tool_name(namespace: &str, name: &str) -> String {
         || namespace.is_empty()
         || name.starts_with("mcp__")
         || name == namespace
-        || name.strip_prefix(namespace).is_some_and(|suffix| suffix.starts_with("__"))
+        || name
+            .strip_prefix(namespace)
+            .is_some_and(|suffix| suffix.starts_with("__"))
     {
         name.to_owned()
     } else if namespace.ends_with("__") {
@@ -1212,7 +1270,12 @@ fn output_content(output: &Value, standalone: bool) -> Result<(Value, Vec<Value>
     }
     Ok((json!(value_text(output)), Vec::new()))
 }
-pub(super) fn responses(input: &Value, model: &str, stream: bool) -> Result<Value, ExecutionError> {
+pub(super) fn responses(
+    input: &Value,
+    model: &str,
+    stream: bool,
+    inline_tool_media: bool,
+) -> Result<Value, ExecutionError> {
     let mut normalized = input.clone();
     crate::providers::meta::patch::normalize_request(&mut normalized, input)?;
     let input = &normalized;
@@ -1442,7 +1505,8 @@ pub(super) fn responses(input: &Value, model: &str, stream: bool) -> Result<Valu
             "function_call_output" | "custom_tool_call_output" => {
                 let id = call_id(item);
                 let matched = awaiting.remove(id);
-                let (content, mut attachments) = output_content(&item["output"], !matched)?;
+                let (content, mut attachments) =
+                    output_content(&item["output"], !matched || inline_tool_media)?;
                 if matched {
                     messages.push(json!({"role":"tool","tool_call_id":id,"content":content}));
                     relay.append(&mut attachments);
@@ -1462,7 +1526,7 @@ pub(super) fn responses(input: &Value, model: &str, stream: bool) -> Result<Valu
     if !reasoning.is_empty() {
         messages.push(json!({"role":"assistant","content":"","reasoning_content":reasoning}));
     }
-    align_tools(&mut messages);
+    align_tools(&mut messages, inline_tool_media);
     out["messages"] = json!(messages);
     let tools: Vec<_> = decls.iter().map(|d| {
         let ty = kind(&d.tool).trim();

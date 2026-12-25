@@ -9,7 +9,7 @@ use std::{
     cmp::Ordering,
     collections::VecDeque,
     fs::{self, File, OpenOptions},
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering as AtomicOrdering},
     time::{SystemTime, UNIX_EPOCH},
@@ -299,6 +299,25 @@ impl LogReader {
     }
     pub fn read(&self, after: &str, limit: &str, cursor: &str) -> Result<LogRead, LogReadError> {
         self.require_file_logging()?;
+        let cutoff = after.trim().parse::<i64>().unwrap_or(0).max(0);
+        let mut result = LogRead {
+            lines: Vec::new(),
+            line_count: 0,
+            latest_timestamp: cutoff,
+            next_cursor: String::new(),
+            cursor_reset: false,
+        };
+        let files = match self.collect() {
+            Ok(files) => files,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if let Some(decoded) = Cursor::decode(cursor) {
+                    result.latest_timestamp = cutoff.max(decoded.latest_timestamp);
+                }
+                result.cursor_reset = !cursor.trim().is_empty();
+                return Ok(result);
+            }
+            Err(error) => return Err(error.into()),
+        };
         let limit = if limit.trim().is_empty() {
             0
         } else {
@@ -313,15 +332,6 @@ impl LogReader {
                 ));
             }
             value
-        };
-        let cutoff = after.trim().parse::<i64>().unwrap_or(0).max(0);
-        let files = self.collect()?;
-        let mut result = LogRead {
-            lines: Vec::new(),
-            line_count: 0,
-            latest_timestamp: cutoff,
-            next_cursor: String::new(),
-            cursor_reset: false,
         };
         if !cursor.trim().is_empty() {
             if let Some(decoded) = Cursor::decode(cursor) {
@@ -340,6 +350,7 @@ impl LogReader {
                         let (lines, offset, latest) = match complete_lines(
                             path,
                             if i == index { decoded.offset } else { 0 },
+                            None,
                             remaining,
                         ) {
                             Ok(read) => read,
@@ -419,11 +430,7 @@ impl LogReader {
         Ok(result)
     }
     fn collect(&self) -> io::Result<Vec<PathBuf>> {
-        let entries = match fs::read_dir(&self.directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
+        let entries = fs::read_dir(&self.directory)?;
         let mut files = Vec::new();
         for entry in entries {
             let entry = entry?;
@@ -742,10 +749,16 @@ fn locate(files: &[PathBuf], cursor: &Cursor) -> io::Result<Option<usize>> {
     }
     Ok(None)
 }
-fn complete_lines(path: &Path, offset: u64, limit: usize) -> io::Result<(Vec<String>, u64, i64)> {
+fn complete_lines(
+    path: &Path,
+    offset: u64,
+    end: Option<u64>,
+    limit: usize,
+) -> io::Result<(Vec<String>, u64, i64)> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
-    let mut reader = BufReader::new(file);
+    let mut reader =
+        BufReader::new(file.take(end.map_or(u64::MAX, |end| end.saturating_sub(offset))));
     let mut lines = Vec::new();
     let mut line = Vec::new();
     let mut position = offset;
@@ -840,7 +853,7 @@ fn tail(files: &[PathBuf], limit: usize, mut result: LogRead) -> io::Result<LogR
                 }
             }
         }
-        let (lines, _, latest) = match complete_lines(path, start, remaining) {
+        let (lines, _, latest) = match complete_lines(path, start, Some(end), remaining) {
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
@@ -854,4 +867,75 @@ fn tail(files: &[PathBuf], limit: usize, mut result: LogRead) -> io::Result<LogR
     result.line_count = result.lines.len();
     result.next_cursor = latest_cursor(files, result.latest_timestamp)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn missing_log_directory_preserves_latest_timestamp_watermark() {
+        let directory = tempfile::tempdir().unwrap();
+        let logs = directory.path().join("logs");
+        fs::create_dir(&logs).unwrap();
+        let path = logs.join("main.log");
+        fs::write(&path, "").unwrap();
+        let cursor = Cursor::encode(&path, 0, 100).unwrap();
+        let reader = LogReader::new(logs.clone(), false, true);
+
+        let present = reader.read("150", "", &cursor).unwrap();
+        assert_eq!(present.latest_timestamp, 100);
+        assert_eq!(present.next_cursor, cursor);
+        assert!(!present.cursor_reset);
+
+        fs::remove_dir_all(&logs).unwrap();
+        for (after, expected) in [("50", 100), ("100", 100), ("150", 150)] {
+            let missing = reader.read(after, "", &cursor).unwrap();
+            assert!(missing.lines.is_empty());
+            assert_eq!(missing.line_count, 0);
+            assert_eq!(missing.latest_timestamp, expected);
+            assert!(missing.next_cursor.is_empty());
+            assert!(missing.cursor_reset);
+        }
+    }
+
+    #[test]
+    fn missing_log_directory_precedes_limit_validation() {
+        let directory = tempfile::tempdir().unwrap();
+        let logs = directory.path().join("logs");
+        let reader = LogReader::new(logs.clone(), false, true);
+
+        let result = reader.read("150", "bad", "notbase64").unwrap();
+        assert!(result.lines.is_empty());
+        assert_eq!(result.line_count, 0);
+        assert_eq!(result.latest_timestamp, 150);
+        assert!(result.next_cursor.is_empty());
+        assert!(result.cursor_reset);
+    }
+
+    #[test]
+    fn tail_ignores_oversized_incomplete_suffix() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("main.log");
+        let reader = LogReader::new(directory.path().into(), false, true);
+
+        for prefix in ["ok\n", ""] {
+            let mut file = File::create(&path).unwrap();
+            file.write_all(prefix.as_bytes()).unwrap();
+            file.set_len(prefix.len() as u64 + (8 << 20) + 1).unwrap();
+            drop(file);
+
+            for (limit, cursor) in [("2", ""), ("", "notbase64")] {
+                let result = reader.read("", limit, cursor).unwrap();
+                let expected: Vec<_> = prefix.lines().collect();
+                assert_eq!(result.lines, expected);
+                assert_eq!(result.line_count, expected.len());
+                assert_eq!(result.latest_timestamp, 0);
+                assert_eq!(result.cursor_reset, !cursor.is_empty());
+                let next = Cursor::decode(&result.next_cursor).unwrap();
+                assert_eq!(next.offset, prefix.len() as u64);
+            }
+        }
+    }
 }

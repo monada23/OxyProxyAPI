@@ -99,7 +99,7 @@ async fn native_muse_models_controls_auth_and_no_inference_billing() {
     let hub = Hub::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let routes = auxiliary::routes(state, hub.clone());
+    let routes = auxiliary::routes(state.clone(), hub.clone());
     let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
     let client = wreq::Client::new();
     let response = client
@@ -162,6 +162,44 @@ async fn native_muse_models_controls_auth_and_no_inference_billing() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let home = oxyproxy_api::home::HomeClient::new(
+        oxyproxy_api::home::HomeConfig::new("redis://127.0.0.1:1".into()),
+        Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+    );
+    let home_state = Arc::new(PublicState {
+        coordinator: state.coordinator.clone(),
+        logger: state.logger.clone(),
+        config: state.config.clone(),
+        catalogs: state.catalogs.clone(),
+        plugins: state.plugins.clone(),
+        home: Some(Arc::new(oxyproxy_api::home::lifecycle::HomeRuntime::new(
+            home,
+        ))),
+    });
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        tower::ServiceExt::oneshot(
+            auxiliary::routes(home_state, hub.clone()),
+            Request::builder()
+                .method(Method::POST)
+                .uri("/muse-code/search")
+                .body(Body::from_stream(futures_util::stream::pending::<
+                    Result<bytes::Bytes, std::io::Error>,
+                >()))
+                .unwrap(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"error":"Muse Code endpoints are unavailable while Home mode is enabled"})
+    );
     hub.close();
     tasks.shutdown().await.unwrap();
     server.abort();

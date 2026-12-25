@@ -123,6 +123,31 @@ pub fn aicode_request(
     Ok((out, headers))
 }
 
+pub(super) fn stage_credit_types(envelope: &mut Value, count: bool) {
+    let chosen = [
+        "/enabledCreditTypes",
+        "/enabled_credit_types",
+        "/request/enabledCreditTypes",
+        "/request/enabled_credit_types",
+    ]
+    .iter()
+    .find_map(|path| envelope.pointer(path).filter(|value| !value.is_null()))
+    .cloned();
+    if let Some(object) = envelope.as_object_mut() {
+        object.remove("enabledCreditTypes");
+        object.remove("enabled_credit_types");
+    }
+    if let Some(request) = envelope.get_mut("request").and_then(Value::as_object_mut) {
+        request.remove("enabledCreditTypes");
+        request.remove("enabled_credit_types");
+        if !count {
+            if let Some(chosen) = chosen {
+                request.insert("enabledCreditTypes".into(), chosen);
+            }
+        }
+    }
+}
+
 pub fn v1internal_request(envelope: &mut Value, count: bool) {
     for field in ["aicode", "entitlement", "parent"] {
         if let Some(object) = envelope.as_object_mut() {
@@ -210,22 +235,31 @@ pub fn response(mut value: Value) -> Value {
     out
 }
 
-pub fn continuation(value: &Value) -> Option<&str> {
+pub fn continuation(value: &Value) -> Result<Option<&str>, ExecutionError> {
     let root = value.get("response").unwrap_or(value);
-    let candidate = root.pointer("/candidates/0")?;
+    let Some(candidate) = root.pointer("/candidates/0") else {
+        return Ok(None);
+    };
     let reason = candidate
         .get("finishReason")
-        .or_else(|| candidate.get("finish_reason"))?
-        .as_str()?;
-    if !reason.eq_ignore_ascii_case("CONTINUATION") {
-        return None;
+        .or_else(|| candidate.get("finish_reason"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !reason.trim().eq_ignore_ascii_case("CONTINUATION") {
+        return Ok(None);
     }
     candidate
         .get("continuationToken")
-        .or_else(|| candidate.get("continuation_token"))?
-        .as_str()
+        .or_else(|| candidate.get("continuation_token"))
+        .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(Some)
+        .ok_or_else(|| {
+            crate::providers::gemini::semantics::error(
+                "upstream returned CONTINUATION finishReason without continuationToken".into(),
+            )
+        })
 }
 
 pub fn continuation_request(base: &Value, token: &str) -> Value {

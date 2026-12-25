@@ -16,6 +16,7 @@ pub struct PostgresStore {
     claims: Mutex<HashSet<String>>,
     config_gate: Mutex<()>,
     cooldown_versions: Mutex<BTreeMap<(String, String), String>>,
+    config_baseline: Mutex<Option<Vec<u8>>>,
 }
 fn error(error: tokio_postgres::Error) -> RuntimeError {
     RuntimeError::Storage(error.to_string())
@@ -49,6 +50,7 @@ impl PostgresStore {
             claims: Mutex::new(HashSet::new()),
             config_gate: Mutex::new(()),
             cooldown_versions: Mutex::new(BTreeMap::new()),
+            config_baseline: Mutex::new(None),
         });
         store.ensure_schema().await?;
         Ok(store)
@@ -65,6 +67,7 @@ impl PostgresStore {
             claims: Mutex::new(HashSet::new()),
             config_gate: Mutex::new(()),
             cooldown_versions: Mutex::new(BTreeMap::new()),
+            config_baseline: Mutex::new(None),
         });
         store.ensure_schema().await?;
         Ok(store)
@@ -154,7 +157,7 @@ impl PostgresStore {
                 }
                 let before = std::str::from_utf8(before)
                     .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
-                client.execute(&format!("UPDATE {} SET content=$1,updated_at=NOW() WHERE id='config' AND content=$2", self.table("config_store")), &[&text,&before]).await.map_err(error)?
+                client.execute(&format!("UPDATE {} SET content=$1,updated_at=NOW() WHERE id='config' AND content COLLATE \"C\"=$2", self.table("config_store")), &[&text,&before]).await.map_err(error)?
             } else {
                 client.execute(&format!("INSERT INTO {} (id,content) VALUES ('config',$1) ON CONFLICT(id) DO NOTHING", self.table("config_store")), &[&text]).await.map_err(error)?
             };
@@ -169,6 +172,8 @@ impl PostgresStore {
                 "remote configuration changed during synchronization".into(),
             ));
         }
+        let mut baseline = self.config_baseline.lock().await;
+        *baseline = winner;
         let mut auths = BTreeMap::new();
         for row in client
             .query(
@@ -183,25 +188,39 @@ impl PostgresStore {
         {
             auths.insert(row.get::<_, String>(0), row.get::<_, Value>(1));
         }
-        if let Some(bytes) = winner {
+        if let Some(bytes) = baseline.as_deref() {
             self.mirror
-                .install_snapshot_if_unchanged(&bytes, local.as_deref(), optional)?;
+                .install_snapshot_if_unchanged(bytes, local.as_deref(), optional)?;
         }
         self.mirror.install_auths(auths)
     }
     pub async fn save_config(&self, bytes: &[u8]) -> Result<()> {
-        let bytes = crate::config::Config::prepare_upload(bytes)
+        self.persist_config(bytes, false).await
+    }
+    pub(super) async fn persist_config_file(&self, bytes: &[u8]) -> Result<()> {
+        self.persist_config(bytes, true).await
+    }
+    async fn persist_config(&self, bytes: &[u8], watched: bool) -> Result<()> {
+        let supplied = bytes;
+        let bytes = crate::config::Config::prepare_upload(supplied)
             .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
         let _gate = self.config_gate.lock().await;
         let local = self.mirror.config_snapshot()?;
+        if watched
+            && (local.as_deref() != Some(supplied)
+                || self.mirror.observed_config().as_deref() == Some(supplied))
+        {
+            return Ok(());
+        }
+        let mut baseline = self.config_baseline.lock().await;
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
         let client = self.client.lock().await;
-        let count = if let Some(observed) = self.mirror.observed_config() {
+        let count = if let Some(observed) = baseline.as_deref() {
             let observed = std::str::from_utf8(&observed)
                 .map_err(|_| RuntimeError::Invalid("configuration is not UTF-8".into()))?;
             client.execute(
-                &format!("UPDATE {} SET content=$1,updated_at=NOW() WHERE id='config' AND content=$2", self.table("config_store")),
+                &format!("UPDATE {} SET content=$1,updated_at=NOW() WHERE id='config' AND content COLLATE \"C\"=$2", self.table("config_store")),
                 &[&text, &observed],
             ).await.map_err(error)?
         } else {
@@ -213,33 +232,77 @@ impl PostgresStore {
         if count != 1 {
             return Err(RuntimeError::Storage("remote configuration changed".into()));
         }
+        let published = baseline.insert(bytes);
         self.mirror
-            .install_config_if_unchanged(&bytes, local.as_deref())
+            .install_config_if_unchanged(published, local.as_deref())
     }
     pub async fn save_auth(&self, name: &str, value: &Value) -> Result<()> {
-        let path = self.mirror.auth_path(name)?;
         if !value.is_object() {
             return Err(RuntimeError::Invalid("credential must be an object".into()));
         }
-        self.client.lock().await.execute(&format!("INSERT INTO {} (id,content) VALUES ($1,$2) ON CONFLICT(id) DO UPDATE SET content=EXCLUDED.content,updated_at=NOW()", self.table("auth_store")), &[&name, value]).await.map_err(error)?;
-        crate::runtime::atomic_write(&path, &serde_json::to_vec(value)?)
+        self.save_auth_value(name, value, &serde_json::to_vec(value)?)
+            .await
+    }
+    pub async fn save_auth_bytes(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let value: Value = serde_json::from_slice(bytes)?;
+        self.save_auth_value(name, &value, bytes).await
+    }
+    async fn save_auth_value(&self, name: &str, value: &Value, bytes: &[u8]) -> Result<()> {
+        let _gate = self.mirror.auth_gate.lock().await;
+        let local = self.mirror.auth_file_snapshot(name)?;
+        self.publish_auth(name, Some(value)).await?;
+        self.mirror.record_auth(name, bytes);
+        self.mirror
+            .install_auth_if_unchanged(name, Some(bytes), local.as_deref())
     }
     pub async fn delete_auth(&self, name: &str) -> Result<()> {
-        let path = self.mirror.auth_path(name)?;
-        self.client
-            .lock()
-            .await
-            .execute(
-                &format!("DELETE FROM {} WHERE id=$1", self.table("auth_store")),
-                &[&name],
-            )
-            .await
-            .map_err(error)?;
-        match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
+        let _gate = self.mirror.auth_gate.lock().await;
+        let local = self.mirror.auth_file_snapshot(name)?;
+        self.publish_auth(name, None).await?;
+        self.mirror
+            .install_auth_if_unchanged(name, None, local.as_deref())
+    }
+    pub(super) async fn persist_auth_file(
+        &self,
+        name: &str,
+        expected: Option<&[u8]>,
+        bytes: Option<&[u8]>,
+    ) -> Result<()> {
+        let _gate = self.mirror.auth_gate.lock().await;
+        if self.mirror.auth_file_snapshot(name)?.as_deref() != bytes
+            || !self.mirror.auth_is_observed(name, expected)
+        {
+            return Err(RuntimeError::Storage(
+                "local credential changed during synchronization".into(),
+            ));
         }
+        let value = bytes.map(serde_json::from_slice::<Value>).transpose()?;
+        self.publish_auth(name, value.as_ref()).await?;
+        if let Some(bytes) = bytes {
+            self.mirror.record_auth(name, bytes);
+        }
+        Ok(())
+    }
+    async fn publish_auth(&self, name: &str, value: Option<&Value>) -> Result<()> {
+        self.mirror.auth_path(name)?;
+        if let Some(value) = value {
+            if !value.is_object() {
+                return Err(RuntimeError::Invalid("credential must be an object".into()));
+            }
+            self.client.lock().await.execute(&format!("INSERT INTO {} (id,content) VALUES ($1,$2) ON CONFLICT(id) DO UPDATE SET content=EXCLUDED.content,updated_at=NOW()", self.table("auth_store")), &[&name, value]).await.map_err(error)?;
+        } else {
+            self.client
+                .lock()
+                .await
+                .execute(
+                    &format!("DELETE FROM {} WHERE id=$1", self.table("auth_store")),
+                    &[&name],
+                )
+                .await
+                .map_err(error)?;
+            self.mirror.forget_auth(name);
+        }
+        Ok(())
     }
     pub async fn cooldowns(&self) -> Result<Vec<(String, String, Value, bool)>> {
         Ok(self
@@ -379,7 +442,7 @@ impl PostgresStore {
             }))
     }
     pub async fn refresh_mark_dispatched(&self, key: &str) -> Result<()> {
-        let mut claims = self.claims.lock().await;
+        let claims = self.claims.lock().await;
         if !claims.contains(key) {
             return Err(RuntimeError::Invalid("refresh claim is not owned".into()));
         }
@@ -481,6 +544,7 @@ pub mod tls {
             domain: &str,
         ) -> std::result::Result<Self::TlsConnect, Self::Error> {
             let mut config = self.config.clone();
+            config.alpn = Some(Arc::from([]));
             if config.server_name.is_none() {
                 config.server_name = Some(Arc::from(domain));
             }

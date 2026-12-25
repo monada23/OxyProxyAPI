@@ -3,11 +3,12 @@ use super::*;
 impl AntigravityProvider {
     pub async fn execute(
         &self,
-        prepared: PreparedExecution,
+        mut prepared: PreparedExecution,
         _credential: Arc<CredentialSnapshot>,
         context: Arc<RequestContext>,
         cancel: CancellationToken,
     ) -> Result<ExecutionResponse, ExecutionError> {
+        self.check_tos_pause(&cancel).await?;
         let state = prepared
             .state
             .as_ref()
@@ -24,18 +25,32 @@ impl AntigravityProvider {
                     "missing Antigravity prepared state",
                 )
             })?;
+        if state.compaction.is_some() {
+            prepared.stream = false;
+        }
         if prepared.stream {
             return self.execute_stream(prepared, state, context, cancel).await;
         }
         let mut request = prepared.request.clone();
         let mut usage = Value::Null;
+        let mut observed_usage =
+            super::super::gemini::usage::StreamUsage::new(&prepared.translated_payload);
         let mut merged = Value::Null;
         let mut total = 0usize;
         let mut headers = HeaderMap::new();
         let mut terminal = false;
+        let mut replay = self.replay.turn(&state, &context);
+        let mut continuation_token = None;
         for leg in 0..32 {
             let response = self
-                .send_leg(&request, &state.credential, &context, &cancel, leg > 0)
+                .send_leg(
+                    &request,
+                    &state,
+                    &context,
+                    prepared.observation.as_ref(),
+                    &cancel,
+                    leg > 0,
+                )
                 .await?;
             let status = response.status;
             headers = response.headers;
@@ -52,6 +67,18 @@ impl AntigravityProvider {
             let raw: Value = serde_json::from_slice(&bytes)
                 .map_err(|e| failure(StatusCode::BAD_GATEWAY, e.to_string()))?;
             if let Some(error) = rpc_error(&raw, &headers) {
+                self.invalidate_replay(&state, error.status, &error.body, &cancel)
+                    .await;
+                self.credits_response(
+                    &state.credential,
+                    &prepared.upstream_model,
+                    context.antigravity_credits,
+                    error.status,
+                    &error.headers,
+                    &error.body,
+                    &cancel,
+                )
+                .await?;
                 return Err(error);
             }
             if prepared.operation.as_ref() == "count_tokens" {
@@ -75,40 +102,33 @@ impl AntigravityProvider {
             }
             let mut raw = codec::response(raw);
             self.grounding(&mut raw, &state.credential, &cancel).await;
-            self.replay
-                .observe(
-                    &raw,
-                    &state.credential,
-                    &prepared.upstream_model,
-                    self.home.as_deref(),
-                    &cancel,
-                )
-                .await;
-            if self.home.is_none() {
-                self.replay.index.remember(
-                    &state.canonical_body,
-                    Some(&raw),
-                    &state.credential,
-                    &context,
-                    &prepared.upstream_model,
-                    Instant::now(),
-                );
+            if state.compaction.is_none() {
+                self.replay
+                    .observe(
+                        &raw,
+                        &state.credential,
+                        &prepared.upstream_model,
+                        self.home.as_deref(),
+                        &cancel,
+                    )
+                    .await;
             }
-            let token = codec::continuation(&raw).map(str::to_owned);
+            replay.accumulator.push(&raw);
             let root = raw.get("response").unwrap_or(&raw);
             usage = accumulate_usage(&usage, root.get("usageMetadata").unwrap_or(&Value::Null))?;
-            if let Some(obs) = &prepared.observation {
-                if let Some(detail) = crate::usage::parse_provider(
-                    "antigravity",
-                    &json!({"response": {"usageMetadata": usage}}),
-                ) {
-                    obs.replace_primary_detail(detail);
-                }
+            if !usage.is_null() {
+                raw["response"]["usageMetadata"] = usage.clone();
             }
+            if let Some(detail) = observed_usage.observe("antigravity", &raw)
+                && let Some(obs) = &prepared.observation
+            {
+                obs.replace_primary_detail(Value::Object(detail.clone()));
+            }
+            let token = codec::continuation(&raw)?.map(str::to_owned);
+            continuation_token = token.clone();
             merge_response(&mut merged, &raw);
             if state.native_continuation || token.is_none() {
-                terminal = token.is_none()
-                    && super::super::gemini::streaming::terminal(&raw, "antigravity");
+                terminal = token.is_none() && raw.pointer("/response/candidates/0").is_some();
                 break;
             }
             if leg == 31 {
@@ -130,6 +150,11 @@ impl AntigravityProvider {
         }
         if !usage.is_null() {
             merged["response"]["usageMetadata"] = usage;
+        }
+        if let Some(message) =
+            super::super::gemini::semantics::check_nonstream(&merged, &prepared.source_format, true)
+        {
+            return Err(super::super::gemini::semantics::error(message));
         }
         let bytes = super::super::gemini::hooks::before(
             &prepared,
@@ -154,7 +179,35 @@ impl AntigravityProvider {
                     .await
                     .unwrap_or(bytes)
             };
+        if state.native_continuation
+            && let Some(token) = &continuation_token
+        {
+            self.replay.handoff(&state, &context, token, &mut replay);
+        } else if terminal && state.compaction.is_none() {
+            self.publish_replay(&mut replay, &context, &cancel).await;
+        }
         let output = super::super::gemini::hooks::after(&prepared, &context, output, &cancel).await;
+        let output = if let Some(compaction) = &state.compaction {
+            if compaction.stream {
+                headers.insert(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/event-stream"),
+                );
+            }
+            compaction::response(compaction, &output)?
+        } else {
+            output
+        };
+        self.credits_response(
+            &state.credential,
+            &prepared.upstream_model,
+            context.antigravity_credits,
+            StatusCode::OK,
+            &headers,
+            &[],
+            &cancel,
+        )
+        .await?;
         if terminal {
             if let Some(obs) = &prepared.observation {
                 obs.mark_terminal();
@@ -264,13 +317,22 @@ fn merge_response(merged: &mut Value, next: &Value) {
         .cloned()
         .unwrap_or_default();
     *merged = next.clone();
-    if let Some(parts) = merged
-        .pointer_mut("/response/candidates/0/content/parts")
-        .and_then(Value::as_array_mut)
-    {
+    if !old.is_empty() {
+        if merged["response"]["candidates"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+        {
+            merged["response"]["candidates"] = json!([{}]);
+        }
+        let candidate = &mut merged["response"]["candidates"][0];
+        if !candidate["content"].is_object() {
+            candidate["content"] = json!({"role": "model"});
+        }
         let mut all = old;
-        all.append(parts);
-        *parts = all;
+        if let Some(parts) = candidate["content"]["parts"].as_array_mut() {
+            all.append(parts);
+        }
+        candidate["content"]["parts"] = json!(all);
     }
 }
 

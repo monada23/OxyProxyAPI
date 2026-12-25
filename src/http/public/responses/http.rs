@@ -5,12 +5,14 @@ use bytes::Bytes;
 use futures_util::{StreamExt, stream};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 use super::{ResponsesFramer, SseJsonValidationState, StreamError, error_chunk, sanitize_error};
 use crate::{
+    core::stream_preparation::{
+        AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure,
+        StreamPreparationFuture,
+    },
     core::{ExecutionError, ExecutionResponse, presentation::ResponsePresentation},
-    core::stream_preparation::{AttemptStreamPreparation, StreamFailureOrigin, StreamPreparationFailure, StreamPreparationFuture},
     http::{
         common::{filtered_upstream_headers, json_response},
         public::{
@@ -56,6 +58,8 @@ async fn execute(
         Ok(public) => public,
         Err(error) => return error.response("openai-response"),
     };
+    let cancel = state.coordinator.tasks.cancel.child_token();
+    let guard = cancel.clone().drop_guard();
     let mut value = serde_json::from_slice::<Value>(&public.body).unwrap_or(Value::Null);
     let streaming = value.get("stream") == Some(&Value::Bool(true));
     if compact && streaming {
@@ -66,9 +70,31 @@ async fn execute(
         )
         .await;
     }
-    let mut changed = false;
+    let config = state
+        .config
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let (_, _, templates) = state.catalogs.codex_snapshot();
+    let mut changed = super::boundary::prepare(
+        &mut value,
+        public.inbound_headers(),
+        config
+            .get("client.codex.optimize-multi-agent-v2")
+            .and_then(Value::as_bool)
+            == Some(true),
+        config
+            .get("upstream.codex.orphan-delegation-compatibility")
+            .and_then(Value::as_bool)
+            == Some(true),
+        &state,
+        &public,
+        &templates,
+        &cancel,
+    )
+    .await;
     if compact && let Some(value) = value.as_object_mut() {
-        changed = value.remove("stream").is_some();
+        changed |= value.remove("stream").is_some();
     }
     changed |= sanitize_tool_outputs(&mut value);
     let payload = if changed {
@@ -85,11 +111,6 @@ async fn execute(
         streaming,
         "generate",
     );
-    let config = state
-        .config
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
     let interval = config
         .get(if streaming {
             "streaming.keepalive-seconds"
@@ -121,16 +142,19 @@ async fn execute(
         .execute_with_response_presentation(
             execution,
             context,
-            CancellationToken::new(),
-            streaming.then_some(crate::core::execution::ResponseTransform::Streaming(if codex {
-                presented_codex_stream
-            } else {
-                presented_responses_stream
-            })),
+            cancel,
+            streaming.then_some(crate::core::execution::ResponseTransform::Streaming(
+                if codex {
+                    presented_codex_stream
+                } else {
+                    presented_responses_stream
+                },
+            )),
             presentation(interval, before_first_token, streaming, codex),
             Some(public.authority.clone()),
         )
         .await;
+    let _ = guard.disarm();
     match result {
         Ok(result) => into_response(result),
         Err(error) => error_response(&error, streaming),
@@ -277,22 +301,13 @@ async fn reject(state: &PublicState, public: &PublicRequest, message: &str) -> R
     response
 }
 pub(super) fn codex_client(headers: &HeaderMap) -> bool {
-    let user_agent = headers
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
     let originator = headers
         .get("originator")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    user_agent.starts_with("codex_cli_rs/")
-        || user_agent == "codex_cli_rs"
-        || user_agent.starts_with("codex_exec/")
-        || user_agent.starts_with("codex-tui/")
-        || user_agent.starts_with("codex desktop/")
+    super::boundary::is_codex_client(headers)
         || ["codex desktop", "codex-tui", "codex_cli_rs"]
             .iter()
             .any(|v| originator == *v || originator.starts_with(&format!("{v}/")))
@@ -310,7 +325,8 @@ pub fn responses_stream(
 ) -> crate::core::execution::ResponseTransformFuture {
     Box::pin(async move {
         frame_stream(AttemptStreamPreparation::untracked(response), false, false)
-            .await.map_err(|failure| failure.error)
+            .await
+            .map_err(|failure| failure.error)
     })
 }
 pub fn codex_stream(
@@ -318,7 +334,8 @@ pub fn codex_stream(
 ) -> crate::core::execution::ResponseTransformFuture {
     Box::pin(async move {
         frame_stream(AttemptStreamPreparation::untracked(response), true, false)
-            .await.map_err(|failure| failure.error)
+            .await
+            .map_err(|failure| failure.error)
     })
 }
 fn presented_responses_stream(preparation: AttemptStreamPreparation) -> StreamPreparationFuture {
@@ -332,7 +349,7 @@ async fn frame_stream(
     codex: bool,
     presented: bool,
 ) -> Result<ExecutionResponse, StreamPreparationFailure> {
-    preparation.map_response(|mut response| {
+    preparation.map_response_with_delivery(|mut response, interception| {
         let protocol_headers = Arc::new(response.headers.clone());
         response.headers = filtered_upstream_headers(&response.headers);
         response.headers.insert(
@@ -346,6 +363,7 @@ async fn frame_stream(
             (response.body.into_data_stream(), ResponsesFramer::new(codex), SseJsonValidationState::default(), VecDeque::<Bytes>::new(), false, None::<io::Error>, false),
             move |(mut input, mut framer, mut validator, mut pending, mut ended, mut failure, mut ready)| {
                 let protocol_headers = protocol_headers.clone();
+                let interception = interception.clone();
                 async move {
                     loop {
                         if !ready && (framer.data_frames > 0 || !framer.terminal_event.is_empty() || ended) {
@@ -416,6 +434,9 @@ async fn frame_stream(
                                         return Some((Err(io::Error::other(failure)), (input, framer, validator, pending, true, None, true)));
                                     }
                                 };
+                                if !bytes.is_empty() && let Some(state) = &interception {
+                                    state.lock().await.record_delivered(bytes.clone());
+                                }
                                 pending.extend(framer.push(&bytes));
                                 if !ready && framer.data_frames == 0 {
                                     pending.clear();
@@ -499,6 +520,8 @@ fn stream_failure(status: StatusCode, message: &str, headers: HeaderMap) -> Exec
         transient_rate_limit: false,
         accepted: true,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 
@@ -626,4 +649,33 @@ fn json_error_frame(error: &ExecutionError) -> Bytes {
         std::str::from_utf8(&error.body).unwrap_or(&error.message)
     };
     Bytes::from(serde_json::from_str::<Value>(text).ok().filter(Value::is_object).unwrap_or_else(|| json!({"error":{"message":text,"type":if error.status.is_server_error(){"server_error"}else{"invalid_request_error"}}})).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::codex_client;
+    use http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn responses_client_identity_accepts_trimmed_official_agents_and_custom_launches() {
+        for agent in [
+            " Codex Desktop/1.0 ",
+            " codex_cli_rs ",
+            " codex-tui/1.0 ",
+            " codex_exec/1.0 ",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("user-agent", HeaderValue::from_str(agent).unwrap());
+            assert!(codex_client(&headers), "{agent}");
+        }
+        for (name, value) in [
+            ("originator", " CODEX DESKTOP/1.0 "),
+            ("x-codex-window-id", " window "),
+            ("x-codex-turn-metadata", " {} "),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, HeaderValue::from_static(value));
+            assert!(codex_client(&headers), "{name}");
+        }
+    }
 }

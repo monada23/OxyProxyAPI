@@ -34,7 +34,7 @@ impl AntigravityProvider {
         let Some(store) = &self.local_kv else {
             return Ok(());
         };
-        let store = store.clone();
+        let store = store.local().map_err(storage)?.expect("local catalog KV");
         let key = self.catalog_key(credential);
         let bytes = serde_json::to_vec(&PersistedCatalog {
             credential_id: credential.id.clone(),
@@ -69,7 +69,7 @@ impl AntigravityProvider {
         let Some(store) = &self.local_kv else {
             return Ok(None);
         };
-        let store = store.clone();
+        let store = store.local().map_err(storage)?.expect("local catalog KV");
         let key = self.catalog_key(credential);
         let raw = tokio::task::spawn_blocking(move || store.get(&key))
             .await

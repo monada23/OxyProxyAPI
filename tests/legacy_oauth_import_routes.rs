@@ -134,8 +134,17 @@ async fn legacy_vertex_import_routes_persist_and_publish_credentials() {
         assert_eq!(credential.provider.as_ref(), "vertex");
         assert_eq!(credential.file_name.as_ref(), name);
         assert!(!credential.disabled);
-        for field in ["project_id", "email", "location", "label", "service_account"] {
-            assert_eq!(credential.metadata[field], persisted[field], "{route}: {field}");
+        for field in [
+            "project_id",
+            "email",
+            "location",
+            "label",
+            "service_account",
+        ] {
+            assert_eq!(
+                credential.metadata[field], persisted[field],
+                "{route}: {field}"
+            );
         }
     }
 
@@ -149,7 +158,10 @@ async fn legacy_vertex_import_routes_persist_and_publish_credentials() {
         assert_eq!(credential.metadata["project_id"], project);
         assert_eq!(credential.metadata["email"], email);
         assert_eq!(credential.metadata["location"], location);
-        assert_eq!(credential.metadata["service_account"]["private_key"], normalized_key);
+        assert_eq!(
+            credential.metadata["service_account"]["private_key"],
+            normalized_key
+        );
     }
     app.shutdown().await.unwrap();
 }

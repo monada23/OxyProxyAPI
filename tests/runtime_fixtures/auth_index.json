@@ -116,12 +116,11 @@
         },
         "auth_index": "",
         "id": "id",
-        "metadata": {
-          "connection_pool": {
-            "enabled": false,
-            "idle-conn-timeout": " 5m ",
-            "max-idle-conns-per-host": 0
-          }
+        "metadata": {},
+        "proxy_connection_pool": {
+          "enabled": false,
+          "idle-conn-timeout": " 5m ",
+          "max-idle-conns-per-host": 0
         },
         "provider": "codex"
       },
@@ -135,9 +134,8 @@
         },
         "auth_index": "",
         "id": "id",
-        "metadata": {
-          "connection_pool": {}
-        },
+        "metadata": {},
+        "proxy_connection_pool": {},
         "provider": "codex"
       },
       "expected": "f8283fa3c9ece54a"

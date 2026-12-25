@@ -11,18 +11,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::{PluginError, adapters::PluginAdapter, body_patch::apply_body_patch};
+use super::{
+    PluginError,
+    adapters::PluginAdapter,
+    body_patch::apply_body_patch,
+    translation::{decode_wire_response, deserialize_bytes},
+};
 use crate::core::{ExecutionError, ExecutionRequest, ExecutionResponse, RequestContext};
 
 mod stream;
+mod websocket;
 pub use stream::{
     STREAM_CHUNK_HEADER_INIT_INDEX, StreamChunkHistory, StreamChunkInterceptRequest,
     StreamChunkInterceptResponse, StreamInterception,
 };
+pub(crate) use websocket::WebsocketResponseObserver;
 
 #[derive(Clone, Debug)]
 pub struct AfterAuthCapture {
-    /// The candidate before executor preparation/translation; original_payload stays immutable.
+    /// The candidate after after-auth interception, before executor preparation/translation.
     pub request: ExecutionRequest,
     pub original_request: Bytes,
     pub original_request_replaced: bool,
@@ -72,22 +79,36 @@ pub enum CompletionOutcome {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
+#[serde(default, rename_all = "lowercase")]
 struct InterceptResponse {
-    #[serde(rename = "path", alias = "Path")]
     path: String,
-    headers: Option<BTreeMap<String, Vec<String>>>,
-    body: Option<String>,
-    #[serde(rename = "body_edits", alias = "BodyEdits")]
-    body_edits: Vec<Value>,
-    #[serde(rename = "edits", alias = "Edits")]
-    edits: Vec<Value>,
+    headers: Option<BTreeMap<String, Option<Vec<String>>>>,
+    #[serde(deserialize_with = "deserialize_bytes")]
+    body: Option<Bytes>,
+    #[serde(rename = "body_edits")]
+    body_edits: Option<Vec<Value>>,
+    edits: Option<Vec<Value>>,
+    #[serde(rename = "clearheaders")]
     clear_headers: Option<Vec<String>>,
     terminate: bool,
+    #[serde(rename = "terminatescope")]
     terminate_scope: String,
+    #[serde(rename = "statuscode")]
     status_code: i64,
-    response_headers: Option<BTreeMap<String, Vec<String>>>,
-    response_body: Option<String>,
+    #[serde(rename = "responseheaders")]
+    response_headers: Option<BTreeMap<String, Option<Vec<String>>>>,
+    #[serde(rename = "responsebody", deserialize_with = "deserialize_bytes")]
+    response_body: Option<Bytes>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "lowercase")]
+struct ResponseInterceptResponse {
+    headers: Option<BTreeMap<String, Option<Vec<String>>>>,
+    #[serde(deserialize_with = "deserialize_bytes")]
+    body: Option<Bytes>,
+    #[serde(rename = "clearheaders")]
+    clear_headers: Option<Vec<String>>,
 }
 
 impl RequestInterceptors {
@@ -195,6 +216,109 @@ impl RequestInterceptors {
         })
     }
 
+    fn response_interceptors(&self) -> impl Iterator<Item = &PluginAdapter> {
+        self.active.iter().map(Arc::as_ref).filter(|adapter| {
+            adapter.is_active()
+                && !self.skips(adapter.native.id())
+                && adapter.registration.capabilities["response_interceptor"] == true
+        })
+    }
+
+    pub(crate) fn has_response_interceptor(&self) -> bool {
+        self.response_interceptors().next().is_some()
+    }
+
+    pub(crate) async fn after_response(
+        &self,
+        mut response: ExecutionResponse,
+        capture: &AfterAuthCapture,
+        context: Arc<RequestContext>,
+        cancel: CancellationToken,
+        passthrough: bool,
+    ) -> Result<ExecutionResponse, axum::Error> {
+        let mut adapters = self.response_interceptors().peekable();
+        if adapters.peek().is_none() {
+            return Ok(response);
+        }
+        let mut body = axum::body::to_bytes(response.body, usize::MAX).await?;
+        let request = &capture.request;
+        let request_id = request
+            .metadata
+            .get("request_id")
+            .and_then(Value::as_str)
+            .map_or_else(|| context.request_id.to_string(), str::to_owned);
+        let request_headers = wire_headers(&request.headers);
+        let original_request = wire_bytes(&capture.original_request);
+        let request_body = wire_bytes(&request.payload);
+        let mut headers = response.headers.clone();
+        for adapter in adapters {
+            let input = json!({
+                "Kind": if request.operation.as_ref() == "count_tokens" { "count_tokens" } else { "execution" },
+                "RequestID": request_id,
+                "SourceFormat": request.response_format,
+                "Model": request.model,
+                "RequestedModel": context.requested_model,
+                "Stream": false,
+                "RequestHeaders": request_headers,
+                "ResponseHeaders": wire_headers(&headers),
+                "OriginalRequest": original_request,
+                "RequestBody": request_body,
+                "Body": wire_bytes(&body),
+                "StatusCode": response.status.as_u16(),
+                "Metadata": if request.metadata.is_empty() { None } else { Some(&request.metadata) },
+            });
+            let value = match adapter
+                .invoke_with_context(
+                    cancel.clone(),
+                    "response.intercept_after",
+                    input,
+                    context.clone(),
+                )
+                .await
+            {
+                Ok(value) => value,
+                Err(error) => {
+                    adapter.report_failure(&error);
+                    continue;
+                }
+            };
+            let result: ResponseInterceptResponse = match decode_wire_response(value) {
+                Ok(result) => result,
+                Err(error) => {
+                    tracing::warn!(plugin = adapter.native.id(), %error, "invalid response interceptor response");
+                    continue;
+                }
+            };
+            let (updates, clear) = match decode_header_updates(result.headers, result.clear_headers)
+            {
+                Ok(updates) => updates,
+                Err(error) => {
+                    tracing::warn!(plugin = adapter.native.id(), %error, "invalid response interceptor headers");
+                    continue;
+                }
+            };
+            if let Some(replacement) = result.body {
+                body = replacement;
+            }
+            for name in clear {
+                headers.remove(name);
+            }
+            for name in updates.keys() {
+                headers.remove(name);
+                for value in updates.get_all(name) {
+                    headers.append(name, value.clone());
+                }
+            }
+        }
+        response.headers = crate::http::common::downstream_headers_after_interceptors(
+            &response.headers,
+            &headers,
+            passthrough,
+        );
+        response.body = Body::from(body);
+        Ok(response)
+    }
+
     async fn intercept(
         &self,
         request: &mut ExecutionRequest,
@@ -233,6 +357,9 @@ impl RequestInterceptors {
                         Ok(patch) => match apply_edits(request.payload.clone(), patch) {
                             Ok((body, modified)) => {
                                 replaced |= modified;
+                                if modified && !before {
+                                    request.original_payload = body.clone();
+                                }
                                 request.payload = body;
                             }
                             Err(error) => {
@@ -248,13 +375,7 @@ impl RequestInterceptors {
             } else if !has_interceptor {
                 continue;
             }
-            let mut headers = BTreeMap::<String, Vec<String>>::new();
-            for (name, value) in &request.headers {
-                headers
-                    .entry(name.as_str().to_owned())
-                    .or_default()
-                    .push(String::from_utf8_lossy(value.as_bytes()).into_owned());
-            }
+            let headers = crate::logging::header_values(&request.headers);
             let request_id = request
                 .metadata
                 .get("request_id")
@@ -265,11 +386,12 @@ impl RequestInterceptors {
             let caller_scope = metadata
                 .get("caller_scope")
                 .and_then(Value::as_str)
-                .unwrap_or("");
+                .unwrap_or("")
+                .trim();
             let input = json!({"RequestID": request_id, "TraceID": context.trace_id, "SourceFormat": request.source_format,
                 "ToFormat": to_format, "Model": request.model, "RequestedModel": context.requested_model,
-                "Stream": request.stream, "Headers": headers, "Body": if omit || request.payload.is_empty() { Value::Null } else { Value::String(STANDARD.encode(&request.payload)) },
-                "CallerScope": caller_scope, "Metadata": metadata});
+                "Stream": request.stream, "Headers": (!headers.is_empty()).then_some(&headers), "Body": if omit || request.payload.is_empty() { Value::Null } else { Value::String(STANDARD.encode(&request.payload)) },
+                "CallerScope": caller_scope, "Metadata": (!metadata.is_empty()).then_some(&metadata)});
             let method = if before {
                 "request.intercept_before"
             } else {
@@ -285,7 +407,7 @@ impl RequestInterceptors {
                     continue;
                 }
             };
-            let result = match serde_json::from_value::<InterceptResponse>(value) {
+            let result = match decode_wire_response::<InterceptResponse>(value) {
                 Ok(result) => result,
                 Err(error) => {
                     tracing::warn!(plugin = adapter.native.id(), %error, "invalid request interceptor response");
@@ -310,6 +432,9 @@ impl RequestInterceptors {
             }
             if let Some(body) = update.body {
                 replaced = true;
+                if !before {
+                    request.original_payload = body.clone();
+                }
                 request.payload = body;
             }
             if !update.path.is_empty() {
@@ -382,39 +507,15 @@ fn decode_response(
     body: Bytes,
     before: bool,
 ) -> Result<RequestUpdate, PluginError> {
-    let mut cleared = result.clear_headers.unwrap_or_default();
-    if let Some(headers) = &result.headers {
-        for (name, values) in headers {
-            if values.is_empty() {
-                cleared.push(name.clone());
-            }
-        }
-    }
-    let headers = decode_headers(result.headers)?;
-    let clear_headers = cleared
-        .iter()
-        .map(|name| {
-            HeaderName::from_bytes(name.as_bytes())
-                .map_err(|error| PluginError::Call(error.to_string()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let replacement = result
-        .body
-        .filter(|body| !body.is_empty())
-        .map(|body| {
-            STANDARD
-                .decode(body)
-                .map(Bytes::from)
-                .map_err(|error| PluginError::Call(error.to_string()))
-        })
-        .transpose()?;
-    let replacement = if replacement.as_ref().is_some_and(|body| !body.is_empty()) {
-        replacement
+    let (headers, clear_headers) = decode_header_updates(result.headers, result.clear_headers)?;
+    let replacement = if result.body.is_some() {
+        result.body
     } else {
-        let edits = if result.body_edits.is_empty() {
-            result.edits
+        let body_edits = result.body_edits.unwrap_or_default();
+        let edits = if body_edits.is_empty() {
+            result.edits.unwrap_or_default()
         } else {
-            result.body_edits
+            body_edits
         };
         if edits.is_empty() || body.is_empty() {
             None
@@ -436,16 +537,7 @@ fn decode_response(
             .filter(|status| (100..=599).contains(status))
             .and_then(|status| StatusCode::from_u16(status).ok())
             .unwrap_or(StatusCode::FORBIDDEN);
-        let response_body = result
-            .response_body
-            .filter(|body| !body.is_empty())
-            .map(|body| {
-                STANDARD
-                    .decode(body)
-                    .map_err(|error| PluginError::Call(error.to_string()))
-            })
-            .transpose()?
-            .unwrap_or_default();
+        let response_body = result.response_body.unwrap_or_default();
         Some(InterceptTermination {
             credential_scoped: !before
                 && result
@@ -472,18 +564,38 @@ fn decode_response(
     })
 }
 
+fn decode_header_updates(
+    headers: Option<BTreeMap<String, Option<Vec<String>>>>,
+    clear: Option<Vec<String>>,
+) -> Result<(HeaderMap, Vec<HeaderName>), PluginError> {
+    let mut cleared = clear.unwrap_or_default();
+    if let Some(headers) = &headers {
+        cleared.extend(
+            headers
+                .iter()
+                .filter(|(_, values)| values.as_ref().is_none_or(Vec::is_empty))
+                .map(|(name, _)| name.clone()),
+        );
+    }
+    let headers = decode_headers(headers)?;
+    let cleared = cleared
+        .iter()
+        .map(|name| {
+            HeaderName::from_bytes(name.as_bytes())
+                .map_err(|error| PluginError::Call(error.to_string()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((headers, cleared))
+}
+
 fn decode_headers(
-    headers: Option<BTreeMap<String, Vec<String>>>,
+    headers: Option<BTreeMap<String, Option<Vec<String>>>>,
 ) -> Result<HeaderMap, PluginError> {
     let mut result = HeaderMap::new();
     for (name, values) in headers.unwrap_or_default() {
         let name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|error| PluginError::Call(error.to_string()))?;
-        // Empty values still remove an existing header, as Go http.Header does.
-        if values.is_empty() {
-            continue;
-        }
-        for value in values {
+        for value in values.unwrap_or_default() {
             result.append(
                 name.clone(),
                 HeaderValue::from_str(&value)
@@ -492,6 +604,18 @@ fn decode_headers(
         }
     }
     Ok(result)
+}
+
+fn wire_bytes(bytes: &[u8]) -> Value {
+    if bytes.is_empty() {
+        Value::Null
+    } else {
+        Value::String(STANDARD.encode(bytes))
+    }
+}
+
+fn wire_headers(headers: &HeaderMap) -> Option<BTreeMap<String, Vec<String>>> {
+    (!headers.is_empty()).then(|| crate::logging::header_values(headers))
 }
 
 #[derive(Deserialize)]
@@ -532,8 +656,39 @@ fn apply_edits(body: Bytes, patch: Value) -> Result<(Bytes, bool), PluginError> 
 mod tests {
     use super::*;
     #[test]
+    fn response_decoder_accepts_go_bytes_and_rejects_invalid_edits_atomically() {
+        for value in [
+            json!({"bOdY":[111,107],"hEaDeRs":{"X-Test":null},"cLeArHeAdErS":["X-Remove"]}),
+            json!({"Body":"b2t=\r\n","Headers":{"X-Test":[]},"ClearHeaders":["X-Remove"]}),
+        ] {
+            let reply: ResponseInterceptResponse = decode_wire_response(value).unwrap();
+            assert_eq!(reply.body.unwrap(), "ok");
+            let (headers, cleared) =
+                decode_header_updates(reply.headers, reply.clear_headers).unwrap();
+            assert!(headers.is_empty());
+            assert!(cleared.iter().any(|name| name == "x-test"));
+            assert!(cleared.iter().any(|name| name == "x-remove"));
+        }
+        assert!(
+            decode_wire_response::<ResponseInterceptResponse>(json!({
+                "Headers":{"X-Test":["changed"]},"Body":"invalid-base64!"
+            }))
+            .is_err()
+        );
+        assert!(
+            decode_wire_response::<ResponseInterceptResponse>(json!({
+                "Headers":{"X-Test":[1]},"Body":"b2s="
+            }))
+            .is_err()
+        );
+        let empty: ResponseInterceptResponse = decode_wire_response(Value::Null).unwrap();
+        assert!(empty.body.is_none());
+        assert!(empty.headers.is_none());
+    }
+
+    #[test]
     fn termination_scope_and_edit_failure_are_independent() {
-        let response: InterceptResponse = serde_json::from_value(json!({"path":" /custom ", "Headers":{"X-Test":["a","b"]}, "Body":"", "body_edits":[{"start":9,"end":10}], "Terminate":true,"TerminateScope":"credential","StatusCode":0})).unwrap();
+        let response: InterceptResponse = decode_wire_response(json!({"path":" /custom ", "Headers":{"X-Test":["a","b"]}, "Body":"", "body_edits":[{"start":9,"end":10}], "Terminate":true,"TerminateScope":"credential","StatusCode":0})).unwrap();
         let update = decode_response(response, Bytes::from_static(b"{}"), false).unwrap();
         assert!(update.body.is_none());
         assert_eq!(update.path, "/custom");
@@ -541,7 +696,7 @@ mod tests {
         let termination = update.termination.unwrap();
         assert!(termination.credential_scoped);
         assert_eq!(termination.response.status, StatusCode::FORBIDDEN);
-        let response: InterceptResponse = serde_json::from_value(
+        let response: InterceptResponse = decode_wire_response(
             json!({"Terminate":true,"TerminateScope":"credential","StatusCode":401}),
         )
         .unwrap();

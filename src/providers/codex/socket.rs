@@ -4,11 +4,12 @@ use futures_util::stream::SplitSink;
 struct Write {
     message: Message,
     prepared: Option<PreparedExecution>,
-    ack: oneshot::Sender<Result<(), String>>,
+    ack: oneshot::Sender<Result<(), ExecutionError>>,
 }
 pub(super) struct SocketEvent {
     pub(super) message: Message,
     pub(super) raw_payload: Option<Bytes>,
+    pub(super) prepared: Option<Arc<PreparedExecution>>,
 }
 
 pub(super) struct Socket {
@@ -22,37 +23,42 @@ impl Drop for Socket {
     }
 }
 impl Socket {
-    pub(super) async fn send(&mut self, message: Message) -> Result<(), String> {
+    pub(super) fn is_closed(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+    pub(super) async fn send(&mut self, message: Message) -> Result<(), ExecutionError> {
         self.write(message, None).await
     }
     pub(super) async fn send_turn(
         &mut self,
         message: Message,
         prepared: PreparedExecution,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         self.write(message, Some(prepared)).await
     }
     async fn write(
         &mut self,
         message: Message,
         prepared: Option<PreparedExecution>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ExecutionError> {
         let (ack, result) = oneshot::channel();
-        tokio::select! { _ = self.cancel.cancelled()=>return Err("upstream websocket closed".into()), sent=self.writes.send(Write { message, prepared, ack })=>sent.map_err(|_|"upstream websocket closed".to_owned())? };
-        tokio::select! { _ = self.cancel.cancelled()=>Err("upstream websocket closed".into()), result=result=>result.map_err(|_|"upstream websocket closed".to_owned())? }
+        tokio::select! { _ = self.cancel.cancelled()=>return Err(super::super::streaming::truncation()), sent=self.writes.send(Write { message, prepared, ack })=>sent.map_err(|_|super::super::streaming::truncation())? };
+        tokio::select! { _ = self.cancel.cancelled()=>Err(super::super::streaming::truncation()), result=result=>result.map_err(|_|super::super::streaming::truncation())? }
     }
     pub(super) async fn next(&mut self) -> Option<Result<SocketEvent, std::io::Error>> {
         self.events.recv().await
     }
 }
 struct TrackedTurn {
-    prepared: PreparedExecution,
+    prepared: Arc<PreparedExecution>,
     request: Value,
     parent: Option<String>,
     items: OutputItems,
     task: Option<crate::core::execution::ExecutionTask>,
     input: Option<WebsocketInput>,
     emitted: bool,
+    bootstrap: super::super::streaming::Bootstrap,
+    receipt: Option<super::super::session_instructions::Receipt>,
 }
 impl TrackedTurn {
     fn new(
@@ -62,11 +68,18 @@ impl TrackedTurn {
         let request = serde_json::from_slice(&prepared.translated_payload).unwrap_or(Value::Null);
         let wire: Value = serde_json::from_slice(&prepared.request.body).unwrap_or(Value::Null);
         let parent = wire["previous_response_id"].as_str().map(str::to_owned);
+        let bootstrap = super::super::streaming::Bootstrap::new(&prepared);
+        // Retained turns have no handshake. Never inherit connection or arbitrary error-frame headers.
+        if let Some(observation) = &prepared.observation {
+            observation.observe_response_headers_if_missing(&HeaderMap::new());
+        }
         Self {
-            prepared,
+            prepared: Arc::new(prepared),
             request,
             parent,
             items: OutputItems::default(),
+            bootstrap,
+            receipt: None,
             task,
             input: None,
             emitted: false,
@@ -90,6 +103,8 @@ impl TrackedTurn {
 }
 #[derive(Default)]
 struct DuplexState {
+    observer: Option<Arc<PreparedExecution>>,
+    duplex: bool,
     pending: VecDeque<TrackedTurn>,
     submitted: VecDeque<TrackedTurn>,
     accepted: VecDeque<(String, TrackedTurn)>,
@@ -98,13 +113,15 @@ struct DuplexState {
     latest: String,
     automatic: std::collections::HashSet<String>,
     waiting_parent: Option<String>,
+    socket_id: u64,
+    instruction_chain: Arc<super::super::session_instructions::Chain>,
 }
 impl DuplexState {
     fn parent(&self, id: &str) -> Option<PreparedExecution> {
         let id = if id.is_empty() { &self.latest } else { id };
         self.active
             .get(id)
-            .map(|turn| turn.prepared.clone())
+            .map(|turn| turn.prepared.as_ref().clone())
             .or_else(|| {
                 self.settings
                     .iter()
@@ -118,6 +135,28 @@ impl DuplexState {
             && self.active.is_empty()
             && self.automatic.is_empty()
             && (self.accepted.is_empty() || self.waiting_parent.is_some())
+    }
+    fn track(
+        &mut self,
+        prepared: PreparedExecution,
+        task: Option<crate::core::execution::ExecutionTask>,
+        wire: &mut Value,
+    ) -> Result<TrackedTurn, ExecutionError> {
+        let receipt = if let Some(crate::providers::PreparedState::Codex(frozen)) = &prepared.state
+        {
+            Some(
+                self.instruction_chain
+                    .sent(self.socket_id, &frozen.instruction_turn, wire)?,
+            )
+        } else {
+            None
+        };
+        let mut turn = TrackedTurn::new(prepared, task);
+        if !self.duplex || self.observer.is_none() {
+            self.observer = Some(turn.prepared.clone());
+        }
+        turn.receipt = receipt;
+        Ok(turn)
     }
 }
 async fn send_control(
@@ -156,6 +195,10 @@ async fn send_control(
                 return Err(request_error(StatusCode::BAD_REQUEST,"response.create must continue the response waiting for required input"));
             }
             let parent = state_guard.parent(parent_id).ok_or_else(||request_error(StatusCode::CONFLICT,"upstream websocket replay requires full context"))?;
+            if let Some(crate::providers::PreparedState::Codex(frozen)) = &parent.state
+                && let Some(request) = &control.request
+                && !frozen.instruction_turn.allows_control(request, &supplied)
+            { return Err(request_error(StatusCode::BAD_REQUEST, "websocket session instruction scope changed")); }
             let mut payload = control.payload;
             if kind == "response.append" && parent_id.is_empty() {
                 let mut value = value.clone(); value["previous_response_id"] = json!(state_guard.latest);
@@ -164,9 +207,10 @@ async fn send_control(
             drop(state_guard);
             let input = control.request.map(|request| WebsocketInput::new(request, supplied.clone()));
             let (prepared, task) = runtime.prepare_turn(payload, supplied, &parent, kind == "response.steer", cancel.clone()).await?;
-            let bytes = prepared.request.body.clone();
+            let mut wire: Value = serde_json::from_slice(&prepared.request.body).map_err(|error|request_error(StatusCode::BAD_REQUEST,error.to_string()))?;
             let mut state = state.lock().await;
-            let mut turn = TrackedTurn::new(prepared, Some(task));
+            let mut turn = state.track(prepared, Some(task), &mut wire)?;
+            let bytes = Bytes::from(wire.to_string());
             turn.input = input;
             if kind == "response.steer" { state.submitted.push_back(turn); } else { state.pending.push_back(turn); }
             bytes
@@ -187,20 +231,25 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
         .controls
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(controls);
-    let state = Arc::new(AsyncMutex::new(DuplexState::default()));
-    let changed = Arc::new(tokio::sync::Notify::new());
     let runtime = session
         .runtime
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
+    static NEXT_SOCKET_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let state = Arc::new(AsyncMutex::new(DuplexState {
+        socket_id: NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed),
+        instruction_chain: session.instruction_chain.clone(),
+        duplex: runtime.as_ref().is_some_and(|runtime| runtime.duplex),
+        ..DuplexState::default()
+    }));
+    let changed = Arc::new(tokio::sync::Notify::new());
     let shutdown = runtime
         .as_ref()
         .map(|runtime| runtime.shutdown())
         .unwrap_or_default();
     let operation_cancel = runtime
         .as_ref()
-        .filter(|runtime| runtime.duplex)
         .map(|runtime| runtime.cancel.clone())
         .unwrap_or_default();
     let retirement = runtime
@@ -213,7 +262,10 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
     let writer_shutdown = shutdown.clone();
     let writer_operation = operation_cancel.clone();
     let writer_changed = changed.clone();
-    let writer_cutover = runtime.as_ref().map(|runtime| runtime.cutover.clone()).unwrap_or_default();
+    let writer_cutover = runtime
+        .as_ref()
+        .map(|runtime| runtime.cutover.clone())
+        .unwrap_or_default();
     let writer_events = events.clone();
     let writer_runtime = runtime.clone();
     let (writer_done, writer_join) = oneshot::channel();
@@ -221,7 +273,9 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
         let _guard = writer_cancel.clone().drop_guard();
         let mut queued = VecDeque::<Control>::new();
         loop {
-            if writer_cutover.is_cancelled() { break; }
+            if writer_cutover.is_cancelled() {
+                break;
+            }
             enum Outgoing {
                 Write(Option<Write>),
                 Control(Option<Control>),
@@ -233,6 +287,7 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
             };
             match next {
                 Outgoing::Write(Some(write)) => {
+                    let mut message = write.message;
                     if let Some(prepared) = write.prepared {
                         let mut task = None;
                         if let Some(crate::providers::PreparedState::Codex(prepared_state)) =
@@ -240,7 +295,7 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                         {
                             if let Some(runtime) = &prepared_state.session_runtime {
                                 if let Err(error) = runtime.authorize(&runtime.context()).await {
-                                    let _ = write.ack.send(Err(error.to_string()));
+                                    let _ = write.ack.send(Err(error));
                                     continue;
                                 }
                                 if runtime.duplex {
@@ -248,16 +303,24 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                                 }
                             }
                         }
-                        if let Some(observation) = &prepared.observation {
-                            observation.mark_accepted();
+                        let mut wire: Value =
+                            serde_json::from_slice(&message.into_data()).unwrap_or(Value::Null);
+                        let tracked = writer_state.lock().await.track(prepared, task, &mut wire);
+                        match tracked {
+                            Ok(turn) => {
+                                if let Some(observation) = &turn.prepared.observation {
+                                    observation.mark_accepted();
+                                }
+                                writer_state.lock().await.pending.push_back(turn);
+                            }
+                            Err(error) => {
+                                let _ = write.ack.send(Err(error));
+                                continue;
+                            }
                         }
-                        writer_state
-                            .lock()
-                            .await
-                            .pending
-                            .push_back(TrackedTurn::new(prepared, task));
+                        message = Message::text(wire.to_string());
                     }
-                    let result = tokio::select! { _ = writer_cancel.cancelled()=>Err("upstream websocket closed".into()), result=sink.send(write.message)=>result.map_err(|error|error.to_string()) };
+                    let result = tokio::select! { _ = writer_cancel.cancelled()=>Err(super::super::streaming::truncation()), result=sink.send(message)=>result.map_err(|error| { let mut failure = super::super::streaming::truncation(); failure.message = error.to_string().into(); failure }) };
                     let failed = result.is_err();
                     let _ = write.ack.send(result);
                     if failed {
@@ -339,10 +402,10 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                                 _ = writer_cancel.cancelled() => false,
                                 result = writer_events.send(Ok(SocketEvent {
                                     message: Message::text(body.to_string()),
+                                    prepared: None,
                                     raw_payload: None,
                                 })) => result.is_ok(),
-                            }
-                            {
+                            } {
                                 break;
                             }
                         }
@@ -377,7 +440,9 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
         while let Ok(control) = control_rx.try_recv() {
             let _ = control.ack.send(Ok(WebsocketInputDisposition::Forwarded));
             if let (Some(request), Some(context)) = (control.request, control.context) {
-                if let Some(runtime) = &writer_runtime { runtime.defer_handoff(vec![WebsocketInput::new(request, context)]); }
+                if let Some(runtime) = &writer_runtime {
+                    runtime.defer_handoff(vec![WebsocketInput::new(request, context)]);
+                }
             }
         }
         let _ =
@@ -391,9 +456,7 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
         tokio::spawn(writer);
     }
     if let Some(runtime) = &runtime {
-        if runtime.duplex {
-            runtime.reader_started();
-        }
+        runtime.reader_started();
     }
     let reader_cancel = cancel.clone();
     let reader_runtime = runtime.clone();
@@ -437,13 +500,34 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
             if message.to_text().is_err() {
                 continue;
             }
+            let text_frame = matches!(&message, Message::Text(_));
             let raw_payload = message.into_data();
-            let Ok(mut value) = serde_json::from_slice::<Value>(&raw_payload) else {
+            let value = serde_json::from_slice::<Value>(&raw_payload).ok();
+            let observer = state.lock().await.observer.clone();
+            if text_frame
+                && let Some(prepared) = observer
+                && let Some(observer) = prepared
+                    .observation
+                    .as_ref()
+                    .and_then(|o| o.websocket_observer())
+            {
+                observer
+                    .observe(
+                        &prepared.upstream_model,
+                        &prepared.source_format,
+                        &prepared.metadata,
+                        &raw_payload,
+                        value
+                            .as_ref()
+                            .and_then(|value| value["type"].as_str())
+                            .unwrap_or(""),
+                    )
+                    .await;
+            }
+            let Some(mut value) = value else {
                 continue;
             };
-            if value["type"] == "response.done" {
-                value["type"] = json!("response.completed");
-            }
+            super::super::streaming::normalize_event(&mut value);
             let kind = value["type"].as_str().unwrap_or("").to_owned();
             let id = value["response"]["id"]
                 .as_str()
@@ -452,6 +536,7 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                 .to_owned();
             let mut finished = None;
             let mut superseded = Vec::new();
+            let mut event_prepared = None;
             {
                 let mut state = state.lock().await;
                 if kind == "response.steer.accepted" {
@@ -506,11 +591,10 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                         });
                         index.and_then(|index| state.accepted.remove(index).map(|(_, turn)| turn))
                     };
-                    let Some(mut turn) = turn else {
+                    let Some(turn) = turn else {
                         failure = Some("automatic successor has no admitted operation".to_owned());
                         break;
                     };
-                    turn.emitted = true;
                     if automatic {
                         state.automatic.insert(id.clone());
                     }
@@ -536,7 +620,7 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                     state.latest.clone_from(&id);
                     state
                         .settings
-                        .push_back((id.clone(), turn.prepared.clone()));
+                        .push_back((id.clone(), turn.prepared.as_ref().clone()));
                     if state.settings.len() > 16 {
                         state.settings.pop_front();
                     }
@@ -554,7 +638,23 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                     } else {
                         id.clone()
                     };
+                    if matches!(kind.as_str(), "codex.rate_limits" | "error")
+                        && let Some(observer) = state
+                            .active
+                            .get(&event_id)
+                            .or_else(|| state.pending.front())
+                            .and_then(|turn| turn.prepared.observation.as_ref())
+                    {
+                        let headers = super::super::quota::event_headers(&value);
+                        if !headers.is_empty() {
+                            observer.merge_response_headers(headers);
+                        }
+                    }
                     if let Some(turn) = state.active.get_mut(&event_id) {
+                        event_prepared = Some(turn.prepared.clone());
+                        if let Some(receipt) = &mut turn.receipt {
+                            receipt.observe(&value);
+                        }
                         if let Some(task) = &turn.task {
                             task.capture_websocket_event(&raw_payload);
                         }
@@ -563,6 +663,35 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                             &turn.request,
                             turn.prepared.observation.as_ref(),
                         );
+                        let error = super::super::streaming::rejection(
+                            &turn.prepared,
+                            &value,
+                            &HeaderMap::new(),
+                            &turn.items,
+                        );
+                        if turn.bootstrap.active && turn.bootstrap.over_budget(&raw_payload, true) {
+                            turn.bootstrap.active = false;
+                            turn.emitted = true;
+                        }
+                        if let Some(error) = &error {
+                            if let Err(error) = super::super::streaming::invalidate_replay(
+                                &turn.prepared,
+                                error,
+                                &reader_cancel,
+                            )
+                            .await
+                            {
+                                failure = Some(error.to_string());
+                                break;
+                            }
+                            if turn.items.empty_incomplete(&value) {
+                                value = json!({"type":"error","status":error.status.as_u16(),"error":{"message":error.message,"type":"server_error"}});
+                            }
+                        } else {
+                            turn.bootstrap
+                                .hold(Some(&value), &raw_payload, Vec::new(), true);
+                            turn.emitted |= !turn.bootstrap.active;
+                        }
                         if matches!(
                             kind.as_str(),
                             "response.completed"
@@ -576,6 +705,16 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                                 }
                             }
                             turn.items.fill_terminal_output(&mut value);
+                            if let Err(error) = super::super::streaming::record_replay(
+                                &turn.prepared,
+                                &value,
+                                &reader_cancel,
+                            )
+                            .await
+                            {
+                                failure = Some(error.to_string());
+                                break;
+                            }
                             finished = state.active.remove(&event_id).map(|turn| (turn, false));
                             state.automatic.remove(&event_id);
                             let mut control = session
@@ -592,15 +731,50 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                         "error" | "response.failed" | "response.completed" | "response.incomplete"
                     ) {
                         if let Some(mut turn) = state.pending.pop_front() {
+                            event_prepared = Some(turn.prepared.clone());
                             turn.items.observe(
                                 &value,
                                 &turn.request,
                                 turn.prepared.observation.as_ref(),
                             );
+                            if let Some(receipt) = &mut turn.receipt {
+                                receipt.observe(&value);
+                            }
+                            let error = super::super::streaming::rejection(
+                                &turn.prepared,
+                                &value,
+                                &HeaderMap::new(),
+                                &turn.items,
+                            );
+                            if let Some(error) = &error {
+                                if let Err(error) = super::super::streaming::invalidate_replay(
+                                    &turn.prepared,
+                                    error,
+                                    &reader_cancel,
+                                )
+                                .await
+                                {
+                                    failure = Some(error.to_string());
+                                    break;
+                                }
+                                if turn.items.empty_incomplete(&value) {
+                                    value = json!({"type":"error","status":error.status.as_u16(),"error":{"message":error.message,"type":"server_error"}});
+                                }
+                            }
                             if let Some(observation) = &turn.prepared.observation {
                                 observation.mark_accepted();
                             }
                             turn.items.fill_terminal_output(&mut value);
+                            if let Err(error) = super::super::streaming::record_replay(
+                                &turn.prepared,
+                                &value,
+                                &reader_cancel,
+                            )
+                            .await
+                            {
+                                failure = Some(error.to_string());
+                                break;
+                            }
                             finished = Some((turn, false));
                         }
                     }
@@ -616,14 +790,27 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
             }
             if let Some((mut turn, uncertain)) = finished {
                 if let (Some(runtime), Some(input), Some(mut error)) = (
-                    reader_runtime.as_ref(), turn.input.as_ref(), super::super::errors::terminal(&value),
-                ) && !turn.emitted && runtime.can_reject_turn(input, &error) && !uncertain {
+                    reader_runtime.as_ref(),
+                    turn.input.as_ref(),
+                    super::super::errors::terminal(
+                        &value,
+                        super::super::streaming::model_level_cooling(&turn.prepared),
+                    ),
+                ) && !turn.emitted
+                    && (!turn.bootstrap.active || turn.bootstrap.retry(&mut error))
+                    && runtime.can_reject_turn(input, &error)
+                    && !uncertain
+                {
                     runtime.cutover.cancel();
                     error.accepted = true;
                     error.replay = crate::core::ReplayDisposition::StructuredRejection;
-                    if let Some(observation) = &turn.prepared.observation { observation.mark_failed(); }
+                    if let Some(observation) = &turn.prepared.observation {
+                        observation.mark_failed();
+                    }
                     if let (Some(input), Some(task)) = (turn.input.take(), turn.task.take()) {
-                        if let Err(error) = runtime.reject_turn(input, task, error).await { failure = Some(error.to_string()); }
+                        if let Err(error) = runtime.reject_turn(input, task, error).await {
+                            failure = Some(error.to_string());
+                        }
                         break;
                     }
                 }
@@ -642,7 +829,9 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                 }
             }
             changed.notify_one();
-            if let Some(turn) = state.lock().await.pending.front_mut() { turn.emitted = true; }
+            if let Some(turn) = state.lock().await.pending.front_mut() {
+                turn.emitted |= !turn.bootstrap.active;
+            }
             let message = if kind.starts_with("response.steer.") {
                 let Ok(raw_text) = std::str::from_utf8(&raw_payload) else {
                     continue;
@@ -654,17 +843,21 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
             let event = SocketEvent {
                 message,
                 raw_payload: Some(raw_payload),
+                prepared: event_prepared,
             };
             if !tokio::select! {
                 _ = reader_cancel.cancelled() => false,
                 _ = operation_cancel.cancelled() => false,
                 _ = shutdown.cancelled() => false,
                 sent = events.send(Ok(event)) => sent.is_ok(),
-            }
-            {
+            } {
                 break;
             }
         }
+        let deliberate_cancel = reader_cancel.is_cancelled()
+            || operation_cancel.is_cancelled()
+            || shutdown.is_cancelled()
+            || session.cancel.is_cancelled();
         reader_cancel.cancel();
         let _ = writer_join.await;
         let mut state = state.lock().await;
@@ -677,7 +870,13 @@ pub(super) fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
         );
         remaining.extend(std::mem::take(&mut state.active).into_values());
         drop(state);
+        if !deliberate_cancel && !remaining.is_empty() {
+            failure.get_or_insert_with(|| super::super::streaming::truncation().to_string());
+        }
         for turn in remaining {
+            if !deliberate_cancel && let Some(observer) = &turn.prepared.observation {
+                observer.record_failure(Arc::new(super::super::streaming::truncation()));
+            }
             if let Err(error) = turn.finish(true, true).await {
                 failure.get_or_insert(error.to_string());
             }

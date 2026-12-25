@@ -1,4 +1,6 @@
-use super::{Coordinator, Executor, ProviderExecutor, ProviderId, ScopeSnapshot, alias_model};
+use super::{
+    Coordinator, Executor, ProviderExecutor, ProviderId, ScopeSnapshot, resolve_model_alias,
+};
 use crate::registry::ModelInfo;
 use std::sync::Arc;
 
@@ -24,7 +26,8 @@ impl Coordinator {
             }
             if let Some((_, models)) = self.registry.models_for_credential(&credential.id) {
                 for info in models.iter().filter(|info| info.id.as_ref() == model) {
-                    let upstream = alias_model(&config.value, &credential, model);
+                    let upstream =
+                        resolve_model_alias(&config.value, &credential, model).upstream_model;
                     let info = if upstream.as_ref() != model {
                         let mut info = (**info).clone();
                         info.metadata
@@ -98,7 +101,7 @@ impl Coordinator {
         }
         let config = self.config.read().unwrap_or_else(|e| e.into_inner());
         !serving.is_empty() && serving.into_iter().all(|credential| {
-            matches!(self.executor(&credential.provider, ""), Ok(Executor::Native(executor)) if matches!(executor.as_ref(), ProviderExecutor::Claude(_)) && crate::providers::claude::tool_search::supported(credential, &alias_model(&config.value, credential, model)))
+            matches!(self.executor(&credential.provider, ""), Ok(Executor::Native(executor)) if matches!(executor.as_ref(), ProviderExecutor::Claude(_)) && crate::providers::claude::tool_search::supported(credential, &resolve_model_alias(&config.value, credential, model).upstream_model))
         })
     }
 }

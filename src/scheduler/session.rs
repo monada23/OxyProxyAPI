@@ -26,6 +26,7 @@ pub struct SessionInfo {
     pub count_tokens: bool,
     pub keepalive: bool,
     pub(crate) explicit: bool,
+    pub(crate) authoritative_metadata: bool,
     pub(crate) turns: Vec<super::lcp::CanonicalTurn>,
     pub(crate) preferred_credential: Option<Arc<str>>,
 }
@@ -299,18 +300,18 @@ pub fn resolve_session(input: SessionInput<'_>) -> SessionInfo {
             .or(claude_agent)
             .filter(|s| *s != "main");
         let mut sid = format!("claude:{id}");
-        let mut pid = parent.filter(|p| *p != id).map(|p| format!("claude:{p}"));
-        if let Some(agent) = agent {
+        let pid = if let Some(agent) = agent {
             sid.push_str(&format!(":agent:{agent}"));
-            pid = Some(
-                if let Some(parent_agent) = parent_agent.filter(|p| *p != agent) {
-                    format!("claude:{id}:agent:{parent_agent}")
-                } else {
-                    pid.unwrap_or_else(|| format!("claude:{id}"))
-                },
-            );
+            let parent_id = parent_agent
+                .filter(|p| *p != agent)
+                .map(|parent_agent| format!("claude:{id}:agent:{parent_agent}"))
+                .or_else(|| parent.filter(|p| *p != id).map(|p| format!("claude:{p}")))
+                .unwrap_or_else(|| format!("claude:{id}"));
             info.agent_name = Arc::from(agent);
-        }
+            Some(parent_id)
+        } else {
+            parent.filter(|p| *p != id).map(|p| format!("claude:{p}"))
+        };
         if pid.is_some() && info.agent_name.as_ref() == "main" {
             info.agent_name = Arc::from("subagent");
         }
@@ -371,33 +372,32 @@ pub fn resolve_session(input: SessionInput<'_>) -> SessionInfo {
                 || candidate(&turn_meta, "subagent_kind") == Some("thread_spawn")
                 || sid.zip(tid).is_some_and(|(s, t)| s != t)
                 || parent_thread.is_some_and(|p| Some(p) != sid && Some(p) != tid);
-            let mut primary = id.to_owned();
-            let mut pid = None;
-            if let Some(fork) = fork {
-                primary = tid.or(sid).unwrap().to_owned();
+            let (primary, pid) = if let Some(fork) = fork {
+                let mut primary = tid.or(sid).unwrap().to_owned();
                 if primary == fork {
                     if let Some(sid) = sid.filter(|s| *s != fork) {
                         primary = sid.to_owned();
                     }
                 }
-                pid = Some(fork.to_owned());
                 info.is_fork = true;
+                (primary, Some(fork.to_owned()))
             } else if sub {
-                primary = tid.or(sid).unwrap().to_owned();
+                let mut primary = tid.or(sid).unwrap().to_owned();
                 if let Some(agent) = agent
                     && let Some(sid) = sid
                 {
                     primary = format!("{sid}:agent:{agent}");
                 }
-                pid = parent_thread
+                let pid = parent_thread
                     .or(sid)
                     .filter(|p| *p != primary)
                     .or(parent.filter(|p| *p != primary))
                     .map(str::to_owned);
                 info.is_subagent = true;
                 info.agent_name = Arc::from(agent.unwrap_or("subagent"));
+                (primary, pid)
             } else {
-                pid = parent_thread
+                let pid = parent_thread
                     .or(parent)
                     .filter(|p| *p != id)
                     .map(str::to_owned);
@@ -405,7 +405,8 @@ pub fn resolve_session(input: SessionInput<'_>) -> SessionInfo {
                 if info.is_subagent {
                     info.agent_name = Arc::from("subagent");
                 }
-            }
+                (id.to_owned(), pid)
+            };
             info.parent_session_id = pid.map(|p| bound_session_identity(&format!("codex:{p}")));
             selected = Some((format!("codex:{primary}"), "codex".into()));
         }
@@ -655,6 +656,7 @@ pub fn resolve_session(input: SessionInput<'_>) -> SessionInfo {
                 } else {
                     bound_session_identity(id)
                 });
+                info.authoritative_metadata = key != "derived_session_id";
                 break;
             }
         }

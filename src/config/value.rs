@@ -16,6 +16,10 @@ pub enum ConfigError {
     NotMapping,
     #[error("invalid configuration: {0}")]
     InvalidConfig(String),
+    #[error("{0}")]
+    InvalidRuntime(String),
+    #[error("read-only configuration field: {0}")]
+    ReadOnlyField(&'static str),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -35,6 +39,19 @@ impl Config {
             value,
             source_hash: hash(bytes),
         })
+    }
+
+    // A v0 setter mutates one field of the handler's current config before the watcher reloads.
+    pub(crate) fn with_saved_setting(&self, path: &str, value: Value, saved: &Config) -> Self {
+        let mut view = self.clone();
+        let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+        set_path(&mut view.value, &parts, value);
+        view.source_hash.clone_from(&saved.source_hash);
+        view
+    }
+
+    pub(super) fn set_source_hash(&mut self, bytes: &[u8]) {
+        self.source_hash = hash(bytes);
     }
     pub fn document_value(bytes: &[u8]) -> Result<Value, ConfigError> {
         super::stream::Stream::parse(bytes)?.first_value()
@@ -96,7 +113,7 @@ impl Config {
             }
             value
         });
-        let edited = if merge && let Some(update) = update.as_ref() {
+        let mut edited = if merge && let Some(update) = update.as_ref() {
             super::stream::patch_v8(projected, path, target.unwrap_or(&Value::Null), update)?
         } else {
             let path = if value.is_none() {
@@ -106,13 +123,96 @@ impl Config {
             };
             Self::edit_management(&projected, path, update.as_ref(), false)?
         };
+        let mut after = Self::document_value(&edited)?;
+        validate_read_only_revisions(&before, &after)?;
+        if value.is_some() && preserve_turn_secrets(&before, &mut after) {
+            let path = [
+                "oauth",
+                "providers",
+                "codex",
+                "live-media-relay",
+                "ice-servers",
+            ]
+            .map(str::to_owned);
+            edited =
+                Self::edit_management(&edited, &path, after.pointer(TURN_SERVERS_PATH), false)?;
+        }
         let bytes = Self::prepare_v8_management(&edited)?;
         super::stream::validate_v8_save(original, &bytes)?;
         Ok(bytes)
     }
 
+    // CPA's v0 handlers merge runtime defaults into the document, unlike v8 tree edits.
+    pub(crate) fn render_legacy_save(
+        &self,
+        bytes: Vec<u8>,
+        grouped: bool,
+    ) -> Result<Vec<u8>, ConfigError> {
+        let document = Self::document_value(&bytes)?;
+        let mut additions = Value::Object(Map::new());
+        for (legacy, current) in super::typed::paths("paths") {
+            if !matches!(
+                legacy,
+                "request-retry"
+                    | "disable-cooling"
+                    | "ws-auth"
+                    | "redis-usage-queue-retention-seconds"
+                    | "discovery.service-type"
+                    | "discovery.subtypes"
+            ) && !legacy.starts_with("credential-concurrency.")
+                && !legacy.starts_with("credential-in-flight.")
+            {
+                continue;
+            }
+            let path = if grouped { current } else { legacy };
+            let parts: Vec<_> = path.split('.').collect();
+            if get_path(&document, &parts).is_some() {
+                continue;
+            }
+            let Some(value) = self.get(legacy) else {
+                continue;
+            };
+            if value.is_null()
+                || value == false && legacy != "disable-cooling"
+                || value.as_i64() == Some(0) && legacy != "request-retry"
+            {
+                continue;
+            }
+            let value = if let Some(field) = legacy.strip_prefix("credential-concurrency.")
+                && super::typed::SOURCE["schema"]["fields"]["credential-concurrency"]["fields"]
+                    [field]["kind"]
+                    == "duration"
+                && let Some(ns) = value.as_i64()
+            {
+                Value::from(crate::runtime::cli::format_duration(ns))
+            } else {
+                value.clone()
+            };
+            set_path(&mut additions, &parts, value);
+        }
+        if additions.as_object().is_some_and(Map::is_empty) && grouped {
+            return Ok(bytes);
+        }
+        let bytes = super::stream::patch_v8(bytes, &[], &document, &additions)?;
+        super::stream::block_collections(bytes)
+    }
+
     pub fn prepare_v8_management(bytes: &[u8]) -> Result<Vec<u8>, ConfigError> {
         super::stream::prepare_v8_management(bytes)
+    }
+
+    /// YAML replaces the stream, without JSON's omitted TURN-secret restoration.
+    pub fn replace_v8_management(
+        original: &[u8],
+        replacement: &[u8],
+    ) -> Result<Vec<u8>, ConfigError> {
+        let projected = Self::project_v8_layout(original, &[])?;
+        let mut replacement_value = Self::document_value(replacement)?;
+        normalize_layout_aliases(&mut replacement_value);
+        validate_read_only_revisions(&Self::document_value(&projected)?, &replacement_value)?;
+        let bytes = Self::prepare_v8_management(replacement)?;
+        super::stream::validate_v8_save(original, &bytes)?;
+        Ok(bytes)
     }
 
     /// Allocate or canonicalize the identity for a committed v8 management snapshot only.
@@ -178,6 +278,67 @@ impl Config {
     pub fn source_hash(&self) -> &str {
         &self.source_hash
     }
+}
+
+const TURN_SERVERS_PATH: &str = "/oauth/providers/codex/live-media-relay/ice-servers";
+
+fn validate_read_only_revisions(before: &Value, after: &Value) -> Result<(), ConfigError> {
+    for (field, path) in [
+        (
+            "credentials/concurrency/lifecycle-config-revision",
+            "/credentials/concurrency/lifecycle-config-revision",
+        ),
+        (
+            "credentials/concurrency/observation-barrier-revision",
+            "/credentials/concurrency/observation-barrier-revision",
+        ),
+        ("plugins/auth-revision", "/plugins/auth-revision"),
+    ] {
+        if before.pointer(path).unwrap_or(&Value::Null)
+            != after.pointer(path).unwrap_or(&Value::Null)
+        {
+            return Err(ConfigError::ReadOnlyField(field));
+        }
+    }
+    Ok(())
+}
+
+fn preserve_turn_secrets(before: &Value, after: &mut Value) -> bool {
+    let Some(previous) = before.pointer(TURN_SERVERS_PATH).and_then(Value::as_array) else {
+        return false;
+    };
+    let Some(next) = after
+        .pointer_mut(TURN_SERVERS_PATH)
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let mut matched = vec![false; previous.len()];
+    let mut changed = false;
+    for server in next {
+        let Some(urls) = server
+            .get("urls")
+            .and_then(Value::as_array)
+            .filter(|urls| urls.iter().all(Value::is_string))
+        else {
+            continue;
+        };
+        let Some((index, old)) = previous.iter().enumerate().find(|(index, old)| {
+            !matched[*index] && old.get("urls").and_then(Value::as_array) == Some(urls)
+        }) else {
+            continue;
+        };
+        matched[index] = true;
+        for name in ["username", "credential"] {
+            if server.get(name).is_none()
+                && let Some(secret) = old.get(name)
+            {
+                server[name] = secret.clone();
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 pub(super) fn decode_yaml(bytes: &[u8]) -> Result<String, ConfigError> {
@@ -251,7 +412,7 @@ fn move_v8_path(root: &mut Value, legacy: &str, v8: &str) {
     }
 }
 
-pub(super) fn runtime_value(root: Value) -> Result<Value, ConfigError> {
+fn runtime_value(root: Value) -> Result<Value, ConfigError> {
     let mut root = startup_value(root)?;
     validate_runtime(&mut root)?;
     super::validation::resolve_plugins(&mut root)?;
@@ -632,6 +793,20 @@ fn expand_groups(groups: &Value, provider: &str) -> Result<Value, ConfigError> {
                 "api-keys.{provider}[{group_index}].keys must be a list"
             ))
         })?;
+        for (key_index, key) in keys.iter().enumerate() {
+            if let Some(weight) = key.get("weight") {
+                let weight = weight.as_i64().ok_or_else(|| {
+                    ConfigError::InvalidConfig(format!(
+                        "api-keys.{provider}.keys[{key_index}].weight: weight must be an integer"
+                    ))
+                })?;
+                if weight > 1_000_000 {
+                    return Err(ConfigError::InvalidConfig(format!(
+                        "api-keys.{provider}.keys[{key_index}].weight: weight must not exceed 1000000"
+                    )));
+                }
+            }
+        }
         if provider == "openai-compatibility" {
             let mut item = group.clone();
             item.remove("keys");
@@ -786,6 +961,16 @@ opaque: retained
             config.get("gemini-api-key").unwrap()[0]["connection-pool"]["max-idle"],
             3
         );
+    }
+
+    #[test]
+    fn management_config_keeps_values_until_runtime_parse_applies_defaults() {
+        let initial = Config::parse_yaml(b"max-retry-credentials: 3\n").unwrap();
+        let saved = Config::parse_yaml(b"max-retry-credentials: -2\n").unwrap();
+        let view = initial.with_saved_setting("/max-retry-credentials", Value::from(-2), &saved);
+        assert_eq!(view.get("max-retry-credentials"), Some(&Value::from(-2)));
+        assert_eq!(view.source_hash(), saved.source_hash());
+        assert_eq!(saved.get("max-retry-credentials"), Some(&Value::from(0)));
     }
 
     #[test]

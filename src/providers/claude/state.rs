@@ -2,7 +2,7 @@ use super::failure;
 use crate::{
     core::ExecutionError,
     home::HomeClient,
-    runtime::kv::{BoltStore, SetOptions},
+    runtime::kv::{BoltStore, KvStoreHandle, SetOptions},
 };
 use bytes::Bytes;
 use serde_json::{Value, json};
@@ -13,12 +13,14 @@ use tokio_util::sync::CancellationToken;
 pub enum ClaudeState {
     Local(Arc<BoltStore>),
     Home(Arc<HomeClient>),
+    Managed(KvStoreHandle),
 }
 impl std::fmt::Debug for ClaudeState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Local(_) => "ClaudeState::Local",
             Self::Home(_) => "ClaudeState::Home",
+            Self::Managed(_) => "ClaudeState::Managed",
         })
     }
 }
@@ -29,14 +31,22 @@ fn storage(error: impl std::fmt::Display) -> ExecutionError {
     )
 }
 impl ClaudeState {
+    fn local(&self) -> Result<Option<Arc<BoltStore>>, ExecutionError> {
+        match self {
+            Self::Local(store) => Ok(Some(store.clone())),
+            Self::Managed(handle) => handle.current().map(Some).map_err(storage),
+            Self::Home(_) => Ok(None),
+        }
+    }
+
     pub async fn get(
         &self,
         key: &str,
         cancel: &CancellationToken,
     ) -> Result<Option<Bytes>, ExecutionError> {
         match self {
-            Self::Local(store) => {
-                let store = store.clone();
+            Self::Local(_) | Self::Managed(_) => {
+                let store = self.local()?.expect("local Claude state");
                 let key = key.to_owned();
                 tokio::task::spawn_blocking(move || {
                     store.get(&key).map(|value| value.map(Bytes::from))
@@ -62,8 +72,8 @@ impl ClaudeState {
             ..Default::default()
         };
         match self {
-            Self::Local(store) => {
-                let store = store.clone();
+            Self::Local(_) | Self::Managed(_) => {
+                let store = self.local()?.expect("local Claude state");
                 let key = key.to_owned();
                 tokio::task::spawn_blocking(move || store.set(&key, &value, options))
                     .await
@@ -85,8 +95,8 @@ impl ClaudeState {
         cancel: &CancellationToken,
     ) -> Result<bool, ExecutionError> {
         match self {
-            Self::Local(store) => {
-                let store = store.clone();
+            Self::Local(_) | Self::Managed(_) => {
+                let store = self.local()?.expect("local Claude state");
                 let key = key.to_owned();
                 tokio::task::spawn_blocking(move || {
                     store.compare_and_swap(&key, expected.as_deref(), &value, ttl)
@@ -108,8 +118,8 @@ impl ClaudeState {
         cancel: &CancellationToken,
     ) -> Result<bool, ExecutionError> {
         match self {
-            Self::Local(store) => {
-                let store = store.clone();
+            Self::Local(_) | Self::Managed(_) => {
+                let store = self.local()?.expect("local Claude state");
                 let key = key.to_owned();
                 tokio::task::spawn_blocking(move || store.expire(&key, Some(ttl)))
                     .await
@@ -172,6 +182,7 @@ impl ClaudeState {
             betas: betas.into(),
             policy: policy.into(),
             body_betas: body_betas.into(),
+            aliases: None,
         };
         if let Some(previous) = body
             .pointer("/thread/previous_message_id")
@@ -184,6 +195,15 @@ impl ClaudeState {
             let (previous_policy, rest) = raw.split_once('\n').ok_or_else(thread_conflict)?;
             let (previous_body, previous_betas) =
                 rest.split_once('\n').ok_or_else(thread_conflict)?;
+            let (previous_betas, aliases) = previous_betas
+                .split_once('\n')
+                .map_or((previous_betas, None), |(betas, aliases)| {
+                    (betas, Some(aliases))
+                });
+            profile.aliases = aliases
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| thread_conflict())?;
             if previous_betas.contains(['\r', '\n'])
                 || previous_body.contains(['\r', '\n'])
                 || (previous_policy != policy && previous_betas != betas)
@@ -233,10 +253,14 @@ impl ClaudeState {
         cancel: &CancellationToken,
     ) -> Result<(), ExecutionError> {
         if !id.is_empty() {
-            let raw = format!(
+            let mut raw = format!(
                 "{}\n{}\n{}",
                 profile.policy, profile.body_betas, profile.betas
             );
+            if let Some(aliases) = &profile.aliases {
+                raw.push('\n');
+                raw.push_str(&serde_json::to_string(aliases).map_err(storage)?);
+            }
             self.set(
                 &thread_key(&profile.scope, id),
                 Bytes::from(raw),
@@ -364,6 +388,7 @@ pub struct ThreadProfile {
     pub betas: String,
     pub policy: String,
     pub body_betas: String,
+    pub aliases: Option<std::collections::BTreeMap<String, String>>,
 }
 #[derive(Clone, Debug)]
 pub struct ReplaySnapshot {
@@ -384,6 +409,7 @@ pub struct PreparedState {
     pub tool_search: bool,
     pub compact: bool,
     pub response_model: Option<std::sync::Arc<str>>,
+    pub(crate) web_search: Option<super::search_history::Scope>,
 }
 pub fn hash(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
@@ -448,7 +474,7 @@ impl ClaudeState {
             }
         };
         if let Some(raw) = &raw {
-            if matches!(self, Self::Local(_)) {
+            if matches!(self, Self::Local(_) | Self::Managed(_)) {
                 self.bound_state("replay", &key, raw, cancel).await?;
             }
             self.cas(
@@ -540,7 +566,7 @@ impl ClaudeState {
                 cancel,
             )
             .await?;
-        if committed && matches!(self, Self::Local(_)) {
+        if committed && matches!(self, Self::Local(_) | Self::Managed(_)) {
             self.bound_state("replay", &snapshot.key, &raw, cancel)
                 .await?;
         }
@@ -716,6 +742,7 @@ mod tests {
                 betas: "one,two".into(),
                 policy: "policy".into(),
                 body_betas: "two".into(),
+                aliases: None,
             };
             store
                 .commit_thread(&profile, "msg_1", &cancel)
@@ -753,6 +780,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(profile.betas, "one,two");
+        assert!(profile.aliases.is_none());
         assert!(
             store
                 .bind_thread("scope", &body, "three", "changed", false, "", &cancel)
@@ -982,6 +1010,10 @@ mod bounds_and_home_tests {
             betas: "one,two".into(),
             policy: "policy".into(),
             body_betas: String::new(),
+            aliases: Some(std::collections::BTreeMap::from([(
+                "mcp__server__read".into(),
+                "read".into(),
+            )])),
         };
         store
             .commit_thread(&profile, "msg_one", &cancel)
@@ -1007,23 +1039,21 @@ mod bounds_and_home_tests {
                 .len(),
             1
         );
-        assert_eq!(
-            other
-                .bind_thread(
-                    "scope",
-                    &json!({"thread":{"previous_message_id":"msg_one"}}),
-                    "ignored",
-                    "policy",
-                    false,
-                    "",
-                    &cancel
-                )
-                .await
-                .unwrap()
-                .unwrap()
-                .betas,
-            "one,two"
-        );
+        let restored = other
+            .bind_thread(
+                "scope",
+                &json!({"thread":{"previous_message_id":"msg_one"}}),
+                "ignored",
+                "policy",
+                false,
+                "",
+                &cancel,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored.betas, "one,two");
+        assert_eq!(restored.aliases, profile.aliases);
         let continuity = other
             .begin_continuity("credential", "session", &body, true, &cancel)
             .await

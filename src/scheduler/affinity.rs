@@ -164,6 +164,25 @@ impl SessionCache {
         self.count -= removed;
         removed
     }
+    pub fn remove_if(&mut self, session: &str, model: &str, credential: &str) -> bool {
+        let Some(entries) = self.entries.get_mut(session) else {
+            return false;
+        };
+        let Some(index) = entries
+            .iter()
+            .position(|entry| entry.matches(model) && entry.credential.as_ref() == credential)
+        else {
+            return false;
+        };
+        let entry = entries.swap_remove(index);
+        let empty = entries.is_empty();
+        self.order.remove(&entry.sequence);
+        self.count -= 1;
+        if empty {
+            self.entries.remove(session);
+        }
+        true
+    }
     pub fn remove_credential(&mut self, credential: &str) -> usize {
         let mut removed = 0;
         self.entries.retain(|_, entries| {

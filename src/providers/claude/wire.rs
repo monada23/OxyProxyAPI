@@ -6,10 +6,7 @@ use crate::{
 use http::{HeaderMap, HeaderValue, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::{BTreeMap, HashSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, HashSet};
 
 pub fn token(auth: &CredentialSnapshot) -> &str {
     auth.attributes

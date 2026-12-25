@@ -2,7 +2,28 @@ use super::*;
 use futures_util::StreamExt;
 impl XaiProvider {
     /// A replacement updater cancels its predecessor, matching the runtime's config lifecycle.
-    pub fn start_version_updater(self: &Arc<Self>, cancel: CancellationToken, proxy_url: Arc<str>) {
+    pub fn start_version_updater(
+        self: &Arc<Self>,
+        previous: Option<&Self>,
+        cancel: CancellationToken,
+        proxy_url: Arc<str>,
+    ) {
+        if let Some(previous) = previous {
+            if let Some(old) = previous
+                .updater
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                old.cancel();
+            }
+            let version = previous
+                .version
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            *self.version.write().unwrap_or_else(|e| e.into_inner()) = version;
+        }
         let run = cancel.child_token();
         if let Some(old) = self
             .updater
@@ -55,7 +76,7 @@ impl XaiProvider {
             &request,
             TransportProfile::Standard,
             proxy,
-            ConnectionPool::Shared,
+            ConnectionPool::ProviderDefault,
             vec![],
         );
         request.timeout = Some(Duration::from_secs(10));

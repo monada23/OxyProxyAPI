@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use crate::common::PgId;
 use bytemuck::{Pod, Zeroable};
 use freelist::FREE_LIST_PAGE_FLAG;

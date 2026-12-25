@@ -529,6 +529,9 @@ impl Stream {
                 error = translated;
             }
         }
+        if let Some(observation) = &self.reader.observation {
+            observation.record_failure(Arc::new(error.clone()));
+        }
         self.output.push_back(Err(error));
     }
     async fn next(&mut self) -> Option<Result<Bytes, ExecutionError>> {
@@ -552,6 +555,9 @@ impl Stream {
                 }
                 Ok(Some(frame)) => {
                     if let Some((code, message)) = wire::trailer_error(&frame.payload) {
+                        if let Some(observation) = &self.reader.observation {
+                            observation.mark_terminal();
+                        }
                         if let Ok(events) = self.producer.close(&self.prepared, false) {
                             let _ = self.events(events).await;
                         }
@@ -567,8 +573,8 @@ impl Stream {
                     }
                     self.accumulator.eos = true;
                     let result=async{
-                        let events=self.producer.close(&self.prepared,true)?;self.events(events).await?;
                         self.accumulator.validate()?;
+                        let events=self.producer.close(&self.prepared,true)?;self.events(events).await?;
                         let(status,finish)=response::completion(self.accumulator.stop);
                         let usage=self.accumulator.usage.as_ref().map(response::usage_value).unwrap_or_else(||json!({"total_input_tokens":0,"total_output_tokens":0,"total_cached_tokens":0}));
                         let mut interaction=json!({"id":self.producer.id,"model":self.prepared.requested_model,"status":status,"usage":usage});

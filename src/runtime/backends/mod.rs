@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, RwLock},
 };
 
 #[derive(Clone, Debug)]
@@ -119,6 +119,8 @@ pub struct Mirror {
     pub config_path: PathBuf,
     pub auth_dir: PathBuf,
     pub(super) config_seen: Mutex<Option<Vec<u8>>>,
+    auth_seen: Mutex<BTreeMap<String, Vec<u8>>>,
+    pub(super) auth_gate: tokio::sync::Mutex<()>,
 }
 impl Mirror {
     pub fn open(root: PathBuf) -> Result<Self> {
@@ -129,6 +131,8 @@ impl Mirror {
             auth_dir: root.join("auths"),
             root,
             config_seen: Mutex::new(None),
+            auth_seen: Mutex::new(BTreeMap::new()),
+            auth_gate: tokio::sync::Mutex::new(()),
         })
     }
     pub fn config_snapshot(&self) -> Result<Option<Vec<u8>>> {
@@ -189,16 +193,25 @@ impl Mirror {
             .clone()
     }
     pub fn install_auths(&self, auths: BTreeMap<String, Value>) -> Result<()> {
-        for (name, value) in &auths {
+        let auths = auths
+            .into_iter()
+            .map(|(name, value)| {
+                if !value.is_object() {
+                    return Err(RuntimeError::Invalid(
+                        "remote credential is not an object".into(),
+                    ));
+                }
+                Ok((name, serde_json::to_vec(&value)?))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        self.install_auth_bytes(auths)
+    }
+    pub fn install_auth_bytes(&self, auths: BTreeMap<String, Vec<u8>>) -> Result<()> {
+        for name in auths.keys() {
             validate_file_name(name)?;
-            if !value.is_object() {
-                return Err(RuntimeError::Invalid(
-                    "remote credential is not an object".into(),
-                ));
-            }
         }
-        for (name, value) in &auths {
-            atomic_write(&self.auth_dir.join(name), &serde_json::to_vec(value)?)?;
+        for (name, bytes) in &auths {
+            atomic_write(&self.auth_dir.join(name), bytes)?;
         }
         for entry in std::fs::read_dir(&self.auth_dir)? {
             let entry = entry?;
@@ -210,7 +223,90 @@ impl Mirror {
                 std::fs::remove_file(entry.path())?;
             }
         }
+        *self
+            .auth_seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = auths;
         Ok(())
+    }
+    pub fn auth_snapshot(&self) -> Result<BTreeMap<String, Vec<u8>>> {
+        let mut auths = BTreeMap::new();
+        for entry in std::fs::read_dir(&self.auth_dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type()?.is_file() && name.to_ascii_lowercase().ends_with(".json") {
+                validate_file_name(&name)?;
+                match std::fs::read(entry.path()) {
+                    Ok(bytes) => {
+                        auths.insert(name, bytes);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        Ok(auths)
+    }
+    pub fn observed_auths(&self) -> BTreeMap<String, Vec<u8>> {
+        self.auth_seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+    pub(super) fn replace_observed_auths(&self, auths: BTreeMap<String, Vec<u8>>) {
+        *self
+            .auth_seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = auths;
+    }
+    pub(super) fn auth_is_observed(&self, name: &str, expected: Option<&[u8]>) -> bool {
+        self.auth_seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(name)
+            .map(Vec::as_slice)
+            == expected
+    }
+    pub fn record_auth(&self, name: &str, bytes: &[u8]) {
+        self.auth_seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(name.into(), bytes.to_vec());
+    }
+    pub fn forget_auth(&self, name: &str) {
+        self.auth_seen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(name);
+    }
+    pub(super) fn auth_file_snapshot(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        match std::fs::read(self.auth_path(name)?) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+    pub(super) fn install_auth_if_unchanged(
+        &self,
+        name: &str,
+        bytes: Option<&[u8]>,
+        expected: Option<&[u8]>,
+    ) -> Result<()> {
+        let current = self.auth_file_snapshot(name)?;
+        if current.as_deref() != expected && current.as_deref() != bytes {
+            return Err(RuntimeError::Storage(
+                "local credential changed during synchronization".into(),
+            ));
+        }
+        let path = self.auth_path(name)?;
+        match bytes {
+            Some(bytes) => atomic_write(&path, bytes),
+            None => match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.into()),
+            },
+        }
     }
     pub fn auth_path(&self, name: &str) -> Result<PathBuf> {
         validate_file_name(name)?;
@@ -219,20 +315,22 @@ impl Mirror {
 }
 
 pub struct LocalStore {
-    pub auth_dir: PathBuf,
+    pub(crate) auth_dir: Arc<RwLock<PathBuf>>,
     pub config_path: PathBuf,
 }
 impl LocalStore {
     pub fn open(auth_dir: PathBuf, config_path: PathBuf) -> Result<Self> {
         private_directory(&auth_dir)?;
-        Ok(Self {
-            auth_dir,
+        let store = Self {
+            auth_dir: Arc::new(RwLock::new(auth_dir)),
             config_path,
-        })
+        };
+        Ok(store)
     }
     pub fn save(&self, name: &str, value: &Value) -> Result<PathBuf> {
         validate_file_name(name)?;
-        let path = self.auth_dir.join(name);
+        let directory = self.auth_dir.read().unwrap_or_else(|p| p.into_inner());
+        let path = directory.join(name);
         if !value.is_object() {
             return Err(RuntimeError::Invalid("credential must be an object".into()));
         }
@@ -241,7 +339,8 @@ impl LocalStore {
     }
     pub fn delete(&self, name: &str) -> Result<()> {
         validate_file_name(name)?;
-        std::fs::remove_file(self.auth_dir.join(name))?;
+        let directory = self.auth_dir.read().unwrap_or_else(|p| p.into_inner());
+        std::fs::remove_file(directory.join(name))?;
         Ok(())
     }
     pub fn save_config(&self, bytes: &[u8]) -> Result<()> {
@@ -249,8 +348,8 @@ impl LocalStore {
             .map_err(|error| RuntimeError::Invalid(error.to_string()))?;
         atomic_write(&self.config_path, bytes)
     }
-    pub fn auth_dir(&self) -> &Path {
-        &self.auth_dir
+    pub fn auth_dir(&self) -> PathBuf {
+        self.auth_dir.read().unwrap_or_else(|p| p.into_inner()).clone()
     }
 }
 

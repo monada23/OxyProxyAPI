@@ -7,6 +7,7 @@ use axum::{
 use oxyproxy_api::{
     config::Config,
     http::legacy::{ManagementAuth, ManagementAuthConfig},
+    registry::ModelInfo,
     runtime::{
         assembly::{Application, ApplicationOptions},
         backends::BackendConfig,
@@ -40,7 +41,10 @@ async fn setup(directory: &Path) -> (Arc<Application>, Router) {
     std::fs::write(&config_path, &config).unwrap();
     let app = Application::open(
         Config::parse_yaml(config.as_bytes()).unwrap(),
-        BackendConfig::Local { auth_dir, config_path },
+        BackendConfig::Local {
+            auth_dir,
+            config_path,
+        },
         ApplicationOptions {
             local_model: true,
             watch_interval: Duration::from_secs(3600),
@@ -81,7 +85,11 @@ async fn call(
     ));
     let response = router.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
-    (parts.status, parts.headers, to_bytes(body, 1 << 20).await.unwrap())
+    (
+        parts.status,
+        parts.headers,
+        to_bytes(body, 1 << 20).await.unwrap(),
+    )
 }
 
 #[tokio::test]
@@ -109,7 +117,10 @@ async fn credential_management_aliases_require_management_authentication() {
                 assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {target}");
                 assert_eq!(headers[header::CONTENT_TYPE], "application/json");
                 assert!(!headers.contains_key("x-cpa-server-id"));
-                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"error":message}));
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&body).unwrap(),
+                    json!({"error":message})
+                );
             }
             // Successful authentication resets the real shared failure counter between route checks.
             let (status, headers, _) = call(&router, "GET", root, "", Some(MANAGEMENT_KEY)).await;
@@ -132,9 +143,13 @@ async fn credential_management_aliases_persist_fields_status_and_delete() {
         let path = directory.path().join("auth/fixture.json");
         let original = std::fs::read(&path).unwrap();
         let (status, headers, body) = call(
-            &router, "GET", &format!("{root}?name=fixture.json&page=1&page_size=1"),
-            "", Some(MANAGEMENT_KEY),
-        ).await;
+            &router,
+            "GET",
+            &format!("{root}?name=fixture.json&page=1&page_size=1"),
+            "",
+            Some(MANAGEMENT_KEY),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK, "{root}");
         assert_eq!(headers[header::CONTENT_TYPE], "application/json");
         let server_id = headers["x-cpa-server-id"].clone();
@@ -152,39 +167,79 @@ async fn credential_management_aliases_persist_fields_status_and_delete() {
         assert_eq!(entry["runtime_only"], false);
         assert_eq!(entry["disabled"], false);
         assert_eq!(entry["size"], original.len());
-        assert_eq!(entry["auth_index"], app.scheduler.credential("fixture.json").unwrap().auth_index.as_ref());
+        let created =
+            chrono::DateTime::parse_from_rfc3339(entry["created_at"].as_str().unwrap()).unwrap();
+        assert_eq!(entry["updated_at"], entry["created_at"]);
+        assert_eq!(entry["modtime"], entry["created_at"]);
+        assert_eq!(
+            entry["auth_index"],
+            app.scheduler
+                .credential("fixture.json")
+                .unwrap()
+                .auth_index
+                .as_ref()
+        );
         for secret in ["access_token", "refresh_token", "metadata"] {
             assert!(entry.get(secret).is_none(), "{root}: {secret}");
         }
         assert!(!String::from_utf8_lossy(&body).contains("private-token"));
         if root.starts_with("/v8/") {
             assert_eq!(entry["recovery_stage"], "loaded");
+            assert_eq!(entry["adopted"], true);
+            let adopted = app
+                .scheduler
+                .credential("fixture.json")
+                .unwrap()
+                .adopted_at
+                .unwrap();
+            assert_eq!(
+                entry["adopted_at"],
+                adopted.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            );
             assert_eq!(entry["requires_sign_in"], false);
             assert_eq!(entry["inference_verified"], false);
         }
 
         let download = format!("{root}/download?name=fixture.json");
-        let (status, headers, body) = call(&router, "GET", &download, "", Some(MANAGEMENT_KEY)).await;
+        let (status, headers, body) =
+            call(&router, "GET", &download, "", Some(MANAGEMENT_KEY)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers[header::CONTENT_TYPE], "application/json");
-        assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment; filename=\"fixture.json\"");
+        assert_eq!(
+            headers[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"fixture.json\""
+        );
         assert_eq!(headers["x-cpa-server-id"], server_id);
         assert_eq!(body.as_ref(), original.as_slice());
         let (status, _, body) = call(
-            &router, "GET", &format!("{root}/download?name=..%2Fconfig.yaml"),
-            "", Some(MANAGEMENT_KEY),
-        ).await;
+            &router,
+            "GET",
+            &format!("{root}/download?name=..%2Fconfig.yaml"),
+            "",
+            Some(MANAGEMENT_KEY),
+        )
+        .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"error":"invalid name"}));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"invalid name"})
+        );
 
         for (case, suffix) in [(2, "/fields"), (3, "/status")] {
             let (status, headers, body) = call(
-                &router, "PATCH", &format!("{root}{suffix}"),
-                source[case]["input"].as_str().unwrap(), Some(MANAGEMENT_KEY),
-            ).await;
+                &router,
+                "PATCH",
+                &format!("{root}{suffix}"),
+                source[case]["input"].as_str().unwrap(),
+                Some(MANAGEMENT_KEY),
+            )
+            .await;
             assert_eq!(status, StatusCode::OK, "{root}{suffix}");
             assert_eq!(headers["x-cpa-server-id"], server_id);
-            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), source[case]["body"]);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                source[case]["body"]
+            );
             let persisted: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             let auth = app.scheduler.credential("fixture.json").unwrap();
             assert_eq!(persisted["note"], "retained");
@@ -206,23 +261,47 @@ async fn credential_management_aliases_persist_fields_status_and_delete() {
         let listing: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(listing["files"][0]["disabled"], true);
         assert_eq!(listing["files"][0]["note"], "retained");
+        let changed = &listing["files"][0];
+        assert_eq!(changed["created_at"], entry["created_at"]);
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(changed["updated_at"].as_str().unwrap()).unwrap()
+                >= created
+        );
+        let modified = chrono::DateTime::<chrono::Local>::from(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+        );
+        assert_eq!(changed["modtime"], json!(modified));
         let (status, _, body) = call(&router, "GET", &download, "", Some(MANAGEMENT_KEY)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body.as_ref(), std::fs::read(&path).unwrap().as_slice());
 
         let (status, _, body) = call(
-            &router, "DELETE", &format!("{root}?name=fixture.json"), "", Some(MANAGEMENT_KEY),
-        ).await;
+            &router,
+            "DELETE",
+            &format!("{root}?name=fixture.json"),
+            "",
+            Some(MANAGEMENT_KEY),
+        )
+        .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), source[4]["body"]);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            source[4]["body"]
+        );
         assert!(!path.exists());
         assert!(app.scheduler.credential("fixture.json").is_none());
         let (status, _, body) = call(&router, "GET", root, "", Some(MANAGEMENT_KEY)).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["files"], json!([]));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["files"],
+            json!([])
+        );
         let (status, _, body) = call(&router, "GET", &download, "", Some(MANAGEMENT_KEY)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"error":"file not found"}));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"file not found"})
+        );
         app.shutdown().await.unwrap();
     }
 }
@@ -234,37 +313,107 @@ async fn credential_management_models_and_refresh_validation_use_exact_aliases()
     let (app, router) = setup(directory.path()).await;
     let path = directory.path().join("auth/fixture.json");
     let original = std::fs::read(&path).unwrap();
-    let version = app.scheduler.credential("fixture.json").unwrap().credential_version;
+    let version = app
+        .scheduler
+        .credential("fixture.json")
+        .unwrap()
+        .credential_version;
+    // The handler projects registry metadata, independently of credential catalog synthesis.
+    app.registry.register(
+        "fixture.json".into(),
+        "codex".into(),
+        vec![Arc::new(ModelInfo {
+            id: "fixture-model".into(),
+            kind: "codex".into(),
+            owned_by: "codex".into(),
+            metadata: std::collections::BTreeMap::from([(
+                "display_name".into(),
+                json!("Fixture Model"),
+            )]),
+            ..Default::default()
+        })]
+        .into(),
+    );
     for root in ROOTS {
         for (query, expected_status, expected_body) in [
-            ("", StatusCode::BAD_REQUEST, json!({"error":"name is required"})),
-            ("?name=fixture.json", StatusCode::OK, json!({"models":[{"id":"fixture-model","type":"codex","owned_by":"codex"}]})),
+            (
+                "",
+                StatusCode::BAD_REQUEST,
+                json!({"error":"name is required"}),
+            ),
+            (
+                "?name=fixture.json",
+                StatusCode::OK,
+                json!({"models":[{"id":"fixture-model","display_name":"Fixture Model","type":"codex","owned_by":"codex"}]}),
+            ),
             ("?name=missing.json", StatusCode::OK, json!({"models":[]})),
         ] {
             let (status, headers, body) = call(
-                &router, "GET", &format!("{root}/models{query}"), "", Some(MANAGEMENT_KEY),
-            ).await;
+                &router,
+                "GET",
+                &format!("{root}/models{query}"),
+                "",
+                Some(MANAGEMENT_KEY),
+            )
+            .await;
             assert_eq!(status, expected_status, "{root}/models{query}");
             assert!(headers.contains_key("x-cpa-server-id"));
-            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected_body);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                expected_body
+            );
         }
         // Resolve validation and pinned-identity errors before any OAuth provider can be called.
         for (query, input, expected_status, message) in [
-            ("", "{}", StatusCode::BAD_REQUEST, "name or all=true is required"),
-            ("", r#"{"name":"missing.json"}"#, StatusCode::NOT_FOUND, "auth file not found"),
-            ("", r#"{"name":"fixture.json","auth_index":"wrong-account"}"#, StatusCode::NOT_FOUND, "auth file not found"),
-            ("?name=fixture.json&auth_index=wrong-account", "", StatusCode::NOT_FOUND, "auth file not found"),
+            (
+                "",
+                "{}",
+                StatusCode::BAD_REQUEST,
+                "name or all=true is required",
+            ),
+            (
+                "",
+                r#"{"name":"missing.json"}"#,
+                StatusCode::NOT_FOUND,
+                "auth file not found",
+            ),
+            (
+                "",
+                r#"{"name":"fixture.json","auth_index":"wrong-account"}"#,
+                StatusCode::NOT_FOUND,
+                "auth file not found",
+            ),
+            (
+                "?name=fixture.json&auth_index=wrong-account",
+                "",
+                StatusCode::NOT_FOUND,
+                "auth file not found",
+            ),
         ] {
             let (status, headers, body) = call(
-                &router, "POST", &format!("{root}/refresh{query}"), input, Some(MANAGEMENT_KEY),
-            ).await;
+                &router,
+                "POST",
+                &format!("{root}/refresh{query}"),
+                input,
+                Some(MANAGEMENT_KEY),
+            )
+            .await;
             assert_eq!(status, expected_status, "{root}/refresh{query}");
             assert_eq!(headers[header::CONTENT_TYPE], "application/json");
             assert!(headers.contains_key("x-cpa-server-id"));
-            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"error":message}));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({"error":message})
+            );
         }
     }
     assert_eq!(std::fs::read(path).unwrap(), original);
-    assert_eq!(app.scheduler.credential("fixture.json").unwrap().credential_version, version);
+    assert_eq!(
+        app.scheduler
+            .credential("fixture.json")
+            .unwrap()
+            .credential_version,
+        version
+    );
     app.shutdown().await.unwrap();
 }

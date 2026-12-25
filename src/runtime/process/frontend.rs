@@ -84,7 +84,9 @@ impl Frontend {
             // The source registers GET only; Axum's get helper otherwise treats HEAD as GET.
             .route(
                 "/management.html",
-                get(serve).head(|| async { StatusCode::NOT_FOUND }),
+                get(serve)
+                    .head(|| async { StatusCode::NOT_FOUND })
+                    .fallback(|| async { StatusCode::NOT_FOUND }),
             )
             .with_state(self.clone())
     }

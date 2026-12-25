@@ -33,7 +33,7 @@ static int log_event(const char *level, const char *message, const char *scope) 
 static int call(const char *method, const uint8_t *request, size_t len, buffer *out) {
     if (!strcmp(method, "plugin.register")) {
         if (log_event("info", "native bootstrap log", "")) return 1;
-        return reply(out, "{\"ok\":true,\"result\":{\"schema_version\":11,\"capabilities\":{\"request_interceptor\":true}}}");
+        return reply(out, "{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"Name\":\"app-logging\",\"Version\":\"fixture\",\"Author\":\"fixture\",\"GitHubRepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"request_interceptor\":true}}}");
     }
     if (!strcmp(method, "request.intercept_before")) {
         char *input = malloc(len + 1); if (!input) return 1;

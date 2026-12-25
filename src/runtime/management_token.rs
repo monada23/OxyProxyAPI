@@ -97,7 +97,73 @@ fn number(value: Option<&Value>) -> i64 {
         })
         .unwrap_or(0)
 }
-fn expiry(auth: &CredentialSnapshot) -> Option<chrono::DateTime<chrono::Utc>> {
+fn unix_expiry(raw: i64) -> Option<chrono::DateTime<chrono::Utc>> {
+    if raw <= 0 {
+        // Go's zero time is year 1, not the Unix epoch.
+        chrono::DateTime::from_timestamp(-62_135_596_800, 0)
+    } else if raw > 1_000_000_000_000 {
+        chrono::DateTime::from_timestamp_millis(raw)
+    } else {
+        chrono::DateTime::from_timestamp(raw, 0)
+    }
+}
+fn parse_expiry(value: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    if let Some(value) = value.as_str() {
+        let value = value.trim();
+        if let Ok(date) = chrono::DateTime::parse_from_rfc3339(value) {
+            return Some(date.with_timezone(&chrono::Utc));
+        }
+        for format in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"] {
+            if let Ok(date) = chrono::NaiveDateTime::parse_from_str(value, format) {
+                return Some(date.and_utc());
+            }
+        }
+        return value.parse().ok().and_then(unix_expiry);
+    }
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|value| value as i64))
+        .and_then(unix_expiry)
+}
+fn metadata_expiry<'a>(
+    get: &dyn Fn(&str) -> Option<&'a Value>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    for key in [
+        "expired",
+        "expire",
+        "expires_at",
+        "expiresAt",
+        "expiry",
+        "expires",
+    ] {
+        if let Some(expiry) = get(key).and_then(parse_expiry) {
+            return Some(expiry);
+        }
+    }
+    if let Some(seconds) = ["expires_in", "expiresIn"]
+        .into_iter()
+        .map(|key| number(get(key)))
+        .find(|seconds| *seconds > 0)
+    {
+        for key in ["timestamp", "issued_at", "issuedAt"] {
+            if let Some(base) = get(key).and_then(parse_expiry)
+                && base.timestamp() != -62_135_596_800
+            {
+                return chrono::Duration::try_seconds(seconds)
+                    .and_then(|duration| base.checked_add_signed(duration));
+            }
+        }
+    }
+    for key in ["token", "Token"] {
+        if let Some(nested) = get(key).and_then(Value::as_object)
+            && let Some(expiry) = metadata_expiry(&|key| nested.get(key))
+        {
+            return Some(expiry);
+        }
+    }
+    None
+}
+fn expiry(auth: &CredentialSnapshot, access_token: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     if auth.provider.eq_ignore_ascii_case("antigravity") {
         if let Ok(value) = chrono::DateTime::parse_from_rfc3339(meta(auth, "expired")) {
             return Some(value.with_timezone(&chrono::Utc));
@@ -114,37 +180,37 @@ fn expiry(auth: &CredentialSnapshot) -> Option<chrono::DateTime<chrono::Utc>> {
             .flatten();
     }
 
-    for key in ["expired", "expires_at", "expiresAt", "expiry"] {
-        if let Ok(value) = chrono::DateTime::parse_from_rfc3339(meta(auth, key)) {
-            return Some(value.with_timezone(&chrono::Utc));
-        }
-    }
-    if let Some(value) = auth
-        .metadata
-        .get("access_token")
-        .and_then(Value::as_str)
-        .and_then(|value| value.split('.').nth(1))
+    let jwt = if meta(auth, "access_token").is_empty() {
+        access_token
+    } else {
+        meta(auth, "access_token")
+    };
+    if let Some(value) = jwt
+        .split_once('.')
+        .and_then(|(_, rest)| rest.split_once('.'))
+        .filter(|(_, signature)| !signature.contains('.'))
+        .map(|(payload, _)| payload)
     {
         use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
         if let Some(value) = URL_SAFE_NO_PAD
             .decode(value.trim_end_matches('='))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .and_then(|value| value["exp"].as_i64())
-            .and_then(|value| chrono::DateTime::from_timestamp(value, 0))
+            .map(|value| number(value.get("exp")))
+            .filter(|value| *value > 0)
+            .and_then(unix_expiry)
         {
             return Some(value);
         }
     }
+    if let Some(expiry) = metadata_expiry(&|key| auth.metadata.get(key)) {
+        return Some(expiry);
+    }
     let seconds = number(auth.metadata.get("expires_in"));
     if seconds > 0 {
-        let base = if auth.provider.eq_ignore_ascii_case("antigravity") {
-            chrono::DateTime::from_timestamp_millis(number(auth.metadata.get("timestamp")))
-        } else {
-            chrono::DateTime::parse_from_rfc3339(meta(auth, "last_refresh"))
-                .ok()
-                .map(|date| date.with_timezone(&chrono::Utc))
-        };
+        let base = chrono::DateTime::parse_from_rfc3339(meta(auth, "last_refresh"))
+            .ok()
+            .map(|date| date.with_timezone(&chrono::Utc));
         if let Some(base) = base {
             return base.checked_add_signed(chrono::Duration::seconds(seconds));
         }
@@ -278,6 +344,13 @@ pub struct ManagementResponse {
     pub headers: HeaderMap,
     pub body: Bytes,
 }
+#[derive(Debug, thiserror::Error)]
+pub enum ManagementRequestError {
+    #[error(transparent)]
+    Request(#[from] RuntimeError),
+    #[error(transparent)]
+    ResponseBody(axum::Error),
+}
 pub async fn send(
     application: &Application,
     auth: Option<&CredentialSnapshot>,
@@ -287,7 +360,7 @@ pub async fn send(
     mut headers: HeaderMap,
     mut body: Bytes,
     cancel: &CancellationToken,
-) -> Result<ManagementResponse> {
+) -> std::result::Result<ManagementResponse, ManagementRequestError> {
     let selected_proxy = proxy(application, auth, override_url);
     let request = async {
         for redirects in 0..=10 {
@@ -303,7 +376,7 @@ pub async fn send(
                 pool: ConnectionPool::Shared,
                 timeout: Some(Duration::from_secs(60)),
             };
-            let response = tokio::select! {_=cancel.cancelled()=>return Err(error("request cancelled")),response=application.transport.send(request)=>response.map_err(error)?};
+            let response = tokio::select! {_=cancel.cancelled()=>return Err(error("request cancelled").into()),response=application.transport.send(request)=>response.map_err(error)?};
             let status = response.status;
             if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
                 if let Some(location) = response
@@ -312,7 +385,7 @@ pub async fn send(
                     .and_then(|value| value.to_str().ok())
                 {
                     if redirects == 10 {
-                        return Err(error("stopped after 10 redirects"));
+                        return Err(error("stopped after 10 redirects").into());
                     }
                     let next = url.join(location).map_err(error)?;
                     if url.host_str() != next.host_str()
@@ -331,14 +404,13 @@ pub async fn send(
                         method = Method::GET;
                         body = Bytes::new();
                         headers.remove("content-length");
-                        headers.remove("content-type");
                     }
                     url = next;
                     continue;
                 }
             }
             let headers = response.headers;
-            let body = tokio::select! {_=cancel.cancelled()=>return Err(error("request cancelled")),body=to_bytes(response.body,usize::MAX)=>body.map_err(error)?};
+            let body = tokio::select! {_=cancel.cancelled()=>return Err(error("request cancelled").into()),body=to_bytes(response.body,usize::MAX)=>body.map_err(ManagementRequestError::ResponseBody)?};
             return Ok(ManagementResponse {
                 status,
                 headers,
@@ -350,6 +422,119 @@ pub async fn send(
     tokio::time::timeout(Duration::from_secs(60), request)
         .await
         .map_err(error)?
+}
+
+fn rebase_refresh(
+    original: &CredentialSnapshot,
+    refreshed: &CredentialSnapshot,
+    current: &CredentialSnapshot,
+) -> Option<CredentialSnapshot> {
+    use super::credentials::same_grant;
+
+    if current.registration_epoch != original.registration_epoch
+        || (!same_grant(original, current) && !same_grant(refreshed, current))
+        || refreshed.id != original.id
+        || refreshed.provider != original.provider
+    {
+        return None;
+    }
+    let mut updated = current.clone();
+    for (key, value) in &refreshed.metadata {
+        if original.metadata.get(key) != Some(value)
+            && current.metadata.get(key) == original.metadata.get(key)
+        {
+            updated.metadata.insert(key.clone(), value.clone());
+        }
+    }
+    for (key, value) in &original.metadata {
+        if !refreshed.metadata.contains_key(key) && current.metadata.get(key) == Some(value) {
+            updated.metadata.remove(key);
+        }
+    }
+    for (key, value) in &refreshed.attributes {
+        if original.attributes.get(key) != Some(value)
+            && current.attributes.get(key) == original.attributes.get(key)
+        {
+            updated.attributes.insert(key.clone(), value.clone());
+        }
+    }
+    for (key, value) in &original.attributes {
+        if !refreshed.attributes.contains_key(key) && current.attributes.get(key) == Some(value) {
+            updated.attributes.remove(key);
+        }
+    }
+    Some(updated)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn credential() -> CredentialSnapshot {
+        CredentialSnapshot {
+            id: Arc::from("credential"),
+            provider: Arc::from("antigravity"),
+            registration_epoch: 1,
+            credential_version: 2,
+            generation: 3,
+            auth_index: Arc::from(""),
+            prefix: Arc::from(""),
+            label: Arc::from(""),
+            file_name: Arc::from(""),
+            status: Arc::from(""),
+            disabled: false,
+            unavailable: false,
+            proxy_url: Arc::from(""),
+            proxy_connection_pool: None,
+            attributes: BTreeMap::new(),
+            metadata: BTreeMap::from([
+                ("access_token".into(), json!("old-access")),
+                ("refresh_token".into(), json!("old-refresh")),
+            ]),
+            models: vec![Arc::from("old-model")].into(),
+            priority: 0,
+            weight: 1,
+            capacity: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn refresh_rebases_over_model_publication_but_rejects_replaced_grant() {
+        let original = credential();
+        let mut refreshed = original.clone();
+        refreshed
+            .metadata
+            .insert("access_token".into(), json!("new-access"));
+        refreshed
+            .metadata
+            .insert("refresh_token".into(), json!("new-refresh"));
+
+        let mut current = original.clone();
+        current.generation += 1;
+        current.models = vec![Arc::from("new-model")].into();
+        let rebased = rebase_refresh(&original, &refreshed, &current).unwrap();
+        assert_eq!(rebased.models.as_ref(), [Arc::<str>::from("new-model")]);
+        assert_eq!(rebased.generation, current.generation);
+        assert_eq!(meta(&rebased, "access_token"), "new-access");
+        assert_eq!(meta(&rebased, "refresh_token"), "new-refresh");
+
+        let mut published = refreshed.clone();
+        published.generation += 1;
+        published.models = vec![Arc::from("published-model")].into();
+        let rebased = rebase_refresh(&original, &refreshed, &published).unwrap();
+        assert_eq!(
+            rebased.models.as_ref(),
+            [Arc::<str>::from("published-model")]
+        );
+        assert_eq!(meta(&rebased, "access_token"), "new-access");
+        assert_eq!(meta(&rebased, "refresh_token"), "new-refresh");
+
+        current
+            .metadata
+            .insert("refresh_token".into(), json!("replacement-grant"));
+        assert!(rebase_refresh(&original, &refreshed, &current).is_none());
+    }
 }
 
 pub async fn resolve(
@@ -375,11 +560,11 @@ pub async fn resolve(
     } else {
         current.is_empty()
             || if provider == "antigravity" {
-                expiry(&original).is_none_or(|expiry| {
+                expiry(&original, &current).is_none_or(|expiry| {
                     expiry <= chrono::Utc::now() + chrono::Duration::seconds(30)
                 })
             } else {
-                expiry(&original).is_some_and(|expiry| {
+                expiry(&original, &current).is_some_and(|expiry| {
                     expiry <= chrono::Utc::now() + chrono::Duration::seconds(300)
                 })
             }
@@ -435,7 +620,12 @@ pub async fn resolve(
             let mut refreshed = provider
                 .prepare_request_auth(Arc::new(temporary), cancel.clone())
                 .await
-                .map_err(error)?;
+                .map_err(|failure| {
+                    application
+                        .coordinator
+                        .record_renewal_failure(&auth, &failure);
+                    error(super::credentials::sanitize_renewal_error(&auth, failure))
+                })?;
             refreshed.proxy_url = auth.proxy_url.clone();
             return Ok(refreshed);
         }
@@ -460,7 +650,12 @@ pub async fn resolve(
             let mut refreshed = provider
                 .refresh(Arc::new(temporary), cancel.clone())
                 .await
-                .map_err(error)?;
+                .map_err(|failure| {
+                    application
+                        .coordinator
+                        .record_renewal_failure(&auth, &failure);
+                    error(super::credentials::sanitize_renewal_error(&auth, failure))
+                })?;
             refreshed.proxy_url = auth.proxy_url.clone();
             return Ok(refreshed);
         }
@@ -493,8 +688,33 @@ pub async fn resolve(
             Bytes::from(body),
             cancel,
         )
-        .await?;
+        .await
+        .map_err(error)?;
         if !response.status.is_success() {
+            if let Some(code) = super::credentials::terminal_renewal_code(
+                &auth.provider,
+                response.status.as_u16(),
+                &String::from_utf8_lossy(&response.body),
+            ) {
+                let failure = crate::core::ExecutionError {
+                    status: response.status,
+                    message: code.into(),
+                    body: Bytes::new(),
+                    headers: HeaderMap::new(),
+                    retry_after: None,
+                    request_scoped: false,
+                    credential_scoped: true,
+                    stream_truncated: false,
+                    transient_rate_limit: false,
+                    accepted: false,
+                    replay: Default::default(),
+                    home_request_retry: None,
+                    home_scheduler_rejected: false,
+                };
+                application
+                    .coordinator
+                    .record_renewal_failure(&auth, &failure);
+            }
             return Err(error(format!(
                 "{provider} oauth token refresh failed: status {}",
                 response.status
@@ -546,9 +766,18 @@ pub async fn resolve(
     } else {
         Arc::new(refresh(latest.clone()).await?)
     };
+    let mut refreshed = (*refreshed).clone();
+    let outcome = refreshed.refresh_outcome.take();
+    let current = application
+        .scheduler
+        .credential(&latest.id)
+        .ok_or(RuntimeError::StaleCredential)?;
+    let mut rebased =
+        rebase_refresh(&latest, &refreshed, &current).ok_or(RuntimeError::StaleCredential)?;
+    super::credentials::apply_refresh_lifecycle(&current, &mut rebased, outcome);
     let refreshed = application
         .scheduler
-        .adopt_refresh(&latest, refreshed)
+        .adopt_refresh(&current, Arc::new(rebased))
         .map_err(error)?;
     Ok(if refreshed.provider.eq_ignore_ascii_case("antigravity") {
         token(&refreshed)

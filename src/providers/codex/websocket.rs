@@ -3,10 +3,7 @@ use crate::core::coordinator::{WebsocketInput, WebsocketInputDisposition};
 mod socket;
 use super::streaming::{OutputItems, frame_output, response_pair, translate_event};
 use super::*;
-use crate::{
-    translate::codex::{self, StreamState},
-    transport::WebSocketUpgrade,
-};
+use crate::{translate::codex::StreamState, transport::WebSocketUpgrade};
 use futures_util::{SinkExt, StreamExt, stream};
 use http::HeaderValue;
 use serde_json::json;
@@ -51,6 +48,7 @@ pub(super) struct Session {
     runtime: Mutex<Option<Arc<crate::core::coordinator::session_turn::SessionRuntime>>>,
     cancel: CancellationToken,
     active: AtomicBool,
+    instruction_chain: Arc<super::session_instructions::Chain>,
 }
 struct Turn {
     session: Arc<Session>,
@@ -58,6 +56,10 @@ struct Turn {
     terminal: bool,
     capture: Option<crate::logging::AttemptCapture>,
     emitted: bool,
+    bootstrap: super::streaming::Bootstrap,
+    pending_error: Option<ExecutionError>,
+    last_terminal: bool,
+    current_prepared: Option<Arc<PreparedExecution>>,
 }
 impl Drop for Turn {
     fn drop(&mut self) {
@@ -75,6 +77,7 @@ impl Drop for Turn {
 impl CodexProvider {
     pub fn close_execution_session(&self, id: &str) {
         if let Some(session) = self
+            .session_store
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -84,7 +87,8 @@ impl CodexProvider {
         }
     }
     pub fn close_auth_execution_sessions(&self, id: &str) {
-        self.sessions
+        self.session_store
+            .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, session| {
@@ -100,7 +104,8 @@ impl CodexProvider {
         &self,
         id: &str,
     ) -> Option<Arc<crate::core::coordinator::session_turn::SessionRuntime>> {
-        self.sessions
+        self.session_store
+            .sessions
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .get(id)
@@ -121,6 +126,7 @@ impl CodexProvider {
         cancel: CancellationToken,
     ) -> Result<WebsocketInputDisposition, ExecutionError> {
         let session = self
+            .session_store
             .sessions
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -134,6 +140,12 @@ impl CodexProvider {
             .clone()
             .ok_or_else(|| request_error(StatusCode::CONFLICT, "no active upstream websocket"))?;
         runtime.check_owner(&context)?;
+        if runtime.owns_home_socket() {
+            runtime.authorize(&context).await?;
+            let mut input = WebsocketInput::new(request, context);
+            input.same_socket = true;
+            return Ok(WebsocketInputDisposition::Handoff(vec![input]));
+        }
         if !runtime.duplex || !session.active.load(Ordering::Acquire) {
             return Err(request_error(
                 StatusCode::CONFLICT,
@@ -166,6 +178,7 @@ impl CodexProvider {
             ));
         }
         let session = self
+            .session_store
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -211,14 +224,18 @@ impl CodexProvider {
             )
         })?;
         let url = handshake.url.to_string();
-        let proxy = proxy(handshake, &credential);
+        let proxy = proxy(handshake, &credential, &self.config);
         let retained = context.execution_session_id.is_some();
         let id = context
             .execution_session_id
             .clone()
             .unwrap_or_else(|| Arc::from(context.request_id.to_string()));
         let session = {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let mut sessions = self
+                .session_store
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some(old) = sessions.get(&id) {
                 if old.credential_id != credential.id
                     || old.credential_version != credential.credential_version
@@ -253,6 +270,7 @@ impl CodexProvider {
                         runtime: Mutex::new(state.session_runtime.clone()),
                         cancel: CancellationToken::new(),
                         active: AtomicBool::new(false),
+                        instruction_chain: Arc::new(super::session_instructions::Chain::default()),
                     })
                 })
                 .clone()
@@ -266,6 +284,9 @@ impl CodexProvider {
             .as_ref()
             .is_some_and(|runtime| runtime.duplex);
         let mut connection = tokio::select! {_ = cancel.cancelled()=>return Err(cancelled()),_ = session.cancel.cancelled()=>return Err(cancelled()),c=session.connection.clone().lock_owned()=>c};
+        if connection.socket.as_ref().is_some_and(Socket::is_closed) {
+            connection.socket.take();
+        }
         let reused = connection.socket.is_some();
         let mut attempt = None;
         if connection.socket.is_none() {
@@ -273,10 +294,14 @@ impl CodexProvider {
                 handshake,
                 TransportProfile::Chrome133,
                 proxy,
-                ConnectionPool::Credential(credential.id.clone()),
+                ConnectionPool::for_credential(&credential),
                 vec![],
             );
-            attempt = capture::begin(&context, handshake, &credential, true, None);
+            attempt = if state.instruction_turn.managed() {
+                None
+            } else {
+                capture::begin(&context, handshake, &credential, true, None)
+            };
             match self
                 .transport
                 .websocket(request, cancel.clone())
@@ -289,6 +314,7 @@ impl CodexProvider {
                     transport_error(error)
                 })? {
                 WebSocketUpgrade::Connected { socket, headers } => {
+                    prepared.observe_response_headers(&headers);
                     if let Some(capture) = attempt.as_ref() {
                         let _ = capture
                             .response_metadata(StatusCode::SWITCHING_PROTOCOLS.as_u16(), &headers);
@@ -306,6 +332,9 @@ impl CodexProvider {
                     {
                         drop(connection);
                         self.close_execution_session(&id);
+                        if let Some(observation) = &prepared.observation {
+                            observation.observe_executor_type("CodexExecutor".into());
+                        }
                         drop(response);
                         prepared.translated_payload = state.http_payload.clone();
                         prepared.request = state.http_request.clone();
@@ -313,6 +342,7 @@ impl CodexProvider {
                             .execute_http(prepared, credential, context, cancel)
                             .await;
                     }
+                    prepared.observe_response_headers(&response.headers);
                     let body = collect(response.body, &cancel).await.map_err(|error| {
                         capture::error(
                             attempt.as_ref(),
@@ -320,7 +350,14 @@ impl CodexProvider {
                         );
                         error
                     })?;
-                    return Err(upstream_error(response.status, response.headers, body));
+                    let error = upstream_error(
+                        response.status,
+                        response.headers,
+                        body,
+                        state.model_level_cooling,
+                    );
+                    super::streaming::invalidate_replay(&prepared, &error, &cancel).await?;
+                    return Err(error);
                 }
             }
         }
@@ -343,7 +380,7 @@ impl CodexProvider {
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
-        if reused {
+        if reused && !state.instruction_turn.managed() {
             attempt = capture::begin(
                 &context,
                 handshake,
@@ -360,26 +397,26 @@ impl CodexProvider {
                 "upstream websocket is disconnected",
             )
         })?;
-        if let Err(error) = tokio::select! {_ = cancel.cancelled()=>Err("request cancelled".to_owned()),r=socket.send_turn(Message::text(payload), prepared.clone())=>r}
+        if let Err(error) = tokio::select! {_ = cancel.cancelled()=>Err(cancelled()),r=socket.send_turn(Message::text(payload), prepared.clone())=>r}
         {
             capture::error(attempt.as_ref(), "Codex websocket request send failed");
             connection.socket.take();
-            let mut error = request_error(StatusCode::BAD_GATEWAY, error);
-            error.accepted = true;
-            error.stream_truncated = true;
             return Err(error);
         }
         session.active.store(true, Ordering::Release);
         let headers = connection.headers.clone();
         let streaming = prepared.stream;
         let response_cancel = cancel.clone();
-        let pair = response_pair(&prepared);
         let turn = Turn {
             session: session.clone(),
             connection,
             terminal: false,
             capture: attempt,
             emitted: false,
+            bootstrap: super::streaming::Bootstrap::new(&prepared),
+            pending_error: None,
+            last_terminal: false,
+            current_prepared: None,
         };
         let output = stream::unfold(
             (
@@ -397,7 +434,7 @@ impl CodexProvider {
             move |(
                 mut turn,
                 mut translator,
-                mut items,
+                items,
                 mut queue,
                 prepared,
                 request,
@@ -417,11 +454,21 @@ impl CodexProvider {
                             ),
                         ));
                     }
+                    if let Some(error) = turn.pending_error.take() {
+                        return Some((
+                            Err(std::io::Error::other(error)),
+                            (
+                                turn, translator, items, queue, prepared, request, cancel, true,
+                                retained, duplex,
+                            ),
+                        ));
+                    }
                     if done {
                         return None;
                     }
                     enum Incoming {
                         Cancel,
+                        Flush,
                         Message(Option<Result<socket::SocketEvent, std::io::Error>>),
                     }
                     let incoming = {
@@ -429,36 +476,45 @@ impl CodexProvider {
                         let Some(socket) = connection.socket.as_mut() else {
                             return None;
                         };
-                        tokio::select! {biased;_ = cancel.cancelled()=>Incoming::Cancel,_ = turn.session.cancel.cancelled()=>Incoming::Cancel,message=socket.next()=>Incoming::Message(message)}
+                        tokio::select! {biased;_ = cancel.cancelled()=>Incoming::Cancel,_ = turn.session.cancel.cancelled()=>Incoming::Cancel,_ = tokio::time::sleep_until(turn.bootstrap.deadline), if turn.bootstrap.active && turn.bootstrap.timed => Incoming::Flush,message=socket.next()=>Incoming::Message(message)}
                     };
                     match incoming {
+                        Incoming::Flush => {
+                            turn.bootstrap.active = false;
+                            queue.extend(turn.bootstrap.held.drain(..));
+                            continue;
+                        }
                         Incoming::Cancel => {
                             capture::error(turn.capture.as_ref(), "Codex websocket turn cancelled");
                             turn.connection.socket.take();
                             return None;
                         }
                         Incoming::Message(None) => {
-                            turn.connection.socket.take();
-                            return None;
+                            if turn.last_terminal {
+                                return None;
+                            }
+                            queue.extend(turn.bootstrap.held.drain(..));
+                            turn.pending_error = Some(super::streaming::truncation());
+                            done = true;
+                            continue;
                         }
                         Incoming::Message(Some(Err(error))) => {
                             capture::error(
                                 turn.capture.as_ref(),
                                 "Codex websocket response read failed",
                             );
-                            turn.connection.socket.take();
-                            return Some((
-                                Err(std::io::Error::other(error.to_string())),
-                                (
-                                    turn, translator, items, queue, prepared, request, cancel,
-                                    true, retained, duplex,
-                                ),
-                            ));
+                            let mut failure = super::streaming::truncation();
+                            failure.message = error.to_string().into();
+                            queue.extend(turn.bootstrap.held.drain(..));
+                            turn.pending_error = Some(failure);
+                            done = true;
+                            continue;
                         }
                         Incoming::Message(Some(Ok(event))) => {
                             let socket::SocketEvent {
                                 message,
                                 raw_payload,
+                                prepared: event_prepared,
                             } = event;
                             match message {
                                 Message::Ping(payload) => {
@@ -489,8 +545,10 @@ impl CodexProvider {
                                     if let Some(capture) = turn.capture.as_ref() {
                                         let _ = capture.websocket_event("api.websocket.close", b"");
                                     }
-                                    turn.connection.socket.take();
-                                    return None;
+                                    queue.extend(turn.bootstrap.held.drain(..));
+                                    turn.pending_error = Some(super::streaming::truncation());
+                                    done = true;
+                                    continue;
                                 }
                                 _ => {}
                             }
@@ -503,18 +561,48 @@ impl CodexProvider {
                             let Ok(mut value) = serde_json::from_slice::<Value>(&payload) else {
                                 continue;
                             };
-                            if !turn.emitted && prepared.metadata.get("native_websocket_bootstrap") == Some(&Value::Bool(true))
-                                && let Some(mut error) = super::errors::terminal(&value)
-                            {
-                                error.accepted = true;
-                                error.replay = crate::core::ReplayDisposition::StructuredRejection;
-                                if let Some(observation) = &prepared.observation { observation.mark_terminal(); }
-                                return Some((Err(std::io::Error::other(error)), (
-                                    turn, translator, items, queue, prepared, request, cancel, true, retained, duplex,
-                                )));
+                            let response_prepared = event_prepared.as_deref().unwrap_or(&prepared);
+                            let pair = response_pair(response_prepared);
+                            if let Some(event_prepared) = &event_prepared {
+                                if turn
+                                    .current_prepared
+                                    .as_ref()
+                                    .is_some_and(|current| !Arc::ptr_eq(current, event_prepared))
+                                {
+                                    turn.bootstrap =
+                                        super::streaming::Bootstrap::new(response_prepared);
+                                }
+                                turn.current_prepared = Some(event_prepared.clone());
                             }
-                            if value.get("type").and_then(Value::as_str) == Some("response.done") {
-                                value["type"] = json!("response.completed")
+                            if turn.bootstrap.active && turn.bootstrap.over_budget(&payload, true) {
+                                turn.bootstrap.active = false;
+                            }
+                            if (!duplex
+                                || prepared.metadata.get("native_websocket_bootstrap")
+                                    == Some(&Value::Bool(true)))
+                                && let Some(mut error) = super::errors::terminal(
+                                    &value,
+                                    super::streaming::model_level_cooling(response_prepared),
+                                )
+                            {
+                                let retry = !turn.emitted
+                                    && prepared.metadata.get("native_websocket_bootstrap")
+                                        == Some(&Value::Bool(true))
+                                    && if turn.bootstrap.active {
+                                        turn.bootstrap.retry(&mut error)
+                                    } else {
+                                        !turn.bootstrap.enabled
+                                    };
+                                error.accepted = true;
+                                if retry {
+                                    error.replay =
+                                        crate::core::ReplayDisposition::StructuredRejection;
+                                } else {
+                                    queue.extend(turn.bootstrap.held.drain(..));
+                                }
+                                turn.pending_error = Some(error);
+                                done = true;
+                                continue;
                             }
                             let ty = value
                                 .get("type")
@@ -529,6 +617,7 @@ impl CodexProvider {
                                 continue;
                             }
                             if ty == "response.created" {
+                                turn.last_terminal = false;
                                 turn.connection.active_response_id = value
                                     .pointer("/response/id")
                                     .and_then(Value::as_str)
@@ -544,6 +633,7 @@ impl CodexProvider {
                                     | "error"
                             );
                             if terminal {
+                                turn.last_terminal = true;
                                 if matches!(ty.as_str(), "response.failed" | "error") {
                                     capture::error(
                                         turn.capture.as_ref(),
@@ -575,29 +665,51 @@ impl CodexProvider {
                                 frame.extend_from_slice(
                                     &serde_json::to_vec(&value).unwrap_or_default(),
                                 );
-                                queue.extend(
-                                    translate_event(&prepared, pair, &mut translator, frame.into())
-                                        .into_iter()
-                                        .filter(|v| !v.is_empty())
-                                        .map(|v| frame_output(pair, v)),
-                                );
+                                match translate_event(
+                                    response_prepared,
+                                    pair,
+                                    &mut translator,
+                                    frame.into(),
+                                    &cancel,
+                                )
+                                .await
+                                {
+                                    Ok(chunks) => {
+                                        let chunks = chunks
+                                            .into_iter()
+                                            .filter(|v| !v.is_empty())
+                                            .map(|v| frame_output(pair, v))
+                                            .collect();
+                                        queue.extend(turn.bootstrap.hold(
+                                            Some(&value),
+                                            &payload,
+                                            chunks,
+                                            true,
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        queue.extend(turn.bootstrap.held.drain(..));
+                                        turn.pending_error = Some(error);
+                                        done = true;
+                                    }
+                                }
                             } else if terminal {
                                 let raw: Bytes =
                                     serde_json::to_vec(&value).unwrap_or_default().into();
-                                let result = if matches!(ty.as_str(), "error" | "response.failed") {
-                                    raw
-                                } else if let Some(pair) = pair {
-                                    codex::translate_nonstream(
-                                        pair,
-                                        &prepared.upstream_model,
-                                        prepared.original_payload.clone(),
-                                        prepared.translated_payload.clone(),
-                                        raw,
-                                    )
-                                } else {
-                                    serde_json::to_vec(value.get("response").unwrap_or(&value))
-                                        .unwrap_or_default()
-                                        .into()
+                                let result = match super::streaming::translate_nonstream(
+                                    response_prepared,
+                                    pair,
+                                    raw,
+                                    &cancel,
+                                )
+                                .await
+                                {
+                                    Ok(bytes) => bytes,
+                                    Err(error) => {
+                                        turn.pending_error = Some(error);
+                                        done = true;
+                                        continue;
+                                    }
                                 };
                                 queue.push_back(result);
                             }
@@ -607,7 +719,8 @@ impl CodexProvider {
             },
         );
         if !retained {
-            self.sessions
+            self.session_store
+                .sessions
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id);
@@ -643,7 +756,8 @@ impl CodexProvider {
                 return Err(error);
             }
             if let Ok(value) = serde_json::from_slice::<Value>(&body) {
-                if let Some(mut error) = super::errors::terminal(&value) {
+                if let Some(mut error) = super::errors::terminal(&value, state.model_level_cooling)
+                {
                     error.accepted = true;
                     return Err(error);
                 }

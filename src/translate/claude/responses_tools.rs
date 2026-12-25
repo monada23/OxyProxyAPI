@@ -391,6 +391,207 @@ fn append(messages: &mut Vec<Value>, role: &str, content: Value, merge: bool) {
         messages.push(json!({"role":role,"content":content}));
     }
 }
+
+pub(crate) fn web_search_id(item: &Value) -> Option<String> {
+    let id = text(&item["id"]).trim();
+    let id = id.strip_prefix("ws_").unwrap_or(id);
+    let id = id.strip_prefix("srvtoolu_").unwrap_or(id);
+    if id.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "srvtoolu_{}",
+        id.chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            })
+            .collect::<String>()
+    ))
+}
+
+pub(crate) fn web_search_results(results: &Value) -> Option<Value> {
+    if results.is_object() {
+        return Some(results.clone());
+    }
+    let results: Vec<_> = array(results)
+        .iter()
+        .filter_map(|entry| {
+            if kind(entry) == "web_search_tool_result_error" {
+                return Some(entry.clone());
+            }
+            if text(&entry["encrypted_content"]).trim().is_empty() {
+                return None;
+            }
+            let mut entry = entry.clone();
+            entry["type"] = json!("web_search_result");
+            Some(entry)
+        })
+        .collect();
+    (!results.is_empty()).then(|| json!(results))
+}
+
+pub(crate) fn empty_web_search_result(content: &Value) -> bool {
+    content.is_null() || content.as_array().is_some_and(Vec::is_empty)
+}
+
+pub(crate) fn strip_unbacked_search_citations(body: &mut Value) {
+    let Some(messages) = body["messages"].as_array_mut() else {
+        return;
+    };
+    let mut empty_result = false;
+    for message in messages {
+        if message["role"] != "assistant" {
+            if message["content"]
+                .as_array()
+                .is_none_or(|parts| parts.iter().any(|part| kind(part) != "tool_result"))
+            {
+                empty_result = false;
+            }
+            continue;
+        }
+        let Some(parts) = message["content"].as_array_mut() else {
+            continue;
+        };
+        empty_result |= parts.iter().any(|part| {
+            kind(part) == "web_search_tool_result" && empty_web_search_result(&part["content"])
+        });
+        if !empty_result {
+            continue;
+        }
+        for part in parts {
+            if kind(part) != "text" {
+                continue;
+            }
+            if let Some(citations) = part["citations"].as_array_mut() {
+                citations.retain(|citation| kind(citation) != "web_search_result_location");
+                if citations.is_empty() {
+                    part.as_object_mut().unwrap().remove("citations");
+                }
+            }
+        }
+    }
+}
+
+fn search_query(item: &Value) -> &str {
+    [
+        item.pointer("/action/query"),
+        item.pointer("/action/queries/0"),
+        item.pointer("/action/url"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .map(str::trim)
+    .find(|query| !query.is_empty())
+    .unwrap_or("")
+}
+
+fn search_paused(item: &Value) -> bool {
+    kind(item) == "web_search_call"
+        && text(&item["status"])
+            .trim()
+            .eq_ignore_ascii_case("in_progress")
+        && item.get("results").is_none()
+}
+
+fn search_boundary(item: &Value) -> bool {
+    (kind(item) == "message" || (kind(item).is_empty() && item.get("role").is_some()))
+        && item["role"] != "assistant"
+}
+
+struct SearchHistory {
+    boundary_after: Vec<bool>,
+    skip: HashSet<usize>,
+    queries: HashMap<usize, String>,
+}
+impl SearchHistory {
+    fn new(items: &[Value]) -> Self {
+        let mut history = Self {
+            boundary_after: vec![false; items.len()],
+            skip: HashSet::new(),
+            queries: HashMap::new(),
+        };
+        let mut boundary = false;
+        for (index, item) in items.iter().enumerate().rev() {
+            history.boundary_after[index] = boundary;
+            boundary |= search_boundary(item);
+        }
+        for (index, item) in items.iter().enumerate() {
+            if !search_paused(item) || text(&item["id"]).trim().is_empty() {
+                continue;
+            }
+            for (next, continuation) in items.iter().enumerate().skip(index + 1) {
+                if search_boundary(continuation) {
+                    break;
+                }
+                if kind(continuation) == "web_search_call"
+                    && text(&continuation["id"]).trim() == text(&item["id"]).trim()
+                {
+                    history.skip.insert(index);
+                    let query = if search_query(item).is_empty() {
+                        history.queries.get(&index).cloned().unwrap_or_default()
+                    } else {
+                        search_query(item).to_owned()
+                    };
+                    history.queries.insert(next, query);
+                    break;
+                }
+            }
+        }
+        history
+    }
+
+    fn blocks(&self, index: usize, item: &Value) -> Vec<Value> {
+        if self.skip.contains(&index) {
+            return Vec::new();
+        }
+        let Some(id) = web_search_id(item) else {
+            return Vec::new();
+        };
+        let query = if search_query(item).is_empty() {
+            self.queries.get(&index).map(String::as_str).unwrap_or("")
+        } else {
+            search_query(item)
+        };
+        let mut input = json!({});
+        if !query.is_empty() {
+            input["query"] = json!(query);
+        }
+        let mut blocks =
+            vec![json!({"type":"server_tool_use","id":id,"name":"web_search","input":input})];
+        if !search_paused(item) || self.boundary_after[index] {
+            blocks.push(json!({"type":"web_search_tool_result","tool_use_id":id,"content":web_search_results(&item["results"]).unwrap_or_else(||json!([]))}));
+        }
+        blocks
+    }
+}
+
+pub(crate) fn web_search_restore_candidates(items: &[Value]) -> Vec<(usize, String)> {
+    if !items.iter().any(|item| kind(item) == "web_search_call") {
+        return Vec::new();
+    }
+    let history = SearchHistory::new(items);
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            if kind(item) != "web_search_call"
+                || history.skip.contains(&index)
+                || (search_paused(item) && !history.boundary_after[index])
+                || item["results"].is_object()
+                || array(&item["results"]).iter().any(|entry| {
+                    kind(entry) == "web_search_tool_result_error"
+                        || !text(&entry["encrypted_content"]).trim().is_empty()
+                })
+            {
+                return None;
+            }
+            web_search_id(item).map(|id| (index, id))
+        })
+        .collect()
+}
 pub fn translate(
     input: &Value,
     out: &mut Value,
@@ -480,7 +681,11 @@ pub fn translate(
         messages.push(json!({"role":"user","content":input["input"]}));
     }
     let mut used_results = HashSet::new();
-    for item in array(&input["input"]) {
+    let history = array(&input["input"])
+        .iter()
+        .any(|item| kind(item) == "web_search_call")
+        .then(|| SearchHistory::new(array(&input["input"])));
+    for (index, item) in array(&input["input"]).iter().enumerate() {
         let ty = kind(item);
         let raw = text(&item["call_id"]).trim();
         let id = call_ids
@@ -489,6 +694,12 @@ pub fn translate(
             .unwrap_or_else(|| sanitize_id(raw));
         match ty {
             "additional_tools" => continue,
+            "web_search_call" => {
+                let blocks = history.as_ref().unwrap().blocks(index, item);
+                if !blocks.is_empty() {
+                    append(&mut messages, "assistant", json!(blocks), true);
+                }
+            }
             "tool_search_call" | "tool_search_output" if !search => continue,
             "function_call" | "custom_tool_call" => {
                 let n = text(&item["name"]);
@@ -649,13 +860,34 @@ pub fn translate(
                 let content = if let Some(s) = content.as_str() {
                     json!(s)
                 } else {
-                    json!(array(content).iter().filter_map(|p|match kind(p){"input_text"|"output_text"|"text"=>Some(json!({"type":"text","text":p["text"]})),"input_image"=>Some(json!({"type":"image","source":{"type":"url","url":p.get("image_url").or_else(||p.get("url")).cloned().unwrap_or(Value::Null)}})),_=>None}).collect::<Vec<_>>())
+                    json!(array(content).iter().filter_map(|p| match kind(p) {
+                        "input_text" | "output_text" | "text" => {
+                            let mut block = json!({"type":"text","text":p["text"]});
+                            let citations: Vec<_> = array(&p["annotations"])
+                                .iter()
+                                .filter(|citation| !text(&citation["encrypted_index"]).trim().is_empty())
+                                .cloned()
+                                .collect();
+                            if !citations.is_empty() {
+                                block["citations"] = json!(citations);
+                            }
+                            if let Some(cache) = p.get("cache_control") {
+                                block["cache_control"] = cache.clone();
+                            }
+                            Some(block)
+                        }
+                        "input_image" => Some(json!({"type":"image","source":{"type":"url","url":p.get("image_url").or_else(||p.get("url")).cloned().unwrap_or(Value::Null)}})),
+                        _ => None,
+                    }).collect::<Vec<_>>())
                 };
-                append(&mut messages, role, content, false);
+                append(&mut messages, role, content, role == "assistant");
             }
         }
     }
-    for message in &mut messages {
+    out["messages"] = json!(messages);
+    strip_unbacked_search_citations(out);
+    let messages = out["messages"].as_array_mut().unwrap();
+    for message in messages.iter_mut() {
         if let Some(parts) = message["content"].as_array() {
             if parts.len() == 1
                 && parts[0]["type"] == "text"
@@ -669,7 +901,6 @@ pub fn translate(
     if messages.is_empty() && !system.is_empty() {
         messages.push(json!({"role":"user","content":[{"type":"text","text":""}]}));
     }
-    out["messages"] = json!(messages);
     if !system.is_empty() {
         out["system"] = json!(system);
     }
@@ -769,5 +1000,14 @@ mod tests {
         assert_eq!(out["tools"][0]["description"], "direct");
         assert_eq!(ids["a_b"], "a_b");
         assert_ne!(ids["a.b"], "a_b");
+    }
+    #[test]
+    fn web_search_results_restore_claude_type_and_preserve_encrypted_payload() {
+        let results =
+            json!([{"url":"https://example.com","encrypted_content":"opaque","title":"Result"}]);
+        assert_eq!(
+            web_search_results(&results).unwrap(),
+            json!([{"type":"web_search_result","url":"https://example.com","encrypted_content":"opaque","title":"Result"}])
+        );
     }
 }

@@ -25,6 +25,10 @@ async fn native_concurrent_context_ids_and_private_instance_images() {
     let (ready, mut observed) = tokio::sync::mpsc::unbounded_channel();
     let dispatcher = Arc::new(
         move |context: oxyproxy_api::plugin::HostCallContext, method: &str, body: &[u8]| {
+            if method == "host.auth.models" {
+                assert_eq!(body, b"{}");
+                return Ok(br#"{"ok":true,"result":{"credentials":[]}}"#.to_vec());
+            }
             assert_eq!(method, "host.log");
             ready
                 .send((
@@ -41,6 +45,30 @@ async fn native_concurrent_context_ids_and_private_instance_images() {
     let a = first.open_callback(CancellationToken::new()).unwrap();
     let b = first.open_callback(CancellationToken::new()).unwrap();
     let c = second.open_callback(CancellationToken::new()).unwrap();
+    let fresh = first.open_callback(CancellationToken::new()).unwrap();
+    let stale = json!({"host_callback_id":"closed-callback"});
+    assert_eq!(
+        first
+            .rpc_with_scope::<Value>(&fresh, "fixture.stale_log", &stale)
+            .await
+            .unwrap(),
+        json!({})
+    );
+    assert_eq!(
+        observed.recv().await.unwrap(),
+        ("first".to_owned(), first.instance_id(), None)
+    );
+    assert_eq!(
+        first
+            .rpc_with_scope::<Value>(
+                &fresh,
+                "fixture.host_call",
+                &json!({"host_method":"host.auth.models","host_empty":true}),
+            )
+            .await
+            .unwrap(),
+        json!({"credentials":[]})
+    );
     let calls: Vec<_> = [(&first, &a), (&first, &b), (&second, &c)]
         .into_iter()
         .map(|(plugin, scope)| {
@@ -77,7 +105,10 @@ async fn native_concurrent_context_ids_and_private_instance_images() {
     b.cancellation().cancel();
     c.cancellation().cancel();
     for call in calls {
-        assert_eq!(call.await.unwrap()["done"], true);
+        assert_eq!(
+            call.await.unwrap(),
+            json!({"done": true, "reason": "canceled", "error": "context canceled"}),
+        );
     }
     let foreign = second
         .rpc_with_scope::<Value>(&a, "fixture.callback", &json!({}))

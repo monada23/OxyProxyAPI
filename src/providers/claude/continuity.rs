@@ -134,16 +134,20 @@ pub fn withhold_thread(
             SseDecoder::default(),
             ThreadGate::default(),
             false,
+            false,
             store,
             profile,
             cancel,
         ),
-        |(mut input, mut decoder, mut gate, mut ended, store, profile, cancel)| async move {
+        |(mut input, mut decoder, mut gate, mut ended, mut eof, store, profile, cancel)| async move {
             if ended || gate.finished {
                 return None;
             }
             let result = loop {
-                if let Some(frame) = decoder.next_frame() {
+                if let Some(frame) = decoder
+                    .next_frame()
+                    .or_else(|| if eof { decoder.finish() } else { None })
+                {
                     match gate.push(frame) {
                         Ok((frames, id)) => {
                             if let Some(id) = id {
@@ -171,17 +175,17 @@ pub fn withhold_thread(
                             "Claude Thread event exceeds buffer limit",
                         ));
                     }
-                    match tokio::select! { _ = cancel.cancelled() => None, next = input.next() => next }
+                    if eof {
+                        break Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "upstream stream closed before message_stop",
+                        ));
+                    }
+                    match tokio::select! { _ = cancel.cancelled() => break Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "upstream stream closed before message_stop")), next = input.next() => next }
                     {
                         Some(Ok(bytes)) => decoder.push(&bytes),
                         Some(Err(error)) => break Err(std::io::Error::other(error.to_string())),
-                        None => {
-                            ended = true;
-                            break Err(std::io::Error::new(
-                                std::io::ErrorKind::UnexpectedEof,
-                                "upstream stream closed before message_stop",
-                            ));
-                        }
+                        None => eof = true,
                     }
                 }
             };
@@ -190,7 +194,7 @@ pub fn withhold_thread(
             }
             Some((
                 result,
-                (input, decoder, gate, ended, store, profile, cancel),
+                (input, decoder, gate, ended, eof, store, profile, cancel),
             ))
         },
     ))

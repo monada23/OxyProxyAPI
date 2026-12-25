@@ -310,3 +310,63 @@ fn decode_html(text: &str) -> String {
     result.push_str(rest);
     result
 }
+
+// CPA conductor_cooldown.go: redact full diagnostics before and after truncation.
+pub(crate) fn sanitize_renewal_message(raw: &str) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static PATTERNS: LazyLock<[(Regex, &str); 7]> = LazyLock::new(|| {
+        [
+        (Regex::new(r#"(?i)https?://[^\s\"'<>\\]+"#).unwrap(), "[redacted-url]"),
+        (Regex::new(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\b").unwrap(), "[redacted-token]"),
+        (Regex::new(r#"(?i)\bBearer\s+[^\s\"',}\\]+"#).unwrap(), "Bearer [redacted]"),
+        (Regex::new(r#"(?i)\b(access_token|refresh_token|id_token|client_secret|code_verifier|code_challenge|authorization)\s*([=:]|\"\s*:\s*\")\s*(?:(?:bearer|basic|token)\s+)?([^\s\"&',}\\]+)"#).unwrap(), "${1}=[redacted]"),
+        (Regex::new(r#"(?i)(?:[?&]|\b)(code|state)=([^\s\"&',}\\]+)"#).unwrap(), "${1}=[redacted]"),
+        (Regex::new(r#"(?i)(code|state)%3[dD]([^\s\"&',}\\%]+)"#).unwrap(), "${1}=[redacted]"),
+        (Regex::new(r#"(?i)(\"state\"\s*:\s*)\"([^\"]*)(?:\"|$)"#).unwrap(), "${1}\"[redacted]\""),
+    ]
+    });
+    static CODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)(\"code\"\s*:\s*)\"([^\"]*)(?:\"|$)"#).unwrap());
+    let redact = |raw: &str| {
+        let mut result = raw.to_owned();
+        for (pattern, replacement) in PATTERNS.iter() {
+            result = pattern.replace_all(&result, *replacement).into_owned();
+        }
+        CODE.replace_all(&result, |captures: &regex::Captures<'_>| {
+            if captures[0].ends_with('"')
+                && matches!(
+                    captures[2].trim().to_ascii_lowercase().as_str(),
+                    "refresh_outcome_unknown"
+                        | "refresh_token_reused"
+                        | "refresh_token_expired"
+                        | "refresh_token_invalidated"
+                        | "token_revoked"
+                        | "invalid_grant"
+                        | "invalid_client"
+                        | "invalid_request"
+                        | "invalid_request_error"
+                        | "unauthorized"
+                        | "rate_limit_exceeded"
+                        | "insufficient_quota"
+                        | "billing_hard_limit_reached"
+                        | "account_deactivated"
+                        | "context_length_exceeded"
+                        | "server_error"
+                        | "service_unavailable"
+                        | "bad_gateway"
+                        | "model_not_found"
+                )
+            {
+                captures[0].to_owned()
+            } else {
+                format!("{}\"[redacted]\"", &captures[1])
+            }
+        })
+        .into_owned()
+    };
+    redact(&safe_diagnostic(&redact(raw)))
+}

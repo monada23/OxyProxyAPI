@@ -179,6 +179,13 @@ async fn settings_and_config_lists_persist_through_real_management_routes() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, fixture["settings"]["response"]);
+    let manager = app.config_manager.as_ref().unwrap();
+    let saved = manager.file_snapshot().unwrap();
+    let document = Config::document_value(&saved.bytes).unwrap();
+    assert_eq!(document["debug"], true);
+    assert_eq!(document["api-keys"], json!(["old-key"]));
+    app.reload().await.unwrap();
+    assert_eq!(manager.file_snapshot().unwrap().etag, saved.etag);
     assert_eq!(
         app.config
             .read()
@@ -200,7 +207,13 @@ async fn settings_and_config_lists_persist_through_real_management_routes() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, fixture["api_keys"]["response"]);
+    let saved = manager.file_snapshot().unwrap();
+    assert_eq!(
+        Config::document_value(&saved.bytes).unwrap()["api-keys"],
+        fixture["api_keys"]["persisted"]
+    );
     app.reload().await.unwrap();
+    assert_eq!(manager.file_snapshot().unwrap().etag, saved.etag);
     assert_eq!(
         app.config
             .read()
@@ -235,7 +248,7 @@ async fn non_owned_operation_returns_the_original_request() {
     app.shutdown().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn real_management_routes_match_source_handler_observations() {
     let oracle: Value = serde_json::from_str(include_str!(
         "fixtures/compat/legacy_config_operations/source.json"
@@ -243,12 +256,19 @@ async fn real_management_routes_match_source_handler_observations() {
     .unwrap();
     let (router, app, _temp) = test_server().await;
     for (index, case) in oracle["cases"].as_array().unwrap().iter().enumerate() {
-        let (status, body, headers) = json_request(
+        let path = case["path"].as_str().unwrap();
+        // The Go fixture registers the current provider credentials before reading their indexes.
+        if case["method"] == "GET"
+            && (path.ends_with("-api-key") || path.ends_with("/openai-compatibility"))
+        {
+            app.tasks.join().await.unwrap();
+        }
+        let (status, body, headers) = tokio::task::unconstrained(json_request(
             &router,
             case["method"].as_str().unwrap(),
-            case["path"].as_str().unwrap(),
+            path,
             case["request"].clone(),
-        )
+        ))
         .await;
         assert_eq!(
             status.as_u16(),
@@ -372,6 +392,7 @@ async fn grouped_config_routes_match_source_and_preserve_persisted_stream() {
             case["comment_retained"].as_bool().unwrap()
         );
     }
+    app.reload().await.unwrap();
     let credentials = app.scheduler.credentials();
     assert_eq!(credentials.len(), 1);
     assert_eq!(credentials[0].attributes["api_key"], "new");
@@ -444,9 +465,16 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
             case["status"].as_u64().unwrap() as u16,
             "{method} {path}"
         );
+        let mut expected = case["response"].clone();
+        if expected["max-retry-credentials"]
+            .as_i64()
+            .is_some_and(|value| value < 0)
+        {
+            expected["max-retry-credentials"] = json!(0);
+        }
         assert_eq!(
             serde_json::from_slice::<Value>(&body).unwrap(),
-            case["response"],
+            expected,
             "{method} {path}"
         );
         assert_eq!(
@@ -468,12 +496,7 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
                 .strip_prefix("/v0/management/")
                 .unwrap()
                 .replace('/', ".");
-            let document = Config::document_value(&persisted).unwrap();
-            assert_eq!(
-                document.pointer(path.strip_prefix("/v0/management").unwrap()),
-                Some(expected),
-                "persisted PATCH {path}"
-            );
+            let persisted_config = Config::parse_yaml(&persisted).unwrap();
             let runtime_expected = if path.ends_with("/max-retry-credentials")
                 && expected.as_i64().is_some_and(|value| value < 0)
             {
@@ -481,6 +504,12 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
             } else {
                 expected.clone()
             };
+            assert_eq!(
+                persisted_config.get(&key),
+                Some(&runtime_expected),
+                "persisted PATCH {path}"
+            );
+            app.reload().await.unwrap();
             assert_eq!(
                 app.config.read().unwrap().get(&key),
                 Some(&runtime_expected),
@@ -536,6 +565,7 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
             Some(&expected),
             "persisted PATCH {path}"
         );
+        app.tasks.join().await.unwrap();
         assert_eq!(
             app.config.read().unwrap().get(&key),
             Some(&expected),
@@ -553,18 +583,29 @@ async fn scalar_patch_aliases_match_pinned_put_observations_and_presence_semanti
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn v0_config_yaml_put_replaces_stream_and_get_returns_exact_persisted_bytes() {
     let initial = "# original Ω\nport: 8317\ndebug: false\napi-keys: [old-key]\n---\nopaque: old\n";
-    let replacement = "# replacement Ω\nport: 8317\ndebug: true\nrequest-retry: 6\napi-keys: [new-key]\nserver: {server-id: \"11111111-1111-4111-8111-111111111111\"}\n---\n# replacement suffix\nopaque: 'new Ω'\n";
+    let replacement = "# replacement Ω\nport: 8317\ndebug: yes\nlogs-max-total-size-mb: -1\nerror-logs-max-files: -1\nmax-retry-credentials: -1\nrequest-retry: 6\napi-keys: [new-key]\nserver: {server-id: \"11111111-1111-4111-8111-111111111111\"}\n---\n# replacement suffix\nopaque: 'new Ω'\n";
     let (router, app, temp) = authenticated_config_server(initial.as_bytes()).await;
     let manager = app.config_manager.as_ref().unwrap();
     let before = manager.snapshot().unwrap();
     let (status, body, headers) =
         management_config_request(&router, "GET", "/v0/management/config.yaml", "", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, initial.as_bytes());
+    assert_eq!(body, before.bytes.as_ref());
     assert_eq!(headers["content-type"], "application/yaml; charset=utf-8");
     assert_eq!(headers["cache-control"], "no-store");
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert!(!headers.contains_key("etag"));
+
+    let invalid = b"port: 8317\nserver: {trusted-proxies: [not-an-ip]}\n";
+    std::fs::write(temp.path().join("config.yaml"), invalid).unwrap();
+    let damaged = manager.file_snapshot().unwrap();
+    assert_eq!(damaged.bytes.as_ref(), invalid);
+    assert!(manager.snapshot().is_err());
+    let (status, body, _) =
+        management_config_request(&router, "GET", "/v0/management/config.yaml", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_slice(), invalid);
+    assert_eq!(app.config.read().unwrap().get("debug"), Some(&json!(false)));
 
     // Unlike v8, the pinned v0 YAML endpoint does not apply If-Match fencing.
     let (status, body, headers) = management_config_request(
@@ -588,6 +629,7 @@ async fn v0_config_yaml_put_replaces_stream_and_get_returns_exact_persisted_byte
         replacement.as_bytes()
     );
     assert_eq!(after.bytes.as_ref(), replacement.as_bytes());
+    app.tasks.join().await.unwrap();
     assert_eq!(app.config.read().unwrap().get("debug"), Some(&json!(true)));
     assert_eq!(
         app.config.read().unwrap().get("request-retry"),
@@ -599,15 +641,62 @@ async fn v0_config_yaml_put_replaces_stream_and_get_returns_exact_persisted_byte
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, replacement.as_bytes());
     assert_eq!(headers["cache-control"], "no-store");
-    let (status, body, headers) =
-        management_config_request(&router, "GET", "/v0/management/debug", "", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&body).unwrap(),
-        json!({"debug":true})
-    );
-    assert!(!headers.contains_key("etag"));
+    for (path, expected) in [
+        ("debug", json!(true)),
+        ("logs-max-total-size-mb", json!(0)),
+        ("error-logs-max-files", json!(10)),
+        ("max-retry-credentials", json!(0)),
+    ] {
+        let (status, body, headers) =
+            management_config_request(&router, "GET", &format!("/v0/management/{path}"), "", None)
+                .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({path:expected})
+        );
+        assert_eq!(app.config.read().unwrap().get(path), Some(&expected));
+        assert!(!headers.contains_key("etag"));
+    }
     assert_eq!(manager.snapshot().unwrap().bytes, after.bytes);
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v8_openai_compatibility_config_get_projection_can_be_put_back() {
+    let initial = "config-version: 8\nserver: {port: 8317, server-id: 11111111-1111-4111-8111-111111111111}\naccess: {api-keys: [old-key]}\napi-keys:\n  openai-compatibility:\n    - name: Compat\n      base-url: https://compat.invalid/v1\n      keys:\n        - api-key: compat-key\n      models:\n        - name: compat-model\n          alias: public-model\n";
+    let (router, app, _temp) = authenticated_config_server(initial.as_bytes()).await;
+    let (status, body, headers) =
+        management_config_request(&router, "GET", "/v8/management/config", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let config: Value = serde_json::from_slice(&body).unwrap();
+    let groups = config["api-keys"]["openai-compatibility"].clone();
+    assert_eq!(groups[0]["keys"][0]["api-key"], "compat-key");
+
+    let (status, body, _) = management_config_request(
+        &router,
+        "PUT",
+        "/v8/management/config/api-keys/openai-compatibility",
+        &groups.to_string(),
+        Some(headers["etag"].to_str().unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["status"],
+        "ok"
+    );
+
+    let snapshot = app.config_manager.as_ref().unwrap().snapshot().unwrap();
+    assert_eq!(
+        snapshot.config.value["openai-compatibility"][0]["api-key-entries"][0]["api-key"],
+        "compat-key"
+    );
+    let persisted = Config::document_value(&snapshot.bytes).unwrap();
+    assert_eq!(
+        persisted["api-keys"]["openai-compatibility"][0]["keys"][0]["api-key"],
+        "compat-key"
+    );
     app.shutdown().await.unwrap();
 }
 
@@ -654,6 +743,7 @@ async fn v8_config_wildcard_delete_preserves_siblings_stream_and_exact_byte_fenc
     let text = std::str::from_utf8(&first.bytes).unwrap();
     assert!(text.contains("# retained Ω"));
     assert!(text.contains("# sibling Ω"));
+    app.tasks.join().await.unwrap();
     assert_eq!(
         app.config
             .read()
@@ -662,6 +752,22 @@ async fn v8_config_wildcard_delete_preserves_siblings_stream_and_exact_byte_fenc
         None
     );
 
+    for method in ["PUT", "PATCH"] {
+        let (status, body, _) = management_config_request(
+            &router,
+            method,
+            "/v8/management/config/access/api-keys/0",
+            "\"replacement\"",
+            Some(&current_etag),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"invalid_path"})
+        );
+        assert_eq!(manager.file_snapshot().unwrap().etag, first.etag);
+    }
     for (path, etag, expected_status, error) in [
         (
             path,
@@ -688,7 +794,7 @@ async fn v8_config_wildcard_delete_preserves_siblings_stream_and_exact_byte_fenc
             "not_found",
         ),
         (
-            "/v8/management/config",
+            "/v8/management/config/",
             None,
             StatusCode::BAD_REQUEST,
             "cannot_delete_config",
@@ -743,6 +849,7 @@ async fn v8_config_wildcard_delete_preserves_siblings_stream_and_exact_byte_fenc
         Config::document_value(&final_snapshot.bytes).unwrap()["plugins"]["configs"]["fixture"]["config"],
         json!({"empty":{}})
     );
+    app.tasks.join().await.unwrap();
     assert_eq!(
         app.config
             .read()
@@ -850,7 +957,14 @@ async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management(
         let file = temp.path().join("config.yaml");
         let manager = app.config_manager.as_ref().unwrap();
         let before = manager.snapshot().unwrap();
-        assert_eq!(before.bytes.as_ref(), initial.as_bytes());
+        let startup = Config::document_value(&before.bytes).unwrap();
+        assert!(
+            bcrypt::verify(
+                "config-management-secret",
+                startup["remote-management"]["secret-key"].as_str().unwrap()
+            )
+            .unwrap()
+        );
         let mut etag = format!("\"{}\"", before.etag);
         let (status, body, headers) =
             management_config_request(&router, "GET", "/v8/management/config.yaml", "", None).await;
@@ -869,7 +983,7 @@ async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management(
             "access": {"api-keys":["bootstrap-client"]},
             "management": {
                 "allow-remote":false,
-                "secret-key":"config-management-secret",
+                "secret-key":startup["remote-management"]["secret-key"],
                 "disable-control-panel":false,
                 "disable-auto-update-panel":true,
             },
@@ -883,15 +997,23 @@ async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management(
         assert_eq!(std::fs::read(&file).unwrap(), before.bytes.as_ref());
         assert_eq!(manager.snapshot().unwrap().etag, before.etag);
 
-        for (method, path, strategy) in [
-            ("PUT", "/v8/management/config.yaml", "fill-first"),
-            ("PATCH", "/v8/management/config/routing", "round-robin"),
+        for (method, path, strategy, retries) in [
+            ("PUT", "/v8/management/config.yaml", "fill-first", 1),
+            ("PATCH", "/v8/management/config/routing", "round-robin", 2),
+            ("PATCH", "/v8/management/config", "weighted-round-robin", 3),
         ] {
             expected["routing"]["strategy"] = json!(strategy);
+            expected["routing"]["retry"] = json!({"request-retry": retries});
             let update = if method == "PUT" {
-                published_yaml.replacen("strategy: round-robin", "strategy: fill-first", 1)
-            } else {
+                published_yaml.replacen(
+                    "strategy: round-robin",
+                    &format!("strategy: {strategy}\n  retry:\n    request-retry: {retries}"),
+                    1,
+                )
+            } else if path.ends_with("/routing") {
                 expected["routing"].to_string()
+            } else {
+                json!({"routing": expected["routing"]}).to_string()
             };
             let (status, body, headers) =
                 management_config_request(&router, method, path, &update, Some(&etag)).await;
@@ -916,9 +1038,14 @@ async fn bootstrap_v8_yaml_round_trips_routing_through_authenticated_management(
             let persisted: Value =
                 serde_saphyr::from_str(std::str::from_utf8(&saved.bytes).unwrap()).unwrap();
             assert_eq!(persisted, expected);
+            app.tasks.join().await.unwrap();
             assert_eq!(
                 app.config.read().unwrap().get("routing.strategy"),
                 Some(&json!(strategy))
+            );
+            assert_eq!(
+                app.config.read().unwrap().get("request-retry"),
+                Some(&json!(retries))
             );
             assert_eq!(
                 app.config.read().unwrap().get("host"),
@@ -1050,6 +1177,7 @@ async fn config_key_reload_replaces_public_authentication_without_history() {
     )
     .await;
     assert_eq!((status, body), (StatusCode::OK, json!({"status":"ok"})));
+    app.reload().await.unwrap();
     let redis = Arc::new(oxyproxy_api::runtime::redis_output::RedisOutput::new(
         app.config.clone(),
         oxyproxy_api::http::legacy::ManagementAuth::new(Default::default()),
@@ -1079,6 +1207,7 @@ async fn config_key_reload_replaces_public_authentication_without_history() {
     }
     let (status, _, _) = json_request(&router, "PUT", "/v0/management/api-keys", json!([])).await;
     assert_eq!(status, StatusCode::OK);
+    app.reload().await.unwrap();
     for key in [None, Some("old-key")] {
         let mut request = AxumRequest::get("/v1/models");
         if let Some(key) = key {
@@ -1094,6 +1223,726 @@ async fn config_key_reload_replaces_public_authentication_without_history() {
             StatusCode::OK
         );
     }
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v0_config_projects_running_settings_and_grouped_credentials_without_raw_fields() {
+    let initial = json!({
+        "config-version":8,
+        "server":{"host":"127.0.0.1","port":8317,"github-token":"private","response-compression":{"enabled":false}},
+        "management":{"disable-control-panel":true},
+        "access":{"api-keys":["client"]},
+        "routing":{"session-affinity-subagents":false,"retry":{"request-retry":2}},
+        "api-keys":{
+            "openai-compatibility":[{
+                "name":"pair-local", "base-url":"http://127.0.0.1:1/v1",
+                "keys":[{"api-key":"synthetic","auth_index":"internal"}],
+                "models":[{"name":"pair-native","alias":"pair-chat"}]
+            }],
+            "codex":[{
+                "name":"group", "base-url":"http://127.0.0.1:1", "disable-cooling":false,
+                "connection-pool":{"enabled":true},
+                "keys":[{"api-key":"example", "request-retry":0, "connection-pool":{"idle-conn-timeout":"2s"}}],
+                "models":[{"name":"model", "thinking":{"zero-allowed":true}}]
+            }]
+        },
+        "plugins":{
+            "store-auth":[{"match":"https://example.com", "type":"bearer", "token-env":"TOKEN", "apply-to":["Registry"]}],
+            "configs":{"fixture":{"priority":0,"config":{"secret":"hidden"}}}
+        },
+        "unknown":"hidden"
+    });
+    let (router, app, temp) = authenticated_config_server(initial.to_string().as_bytes()).await;
+    std::fs::write(temp.path().join("config.yaml"), b"config-version: 9\n").unwrap();
+    let (status, body, _) =
+        management_config_request(&router, "GET", "/v0/management/config", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let config: Value = serde_json::from_slice(&body).unwrap();
+    for key in [
+        "host",
+        "port",
+        "github-token",
+        "auth-dir",
+        "remote-management",
+        "server",
+        "management",
+        "access",
+        "config-version",
+        "unknown",
+        "oauth-settings",
+        "nonstream-keepalive-interval",
+    ] {
+        assert!(config.get(key).is_none(), "{key}");
+    }
+    assert_eq!(config["api-keys"], json!(["client"]));
+    assert_eq!(config["request-retry"], 2);
+    assert_eq!(
+        config["routing"],
+        json!({"session-affinity-subagents":false})
+    );
+    assert_eq!(
+        config["response-compression"],
+        json!({"enabled":false,"min-bytes":0})
+    );
+    assert_eq!(config["antigravity"], json!({"connection-pool":{}}));
+    assert_eq!(config["claude"]["cloak"], json!({}));
+    assert_eq!(config["streaming"], json!({}));
+    assert_eq!(config.get("gemini-api-key"), Some(&Value::Null));
+    assert_eq!(
+        config["openai-compatibility"],
+        json!([{
+            "name":"pair-local", "base-url":"http://127.0.0.1:1/v1",
+            "api-key-entries":[{"api-key":"synthetic"}],
+            "models":[{"name":"pair-native","alias":"pair-chat"}]
+        }])
+    );
+    assert_eq!(
+        config["codex-api-key"],
+        json!([{
+            "api-key":"example", "base-url":"http://127.0.0.1:1", "proxy-url":"", "disable-cooling":false,
+            "request-retry":0, "connection-pool":{"enabled":true,"idle-conn-timeout":"2s"},
+            "models":[{"name":"model","alias":"","thinking":{"zero_allowed":true}}]
+        }])
+    );
+    assert_eq!(
+        config["plugins"]["configs"],
+        json!({"fixture":{"enabled":false}})
+    );
+    assert_eq!(
+        config["plugins"]["store-auth"],
+        json!([{"match":"https://example.com", "type":"bearer", "token_env":"TOKEN", "apply_to":["registry"]}])
+    );
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn v0_save_normalizes_mixed_settings_when_routing_uses_v8_retry() {
+    let (router, app, _temp) = test_server_with_yaml(
+        b"port: 8317\ndebug: false\napi-keys: [client]\nrouting: {retry: {request-retry: 2}}\n",
+    )
+    .await;
+    let (status, body, _) = json_request(
+        &router,
+        "PUT",
+        "/v0/management/debug",
+        json!({"value":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let manager = app.config_manager.as_ref().unwrap();
+    let saved = manager.file_snapshot().unwrap();
+    let doc = Config::document_value(&saved.bytes).unwrap();
+    assert_eq!(doc["config-version"], 8);
+    assert_eq!(doc["server"]["port"], 8317);
+    assert_eq!(doc["observability"]["logs"]["debug"], true);
+    assert_eq!(doc["access"]["api-keys"], json!(["client"]));
+    assert_eq!(doc["routing"]["retry"]["request-retry"], 2);
+    assert_eq!(doc["routing"]["cooldown"]["disable-cooling"], false);
+    assert_eq!(
+        doc["observability"]["usage"]["redis-usage-queue-retention-seconds"],
+        60
+    );
+    assert_eq!(
+        doc["credentials"]["concurrency"]["release-flush-interval"],
+        "250ms"
+    );
+    assert_eq!(doc["credentials"]["in-flight"]["max-part-count"], 64);
+    assert_eq!(doc["oauth"]["providers"]["aistudio"]["ws-auth"], true);
+    app.reload().await.unwrap();
+    assert_eq!(manager.file_snapshot().unwrap().etag, saved.etag);
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn webui_provider_save_uses_block_yaml_and_keeps_the_stream() {
+    let initial = b"config-version: 8\nserver: {port: 8317}\naccess: {api-keys: [client]} # client access\n---\nopaque: [1, 2]\n";
+    let (router, app, temp) = authenticated_config_server(initial).await;
+    let path = "/v8/management/config/api-keys/openai-compatibility";
+    let groups = json!([{"name":"compat-provider","base-url":"https://api.example.com","headers":{"User-Agent":"$User-Agent"},"models":[{"alias":"coding","name":"gpt-4o"}],"keys":[{"api-key":"synthetic-key"}]}]);
+    let (status, body, _) =
+        management_config_request(&router, "PUT", path, &groups.to_string(), None).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let saved = std::fs::read_to_string(temp.path().join("config.yaml")).unwrap();
+    assert!(
+        saved.contains("openai-compatibility:\n    - name:"),
+        "{saved}"
+    );
+    assert!(saved.contains("headers:\n        User-Agent:"));
+    assert!(saved.contains("models:\n        - alias:"));
+    assert!(saved.contains("# client access"));
+    assert!(saved.ends_with("---\nopaque: [1, 2]\n"));
+    assert_eq!(
+        Config::document_value(saved.as_bytes()).unwrap()["api-keys"]["openai-compatibility"],
+        groups
+    );
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v0_model_thinking_json_names_roundtrip_through_grouped_yaml() {
+    let (router, app, temp) =
+        test_server_with_yaml(b"config-version: 8\nserver: {port: 8317}\napi-keys: {codex: []}\n")
+            .await;
+    let path = "/v0/management/codex-api-key";
+    let models = json!([{"name":"native","alias":"chat","thinking":{"dynamic_allowed":true,"zero_allowed":true}}]);
+    let (status, _, _) = json_request(
+        &router,
+        "PUT",
+        path,
+        json!([{
+            "api-key":"example", "base-url":"http://127.0.0.1:1", "models":models
+        }]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let yaml =
+        Config::document_value(&std::fs::read(temp.path().join("config.yaml")).unwrap()).unwrap();
+    assert_eq!(
+        yaml["api-keys"]["codex"][0]["models"][0]["thinking"],
+        json!({"dynamic-allowed":true,"zero-allowed":true})
+    );
+    let (status, body, _) = json_request(&router, "GET", path, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["codex-api-key"][0]["models"], models);
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v8_json_turn_roundtrips_match_exact_endpoints_and_yaml_replaces_secrets() {
+    let initial = "# relay comment\nconfig-version: 8\nserver: {port: 8317, server-id: 11111111-1111-4111-8111-111111111111}\noauth:\n  providers:\n    codex:\n      live-media-relay:\n        ice-servers:\n          - {urls: ['turn:a', 'turns:backup'], username: first, credential: first-secret}\n          - {urls: ['turn:b'], username: second, credential: second-secret}\n          - {urls: ['turn:a', 'turns:backup'], username: duplicate, credential: duplicate-secret}\n---\n# untouched suffix\nopaque: retained\n";
+    let (router, app, temp) = authenticated_config_server(initial.as_bytes()).await;
+    let file = temp.path().join("config.yaml");
+    let seed = Config::document_value(initial.as_bytes()).unwrap();
+    let pointer = "/oauth/providers/codex/live-media-relay/ice-servers";
+    let path = format!("/v8/management/config{pointer}");
+    let (status, body, _) =
+        management_config_request(&router, "GET", "/v0/management/config", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let legacy: Value = serde_json::from_slice(&body).unwrap();
+    let expected = json!([
+        {"urls":["turn:a","turns:backup"]}, {"urls":["turn:b"]},
+        {"urls":["turn:a","turns:backup"]},
+    ]);
+    assert_eq!(
+        legacy.pointer("/codex/live-media-relay/ice-servers"),
+        Some(&expected)
+    );
+    assert!(legacy.get("oauth").is_none());
+    let (status, body, _) =
+        management_config_request(&router, "GET", "/v0/management/config.yaml", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        Config::document_value(&body).unwrap().pointer(pointer),
+        seed.pointer(pointer)
+    );
+    let (status, body, headers) =
+        management_config_request(&router, "GET", "/v8/management/config", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let redacted: Value = serde_json::from_slice(&body).unwrap();
+    assert!(redacted.get("api-keys").is_none());
+    assert_eq!(
+        redacted.pointer(pointer).unwrap(),
+        &json!([
+            {"urls":["turn:a","turns:backup"]}, {"urls":["turn:b"]},
+            {"urls":["turn:a","turns:backup"]},
+        ])
+    );
+    let (status, body, headers) = management_config_request(
+        &router,
+        "PUT",
+        "/v8/management/config",
+        &redacted.to_string(),
+        Some(headers["etag"].to_str().unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let saved = app.config_manager.as_ref().unwrap().snapshot().unwrap();
+    assert_eq!(headers["etag"], format!("\"{}\"", saved.etag));
+    assert_eq!(
+        Config::document_value(&saved.bytes)
+            .unwrap()
+            .pointer(pointer),
+        seed.pointer(pointer)
+    );
+    assert!(
+        saved
+            .bytes
+            .ends_with(b"---\n# untouched suffix\nopaque: retained\n")
+    );
+
+    for (update, expected) in [
+        (
+            json!([{"urls":["turn:b"]}, {"urls":["turn:a","turns:backup"]}, {"urls":["turn:a","turns:backup"]}]),
+            json!([{"urls":["turn:b"],"username":"second","credential":"second-secret"}, {"urls":["turn:a","turns:backup"],"username":"first","credential":"first-secret"}, {"urls":["turn:a","turns:backup"],"username":"duplicate","credential":"duplicate-secret"}]),
+        ),
+        (
+            json!([{"urls":["turn:changed"]}, {"urls":["turns:backup","turn:a"]}]),
+            json!([{"urls":["turn:changed"]}, {"urls":["turns:backup","turn:a"]}]),
+        ),
+        (
+            json!([{"urls":["turn:a","turns:backup"],"username":null,"credential":""}, {"urls":["turn:b"],"username":"","credential":null}]),
+            json!([{"urls":["turn:a","turns:backup"],"username":null,"credential":""}, {"urls":["turn:b"],"username":"","credential":null}]),
+        ),
+        (
+            json!([{"urls":["turn:b"],"username":"replacement"}]),
+            json!([{"urls":["turn:b"],"username":"replacement","credential":"second-secret"}]),
+        ),
+    ] {
+        for method in ["PUT", "PATCH"] {
+            std::fs::write(&file, initial).unwrap();
+            let (status, body, _) =
+                management_config_request(&router, method, &path, &update.to_string(), None).await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{method}: {update}: {}",
+                String::from_utf8_lossy(&body)
+            );
+            let saved = std::fs::read(&file).unwrap();
+            assert_eq!(
+                Config::document_value(&saved).unwrap().pointer(pointer),
+                Some(&expected)
+            );
+            assert!(
+                std::str::from_utf8(&saved)
+                    .unwrap()
+                    .contains("# relay comment")
+            );
+            assert!(saved.ends_with(b"---\n# untouched suffix\nopaque: retained\n"));
+        }
+    }
+    let (status, body, _) = management_config_request(
+        &router,
+        "PUT",
+        "/v8/management/config.yaml",
+        &redacted.to_string(),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let saved = Config::document_value(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved.pointer(pointer), redacted.pointer(pointer));
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v8_opaque_plugin_keys_survive_subtree_and_root_json_roundtrips() {
+    let initial = json!({
+        "config-version":8,
+        "server":{"port":8317,"server-id":"11111111-1111-4111-8111-111111111111"},
+        "api-keys":{"gemini":[{"keys":[{"api-key":"synthetic-key","headers":{"auth_index":"opaque-header"}}]}]},
+        "plugins":{"configs":{"fixture":{"config":{
+            "secret-key":"opaque-secret", "auth_index":"opaque-index", "auth-index":"opaque-hyphen",
+            "nested":{"ice-servers":[{"username":"opaque-user","credential":"opaque-value"}]},
+            "api-keys":{"fixture":[{"auth_index":"opaque-nested"}]},
+        }}}},
+    });
+    let (router, app, temp) = authenticated_config_server(initial.to_string().as_bytes()).await;
+    let pointer = "/plugins/configs/fixture/config";
+    for path in [
+        format!("/v8/management/config{pointer}"),
+        "/v8/management/config".into(),
+    ] {
+        let (status, body, headers) =
+            management_config_request(&router, "GET", &path, "", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let view: Value = serde_json::from_slice(&body).unwrap();
+        if path.ends_with(pointer) {
+            assert_eq!(Some(&view), initial.pointer(pointer));
+        } else {
+            assert_eq!(view.pointer(pointer), initial.pointer(pointer));
+            assert!(view["api-keys"]["gemini"][0]["keys"][0]["auth_index"].is_string());
+        }
+        let (status, _, _) = management_config_request(
+            &router,
+            "PUT",
+            &path,
+            &view.to_string(),
+            Some(headers["etag"].to_str().unwrap()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let saved =
+            Config::document_value(&std::fs::read(temp.path().join("config.yaml")).unwrap())
+                .unwrap();
+        assert_eq!(saved.pointer(pointer), initial.pointer(pointer));
+        let key = &saved["api-keys"]["gemini"][0]["keys"][0];
+        assert!(key.get("auth_index").is_none());
+        assert_eq!(key["headers"]["auth_index"], "opaque-header");
+    }
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v8_home_revisions_are_read_only_at_every_management_write_boundary() {
+    let base = json!({"config-version":8,"server":{"port":8317,"server-id":"11111111-1111-4111-8111-111111111111"}});
+    let mut initial = base.clone();
+    initial["credentials"] =
+        json!({"concurrency":{"lifecycle-config-revision":1,"observation-barrier-revision":1}});
+    initial["plugins"] = json!({"auth-revision":1});
+    let (router, app, temp) = authenticated_config_server(initial.to_string().as_bytes()).await;
+    let file = temp.path().join("config.yaml");
+    for field in [
+        "credentials/concurrency/lifecycle-config-revision",
+        "credentials/concurrency/observation-barrier-revision",
+        "plugins/auth-revision",
+    ] {
+        let pointer = format!("/{field}");
+        let path = format!("/v8/management/config/{field}");
+        let mut changed = initial.clone();
+        *changed.pointer_mut(&pointer).unwrap() = json!(2);
+        let mut removed = initial.clone();
+        let (parent, leaf) = pointer.rsplit_once('/').unwrap();
+        let parent_route = format!("/v8/management/config{parent}");
+        removed
+            .pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(leaf);
+        for (method, route, body) in [
+            ("PUT", path.as_str(), "2".into()),
+            ("PATCH", path.as_str(), "null".into()),
+            ("DELETE", path.as_str(), String::new()),
+            (
+                "PUT",
+                parent_route.as_str(),
+                changed.pointer(parent).unwrap().to_string(),
+            ),
+            ("PUT", "/v8/management/config", removed.to_string()),
+            ("PATCH", "/v8/management/config", changed.to_string()),
+            ("PUT", "/v8/management/config.yaml", changed.to_string()),
+            ("PUT", "/v8/management/config.yaml", removed.to_string()),
+            ("DELETE", parent_route.as_str(), String::new()),
+        ] {
+            let before = std::fs::read(&file).unwrap();
+            let (status, body, _) =
+                management_config_request(&router, method, route, &body, None).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{method} {route}");
+            let expected_field = if method == "DELETE"
+                && route == parent_route
+                && parent == "/credentials/concurrency"
+            {
+                "credentials/concurrency/lifecycle-config-revision"
+            } else {
+                field
+            };
+            assert_eq!(
+                serde_json::from_slice::<Value>(&body).unwrap(),
+                json!({"error":"read_only_field","field":expected_field})
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), before);
+        }
+        std::fs::write(&file, base.to_string()).unwrap();
+        let (status, body, _) = management_config_request(&router, "PUT", &path, "1", None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"error":"read_only_field","field":field})
+        );
+        std::fs::write(&file, initial.to_string()).unwrap();
+        let (status, _, _) = management_config_request(&router, "PUT", &path, "1", None).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v8_yaml_roundtrip_preserves_legacy_home_revisions() {
+    let initial = "# legacy revisions\nport: 8317\nserver: {server-id: 11111111-1111-4111-8111-111111111111}\ncredential-concurrency: {lifecycle-config-revision: 7, observation-barrier-revision: 9}\nplugins: {auth-revision: 11}\n---\n# untouched suffix\nopaque: retained\n";
+    let (router, app, temp) = authenticated_config_server(initial.as_bytes()).await;
+    let file = temp.path().join("config.yaml");
+    let (status, body, headers) =
+        management_config_request(&router, "GET", "/v8/management/config.yaml", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let view = Config::document_value(&body).unwrap();
+    assert_eq!(
+        view["credentials"]["concurrency"]["lifecycle-config-revision"],
+        7
+    );
+    assert_eq!(
+        view["credentials"]["concurrency"]["observation-barrier-revision"],
+        9
+    );
+    assert_eq!(view["plugins"]["auth-revision"], 11);
+    let (status, response, _) = management_config_request(
+        &router,
+        "PUT",
+        "/v8/management/config.yaml",
+        std::str::from_utf8(&body).unwrap(),
+        Some(headers["etag"].to_str().unwrap()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let saved = std::fs::read(&file).unwrap();
+    assert_eq!(Config::document_value(&saved).unwrap(), view);
+    assert!(saved.ends_with(b"---\n# untouched suffix\nopaque: retained\n"));
+    for field in [
+        "credentials/concurrency/lifecycle-config-revision",
+        "credentials/concurrency/observation-barrier-revision",
+        "plugins/auth-revision",
+    ] {
+        std::fs::write(&file, initial).unwrap();
+        let mut changed = view.clone();
+        *changed.pointer_mut(&format!("/{field}")).unwrap() = json!(12);
+        let (status, response, _) = management_config_request(
+            &router,
+            "PUT",
+            "/v8/management/config.yaml",
+            &changed.to_string(),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&response).unwrap(),
+            json!({"error":"read_only_field","field":field})
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), initial.as_bytes());
+    }
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v8_runtime_yaml_remains_a_lossless_projected_view_for_repair() {
+    let initial = "config-version: 8\nserver: {port: 8317, server-id: 11111111-1111-4111-8111-111111111111}\n";
+    let (router, app, temp) = authenticated_config_server(initial.as_bytes()).await;
+    let file = temp.path().join("config.yaml");
+    let manager = app.config_manager.as_ref().unwrap();
+    for (port, proxies, field, repair) in [
+        (
+            "8317",
+            "not-an-ip",
+            "trusted-proxies",
+            json!(["127.0.0.0/8"]),
+        ),
+        ("not-a-port", "127.0.0.0/8", "port", json!(8318)),
+    ] {
+        let damaged = format!(
+            "# repairable settings\nport: {port} # listener comment\ntrusted-proxies: [{proxies}]\ncredential-concurrency: {{lifecycle-config-revision: 7, observation-barrier-revision: 9}}\ncodex:\n  live-media-relay:\n    ice-servers:\n      - {{urls: ['turn:relay.invalid'], username: synthetic-user, credential: synthetic-secret}}\n---\n# untouched suffix\nopaque: retained\n"
+        );
+        std::fs::write(&file, &damaged).unwrap();
+        let disk = manager.file_snapshot().unwrap();
+        let (status, body, headers) =
+            management_config_request(&router, "GET", "/v8/management/config.yaml", "", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["etag"], format!("\"{}\"", disk.etag));
+        let yaml = std::str::from_utf8(&body).unwrap();
+        assert!(yaml.contains("# repairable settings"));
+        assert!(yaml.contains("# listener comment"));
+        assert!(body.ends_with(b"---\n# untouched suffix\nopaque: retained\n"));
+        let view = Config::document_value(&body).unwrap();
+        assert_eq!(
+            view["server"]["server-id"],
+            "11111111-1111-4111-8111-111111111111"
+        );
+        assert_eq!(
+            headers["x-cpa-server-id"],
+            "11111111-1111-4111-8111-111111111111"
+        );
+        let pointer = "/oauth/providers/codex/live-media-relay/ice-servers";
+        assert_eq!(
+            view.pointer(pointer).unwrap()[0]["credential"],
+            "synthetic-secret"
+        );
+        let (status, json_body, json_headers) =
+            management_config_request(&router, "GET", "/v8/management/config", "", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json_headers["etag"], headers["etag"]);
+        let redacted: Value = serde_json::from_slice(&json_body).unwrap();
+        assert_eq!(redacted["server"], view["server"]);
+        assert_eq!(
+            redacted.pointer(pointer).unwrap(),
+            &json!([{"urls":["turn:relay.invalid"]}])
+        );
+        let repaired = Config::edit_management(
+            &body,
+            &["server".to_owned(), field.to_owned()],
+            Some(&repair),
+            false,
+        )
+        .unwrap();
+        let (status, response, _) = management_config_request(
+            &router,
+            "PUT",
+            "/v8/management/config.yaml",
+            std::str::from_utf8(&repaired).unwrap(),
+            Some(headers["etag"].to_str().unwrap()),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+        let saved = manager.snapshot().unwrap();
+        assert!(
+            saved
+                .bytes
+                .ends_with(b"---\n# untouched suffix\nopaque: retained\n")
+        );
+        let saved_text = std::str::from_utf8(&saved.bytes).unwrap();
+        assert!(saved_text.contains("# repairable settings"));
+        assert!(saved_text.contains("# listener comment"));
+        let saved = Config::document_value(&saved.bytes).unwrap();
+        assert_eq!(saved.pointer(pointer), view.pointer(pointer));
+        assert_eq!(saved["credentials"], view["credentials"]);
+    }
+    app.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn v8_config_errors_distinguish_layout_from_runtime_and_canonicalize_invalid_ids() {
+    let initial = json!({"config-version":8,"server":{"port":8317,"server-id":"11111111-1111-4111-8111-111111111111"}});
+    let (router, app, temp) = authenticated_config_server(initial.to_string().as_bytes()).await;
+    let file = temp.path().join("config.yaml");
+    for (path, body, expected_status, error) in [
+        (
+            "/v8/management/config/server/port/child",
+            "1",
+            StatusCode::BAD_REQUEST,
+            "invalid_path",
+        ),
+        (
+            "/v8/management/config/server/unknown",
+            "1",
+            StatusCode::BAD_REQUEST,
+            "invalid_config",
+        ),
+        (
+            "/v8/management/config.yaml",
+            "config-version: 8\nserver: {unknown: 1}\n",
+            StatusCode::BAD_REQUEST,
+            "invalid_config",
+        ),
+        (
+            "/v8/management/config.yaml",
+            "server: [",
+            StatusCode::BAD_REQUEST,
+            "invalid_body",
+        ),
+        (
+            "/v8/management/config/server/trusted-proxies",
+            "[\"not-an-ip\"]",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_config",
+        ),
+        (
+            "/v8/management/config/server",
+            "\"not-a-mapping\"",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_config",
+        ),
+        (
+            "/v8/management/config.yaml",
+            "config-version: 8\nserver: {trusted-proxies: [not-an-ip]}\n",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_config",
+        ),
+    ] {
+        let before = std::fs::read(&file).unwrap();
+        let (status, body, _) = management_config_request(&router, "PUT", path, body, None).await;
+        assert_eq!(
+            status,
+            expected_status,
+            "{path}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap()["error"],
+            error
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+    let manager = app.config_manager.as_ref().unwrap();
+    let active_hash = app.config.read().unwrap().source_hash().to_owned();
+    let mut invalid = initial.clone();
+    invalid["server"]["trusted-proxies"] = json!(["not-an-ip"]);
+    let invalid = invalid.to_string();
+    std::fs::write(&file, &invalid).unwrap();
+    let damaged = manager.file_snapshot().unwrap();
+    assert!(manager.snapshot().is_err());
+    let etag = format!("\"{}\"", damaged.etag);
+    let (status, body, headers) =
+        management_config_request(&router, "GET", "/v8/management/config.yaml", "", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["etag"], etag);
+    assert_eq!(
+        Config::document_value(&body).unwrap()["server"]["trusted-proxies"],
+        json!(["not-an-ip"])
+    );
+    let mut repaired = initial.clone();
+    repaired["server"]["trusted-proxies"] = json!(["127.0.0.0/8"]);
+    repaired["observability"] = json!({"logs":{"debug":true}});
+    let repaired = repaired.to_string();
+    for (body, expected_etag, expected_status) in [
+        (
+            invalid.as_str(),
+            etag.as_str(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            repaired.as_str(),
+            "\"stale\"",
+            StatusCode::PRECONDITION_FAILED,
+        ),
+    ] {
+        let (status, _, _) = management_config_request(
+            &router,
+            "PUT",
+            "/v8/management/config.yaml",
+            body,
+            Some(expected_etag),
+        )
+        .await;
+        assert_eq!(status, expected_status);
+        assert_eq!(manager.file_snapshot().unwrap().bytes, damaged.bytes);
+        assert_eq!(app.config.read().unwrap().source_hash(), active_hash);
+    }
+    let (status, body, headers) = management_config_request(
+        &router,
+        "PUT",
+        "/v8/management/config.yaml",
+        &repaired,
+        Some(&etag),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let recovered = manager.snapshot().unwrap();
+    assert_eq!(headers["etag"], format!("\"{}\"", recovered.etag));
+    assert_ne!(recovered.etag, damaged.etag);
+    app.tasks.join().await.unwrap();
+    assert_eq!(app.config.read().unwrap().get("debug"), Some(&json!(true)));
+    assert_eq!(
+        app.config.read().unwrap().get("trusted-proxies"),
+        Some(&json!(["127.0.0.0/8"]))
+    );
+    // CPA's EnsureManagementServerID allocates an identity for invalid IDs; startup remains strict.
+    let (status, body, headers) = management_config_request(
+        &router,
+        "PUT",
+        "/v8/management/config/server/server-id",
+        "\"not-a-uuid\"",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let response: Value = serde_json::from_slice(&body).unwrap();
+    let id = uuid::Uuid::parse_str(response["server-id"].as_str().unwrap()).unwrap();
+    assert!(!id.is_nil());
+    let saved = app.config_manager.as_ref().unwrap().snapshot().unwrap();
+    assert_eq!(headers["etag"], format!("\"{}\"", saved.etag));
+    assert_eq!(
+        Config::document_value(&saved.bytes).unwrap()["server"]["server-id"],
+        id.to_string()
+    );
     app.shutdown().await.unwrap();
 }
 
@@ -1169,6 +2018,7 @@ async fn config_auth_status_uses_persisted_model_exclusions_and_reload() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    app.tasks.join().await.unwrap();
     let auth = app
         .scheduler
         .credentials()
@@ -1184,6 +2034,7 @@ async fn config_auth_status_uses_persisted_model_exclusions_and_reload() {
         json!(["blocked", "*"])
     );
     assert!(operations.set_auth_disabled(&auth, false).await.unwrap());
+    app.tasks.join().await.unwrap();
     let (_, enabled, _) =
         json_request(&router, "GET", "/v0/management/gemini-api-key", Value::Null).await;
     assert_eq!(
@@ -1260,6 +2111,25 @@ async fn management_config_commits_to_git_before_publishing_the_mirror() {
     )
     .await;
     assert_eq!((status, body), (StatusCode::OK, json!({"status":"ok"})));
+    let manager = app.config_manager.as_ref().unwrap();
+    std::fs::write(
+        manager.path(),
+        b"port: 8317\nserver: {trusted-proxies: [not-an-ip]}\n",
+    )
+    .unwrap();
+    assert!(manager.snapshot().is_err());
+    let (status, body, _) = json_request(
+        &router,
+        "PUT",
+        "/v0/management/config.yaml",
+        json!({"port":8317,"debug":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        manager.snapshot().unwrap().config.get("debug"),
+        Some(&json!(true))
+    );
     let (status, body, _) = json_request(
         &router,
         "PATCH",
@@ -1283,6 +2153,8 @@ async fn management_config_commits_to_git_before_publishing_the_mirror() {
         committed.bytes.as_ref()
     );
     assert_eq!(committed.config.get("debug"), Some(&Value::Bool(true)));
+    assert_eq!(committed.config.get("port"), Some(&json!(8318)));
+    app.tasks.join().await.unwrap();
     assert_eq!(app.config.read().unwrap().get("port"), Some(&json!(8318)));
     app.shutdown().await.unwrap();
 }

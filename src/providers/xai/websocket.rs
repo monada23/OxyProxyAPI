@@ -1,5 +1,5 @@
 use super::*;
-use crate::transport::WebSocketUpgrade;
+use crate::{plugin::interceptors::WebsocketResponseObserver, transport::WebSocketUpgrade};
 use futures_util::{SinkExt, StreamExt, stream};
 use serde_json::json;
 use std::{
@@ -212,6 +212,13 @@ struct Turn {
     output: BTreeMap<i64, Value>,
     fallback: Vec<Value>,
     capture: Option<crate::logging::AttemptCapture>,
+    observer: Option<ObservedTurn>,
+}
+struct ObservedTurn {
+    hook: WebsocketResponseObserver,
+    model: Arc<str>,
+    source_format: Arc<str>,
+    metadata: BTreeMap<String, Value>,
 }
 impl Drop for Turn {
     fn drop(&mut self) {
@@ -487,6 +494,16 @@ impl XaiProvider {
         let headers = connection.headers.clone();
         let turn = Turn {
             capture,
+            observer: prepared
+                .observation
+                .as_ref()
+                .and_then(|o| o.websocket_observer())
+                .map(|hook| ObservedTurn {
+                    hook,
+                    model: prepared.upstream_model.clone(),
+                    source_format: prepared.source_format.clone(),
+                    metadata: prepared.metadata.clone(),
+                }),
             connection,
             session: reservation.session.clone(),
             retained: reservation.retained,
@@ -538,10 +555,27 @@ impl XaiProvider {
                         if let Some(capture) = turn.capture.as_ref() {
                             let _ = capture.append_response_chunk(&bytes);
                         }
-                        match serde_json::from_slice::<Value>(&bytes) {
-                            Ok(value) => value,
-                            Err(_) => continue,
+                        let value = serde_json::from_slice::<Value>(&bytes).ok();
+                        if let Some(observer) = &turn.observer {
+                            let event_type = value
+                                .as_ref()
+                                .and_then(|value| value["type"].as_str())
+                                .unwrap_or("");
+                            observer
+                                .hook
+                                .observe(
+                                    &observer.model,
+                                    &observer.source_format,
+                                    &observer.metadata,
+                                    &bytes,
+                                    event_type,
+                                )
+                                .await;
                         }
+                        let Some(value) = value else {
+                            continue;
+                        };
+                        value
                     };
                     let upstream = value
                         .pointer("/response/id")
@@ -791,7 +825,11 @@ fn drive_socket(socket: WebSocket, session: Arc<Session>) -> Socket {
                 }
                 Some(Ok(Message::Pong(_))) => continue,
                 Some(Ok(Message::Text(text))) => {
-                    if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                    let text = text.trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if let Ok(value) = serde_json::from_str::<Value>(text) {
                         if let Some(id) = value
                             .pointer("/response/id")
                             .and_then(Value::as_str)

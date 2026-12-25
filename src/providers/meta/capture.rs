@@ -128,6 +128,9 @@ mod tests {
             parent_session_id: None,
             execution_session_id: Some("capture-session".into()),
             translation_hooks: None,
+            http_log: None,
+            plugin_nested_execution: None,
+            antigravity_credits: false,
             request_capture: Some(Arc::new(RequestCapture::new(
                 LoggingConfig {
                     request_log: true,

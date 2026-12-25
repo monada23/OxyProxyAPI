@@ -200,6 +200,51 @@ pub fn extract(body: &Value, format: &str, explicit_only: bool) -> SummaryConfig
     SummaryConfig::default()
 }
 
+pub fn can_represent(
+    body: &Value,
+    format: &str,
+    model: Option<&ModelInfo>,
+    config: &SummaryConfig,
+) -> bool {
+    if config.mode == SummaryMode::Unspecified {
+        return false;
+    }
+    match format.trim().to_lowercase().as_str() {
+        "gemini" | "antigravity" | "interactions" => true,
+        "openai-response" | "codex" => config.mode == SummaryMode::Enabled,
+        "openai" => {
+            extract(body, "openai", true).mode != SummaryMode::Unspecified
+                || body
+                    .pointer("/reasoning/exclude")
+                    .is_some_and(Value::is_boolean)
+                || body.get("include_reasoning").is_some_and(Value::is_boolean)
+        }
+        "claude" => {
+            if claude_accepts_display(body) {
+                return true;
+            }
+            if config.mode != SummaryMode::Enabled || body.pointer("/thinking/type").is_some() {
+                return false;
+            }
+            let Some(support) = model.and_then(|model| model.thinking.as_ref()) else {
+                return false;
+            };
+            if !support.levels.is_empty() {
+                return true;
+            }
+            support.min > 0
+                && body.get("max_tokens").is_none_or(|value| {
+                    value
+                        .as_i64()
+                        .or_else(|| value.as_f64().map(|value| value as i64))
+                        .or_else(|| value.as_str().and_then(|value| value.parse().ok()))
+                        .unwrap_or_default()
+                        > support.min
+                })
+        }
+        _ => false,
+    }
+}
 pub fn translated(body: &Value, from: &str, to: &str) -> SummaryConfig {
     extract(
         body,

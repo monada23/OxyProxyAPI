@@ -146,7 +146,10 @@ fn scoped_catalog_tracks_quota_recovery_and_registration_epochs() {
         id: Arc::from("model-m"),
         created: 123,
         owned_by: Arc::from("upstream"),
-        metadata: BTreeMap::from([("display_name".to_owned(), json!("Model M"))]),
+        metadata: BTreeMap::from([
+            ("display_name".to_owned(), json!("Model M")),
+            ("context_length".to_owned(), json!(100)),
+        ]),
         ..Default::default()
     });
     let c1: CredentialId = Arc::from("credential-1");
@@ -156,10 +159,20 @@ fn scoped_catalog_tracks_quota_recovery_and_registration_epochs() {
         Arc::from("provider-1"),
         Arc::from([model.clone()]),
     );
-    registry.register(c2.clone(), Arc::from("provider-2"), Arc::from([model]));
+    registry.register(
+        c2.clone(),
+        Arc::from("provider-2"),
+        Arc::from([Arc::new(ModelInfo {
+            metadata: BTreeMap::from([
+                ("context_length".to_owned(), json!(200)),
+                ("supports_web_search".to_owned(), json!(true)),
+            ]),
+            ..(*model).clone()
+        })]),
+    );
     let scope = ScopeSnapshot {
         providers: Some(Arc::new(HashSet::from([Arc::from("provider-1")]))),
-        credentials: Some(Arc::new(HashSet::from([c1.clone(), c2]))),
+        credentials: Some(Arc::new(HashSet::from([c1.clone(), c2.clone()]))),
     };
     let now = Instant::now();
     registry.suspend(
@@ -176,6 +189,23 @@ fn scoped_catalog_tracks_quota_recovery_and_registration_epochs() {
     assert_eq!(
         model_projection(&models[0], "claude")["display_name"],
         "Model M"
+    );
+    assert_eq!(
+        model_projection(&models[0], "claude")["max_input_tokens"],
+        100
+    );
+    assert_eq!(models[0].metadata.get("supports_web_search"), None);
+    registry.unregister(&c2);
+    let models = registry.available(&scope, now);
+    assert_eq!(
+        model_projection(&models[0], "claude")["max_input_tokens"],
+        100
+    );
+    assert_eq!(models[0].metadata.get("supports_web_search"), None);
+    let global = registry.available(&ScopeSnapshot::default(), now);
+    assert_eq!(
+        model_projection(&global[0], "claude")["max_input_tokens"],
+        200
     );
     registry.suspend(
         c1.clone(),
@@ -248,6 +278,18 @@ fn protocol_catalogs_roundtrip_unicode_aliases_and_model_details() {
     assert_eq!(
         select_model_detail(&catalog, id).unwrap()["display_name"],
         "A"
+    );
+    assert_eq!(
+        select_model_detail(&json!({"data":{}}), "missing")
+            .unwrap_err()
+            .0,
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        select_model_detail(&json!({"models":"invalid"}), "missing")
+            .unwrap_err()
+            .0,
+        StatusCode::BAD_GATEWAY
     );
     assert_eq!(catalog["first_id"], id);
     let gemini = gemini_catalog(vec![json!({"name":"model-m"})]);

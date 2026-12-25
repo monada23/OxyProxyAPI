@@ -158,7 +158,7 @@ async fn release_redirect_persists_original_bytes_and_frontend_serves_get_only()
     let address = listener.local_addr().unwrap();
     let router = frontend.routes();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    for method in [Method::GET, Method::HEAD] {
+    for method in [Method::GET, Method::HEAD, Method::POST, Method::TRACE] {
         let response = frontend
             .transport
             .send(TransportRequest {
@@ -546,7 +546,7 @@ async fn fifteen_second_deadline_includes_body_read() {
     let peer = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = vec![0; 4096];
-        socket.read(&mut request).await.unwrap();
+        assert!(socket.read(&mut request).await.unwrap() > 0);
         socket
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nx")
             .await

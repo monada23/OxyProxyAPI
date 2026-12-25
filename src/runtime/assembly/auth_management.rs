@@ -1,25 +1,60 @@
 use super::*;
+use crate::runtime::command_line::AuthData;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
 impl Application {
+    pub(super) fn management_plugin_files(
+        &self,
+        state: &Publication,
+        config: &Value,
+    ) -> Result<Vec<(String, PathBuf, Value)>> {
+        let mut files = Vec::new();
+        for (id, path, item) in plugin_files(config)? {
+            if let Some((detached_path, detached_digest)) = state.detached_plugins.get(&id) {
+                let digest: [u8; 32] = Sha256::digest(std::fs::read(&path)?).into();
+                if detached_path == &path && detached_digest == &digest {
+                    continue;
+                }
+            }
+            files.push((id, path, item));
+        }
+        if config["plugins"]["enabled"] == true {
+            for plugin in &state.loaded {
+                let id = plugin.adapter.native.id();
+                let item = &config["plugins"]["configs"][id];
+                if item["enabled"] == true
+                    && !super::super::plugin_store::desired_version(&item["store"]).is_empty()
+                    && !files.iter().any(|(selected, _, _)| selected == id)
+                {
+                    files.push((id.to_owned(), plugin.path.clone(), item.clone()));
+                }
+            }
+            files.sort_by(|a, b| {
+                b.2["priority"]
+                    .as_i64()
+                    .unwrap_or(0)
+                    .cmp(&a.2["priority"].as_i64().unwrap_or(0))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+        }
+        Ok(files)
+    }
     pub(super) fn management_plugin_sources_current(
         &self,
         state: &Publication,
         config: &Value,
     ) -> Result<bool> {
-        let files = plugin_files(config)?;
+        let files = self.management_plugin_files(state, config)?;
         if files.len() != state.loaded.len() {
             return Ok(false);
         }
         for (id, path, item) in files {
-            let digest: [u8; 32] = Sha256::digest(std::fs::read(&path)?).into();
             if !state.loaded.iter().any(|plugin| {
                 plugin.adapter.is_active()
                     && plugin.adapter.native.id() == id
                     && plugin.path == path
                     && plugin.config == item
-                    && plugin.library_digest == digest
             }) {
                 return Ok(false);
             }
@@ -30,12 +65,11 @@ impl Application {
         if self.home.is_some() || self.current_home().is_some() {
             return None;
         }
-        self.publication
-            .lock()
-            .await
-            .loaded
+        let provider = provider.trim();
+        self.management_plugin_snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .rev()
             .find(|plugin| {
                 plugin.adapter.is_active()
                     && plugin
@@ -44,6 +78,19 @@ impl Application {
                         .any(|id| id.eq_ignore_ascii_case(provider))
             })
             .map(|plugin| plugin.adapter.clone())
+    }
+
+    pub(crate) fn management_plugin_has_multiple_auth_portals(
+        &self,
+        adapter: &PluginAdapter,
+    ) -> bool {
+        self.management_plugin_snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|plugin| {
+                std::ptr::eq(plugin.adapter.as_ref(), adapter) && plugin.multi_auth_portal
+            })
     }
 
     pub fn management_host_summary(&self) -> Value {
@@ -57,14 +104,9 @@ impl Application {
         if self.home.is_some() || self.current_home().is_some() {
             return Ok(None);
         }
-        let Some(mut models) = self.scheduler.reset_auth_quota(id) else {
+        let Some((models, _)) = self.scheduler.reset_auth_quota(id, &self.registry, false) else {
             return Ok(None);
         };
-        if models.is_empty() {
-            if let Some((_, registered)) = self.registry.models_for_credential(id) {
-                models.extend(registered.iter().map(|model| model.id.clone()));
-            }
-        }
         if boolean(
             &self
                 .config
@@ -83,6 +125,118 @@ impl Application {
         Ok(Some(models))
     }
 
+    pub(crate) async fn save_host_auth_runtime(&self, name: &str, value: &Value) -> Result<()> {
+        let _save = self.host_auth_save.lock().await;
+        let files = self
+            .credentials
+            .as_ref()
+            .ok_or_else(|| invalid("auth manager unavailable"))?;
+        let _directory = files.directory_gate.read().await;
+        let directory = host_auth_path(&files.directory())?;
+        let path = directory.join(name);
+        let bytes = serde_json::to_vec(value)?;
+        let plugins = self
+            .management_plugin_snapshot
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let state = Publication {
+            loaded: plugins,
+            ..Default::default()
+        };
+        let config = self
+            .config
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let parsed = self
+            .parse_management_file(
+                &state,
+                &path,
+                &bytes,
+                value["type"].as_str().unwrap_or(""),
+                &config.value,
+            )
+            .await?;
+        let mut parsed = match parsed {
+            Some(parsed) => parsed,
+            None => vec![credentials::synthesize_host_file(
+                &directory, &path, &bytes,
+            )?],
+        };
+        let current = self.scheduler.credentials();
+        if parsed.len() == 1 {
+            let record = &mut parsed[0];
+            if record.id.as_ref() == name || record.id.is_empty() {
+                if let Some(previous) = current
+                    .iter()
+                    .filter(|credential| {
+                        host_auth_matches_path(credential, &path)
+                            && !credential
+                                .attributes
+                                .get("plugin_virtual")
+                                .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+                            && !credential
+                                .attributes
+                                .get("runtime_only")
+                                .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+                    })
+                    .max_by_key(|credential| credential.id.as_ref() != name)
+                {
+                    record.id = previous.id.clone();
+                }
+            }
+        }
+        let now = chrono::Utc::now();
+        let mut next_ids = BTreeSet::new();
+        for record in &mut parsed {
+            record.created_at = Some(now);
+            record.updated_at = Some(now);
+            next_ids.insert(record.id.clone());
+            if let Some(previous) = current.iter().find(|credential| credential.id == record.id) {
+                record.created_at = previous.created_at.or(record.created_at);
+                record.auth_index = previous.auth_index.clone();
+                if record.models.is_empty() && record.provider == previous.provider {
+                    record.models = previous.models.clone();
+                }
+                credentials::preserve_refresh_lifecycle(previous, record);
+                record.registration_epoch = previous.registration_epoch;
+                record.generation = previous
+                    .generation
+                    .checked_add(u64::from(!same_credential(record, previous)))
+                    .ok_or_else(|| invalid("credential generation overflow"))?;
+                record.credential_version = previous
+                    .credential_version
+                    .checked_add(u64::from(!credentials::same_grant(record, previous)))
+                    .ok_or_else(|| invalid("credential version overflow"))?;
+            } else {
+                record.generation = record.generation.max(1);
+                record.credential_version = record.credential_version.max(1);
+            }
+        }
+        files.save_authoritative_locked(name, value).await?;
+        for record in &parsed {
+            self.registry.unregister(&record.id);
+        }
+        for record in parsed {
+            self.scheduler.register(Arc::new(record)).map_err(invalid)?;
+        }
+        for previous in current.iter().filter(|credential| {
+            host_auth_matches_path(credential, &path)
+                && !credential
+                    .attributes
+                    .get("runtime_only")
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+                && !next_ids.contains(&credential.id)
+        }) {
+            self.scheduler.remove(&previous.id);
+            self.registry.unregister(&previous.id);
+        }
+        self.scheduler.project_registry();
+        self.host_auth_revision.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
+
     async fn parse_management_file(
         &self,
         state: &Publication,
@@ -91,71 +245,182 @@ impl Application {
         provider: &str,
         config: &Value,
     ) -> Result<Option<Vec<CredentialSnapshot>>> {
-        let source: Value = serde_json::from_slice(bytes)?;
-        let hint = source["oauth_provider"]
-            .as_str()
-            .or_else(|| source["portal"].as_str())
-            .unwrap_or("");
-        let provider = if !hint.is_empty()
+        let mut source: Value = serde_json::from_slice(bytes)?;
+        credentials::normalize_metadata(&mut source);
+        let provider = provider.trim().to_lowercase();
+        let provider = if provider == "gemini" {
+            "gemini-cli"
+        } else {
+            &provider
+        };
+        let owner = state.loaded.iter().find(|plugin| {
+            plugin.adapter.is_active()
+                && plugin
+                    .auth_providers
+                    .iter()
+                    .any(|id| id.eq_ignore_ascii_case(provider))
+        });
+        let hint = ["oauth_provider", "portal"]
+            .into_iter()
+            .filter_map(|key| source[key].as_str())
+            .map(str::trim)
+            .find(|hint| !hint.is_empty())
+            .unwrap_or("")
+            .to_lowercase();
+        let target = if !provider.is_empty()
+            && !hint.is_empty()
             && state.loaded.iter().any(|plugin| {
                 plugin.adapter.is_active()
                     && plugin
                         .auth_providers
                         .iter()
-                        .any(|id| id.eq_ignore_ascii_case(hint))
+                        .any(|id| id.eq_ignore_ascii_case(&hint))
+                    && owner.is_none_or(|owner| Arc::ptr_eq(&owner.adapter, &plugin.adapter))
             }) {
-            hint
+            hint.as_str()
         } else {
             provider
         };
-        for plugin in state.loaded.iter().rev().filter(|plugin| {
-            plugin.adapter.is_active()
-                && (provider.is_empty()
-                    || plugin
-                        .auth_providers
-                        .iter()
-                        .any(|id| id.eq_ignore_ascii_case(provider)))
-        }) {
-            let response = plugin.adapter.invoke(self.stop.child_token(), "auth.parse", json!({"Provider":provider,"Path":path.to_string_lossy(),"FileName":path.file_name().unwrap_or_default().to_string_lossy(),"RawJSON":STANDARD.encode(bytes),"Host":self.plugin_host_summary(config)})).await.map_err(|error| { plugin.adapter.report_failure(&error); invalid(error) })?;
+        for plugin in state
+            .loaded
+            .iter()
+            .filter(|plugin| {
+                plugin.adapter.is_active()
+                    && (target.is_empty()
+                        || plugin
+                            .auth_providers
+                            .iter()
+                            .any(|id| id.eq_ignore_ascii_case(target)))
+            })
+            .take(if target.is_empty() { usize::MAX } else { 1 })
+        {
+            let identifiers = plugin
+                .adapter
+                .invoke(self.stop.child_token(), "auth.identifier", json!({}))
+                .await
+                .map_err(invalid)?;
+            let identifiers = identifiers["identifier"]
+                .as_str()
+                .into_iter()
+                .chain(
+                    identifiers["identifiers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str),
+                )
+                .chain(
+                    identifiers["entries"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|entry| entry["identifier"].as_str()),
+                )
+                .flat_map(|id| id.split(','))
+                .map(|id| id.trim().to_lowercase())
+                .filter(|id| !id.is_empty())
+                .collect::<Vec<_>>();
+            let primary = identifiers.first().map(String::as_str).unwrap_or("");
+            let portal = [hint.as_str(), provider]
+                .into_iter()
+                .find(|candidate| identifiers.iter().any(|id| id == candidate))
+                .unwrap_or(primary);
+            let request_provider = if provider.is_empty() {
+                portal
+            } else {
+                provider
+            };
+            let response = plugin.adapter.invoke(self.stop.child_token(), "auth.parse", json!({"Provider":request_provider,"Path":path.to_string_lossy(),"FileName":path.file_name().unwrap_or_default().to_string_lossy(),"RawJSON":STANDARD.encode(bytes),"Host":self.plugin_host_summary(config)})).await.map_err(|error| { plugin.adapter.report_failure(&error); invalid(error) })?;
             if response["Handled"].as_bool() != Some(true) {
                 continue;
             }
-            let records = response["Auths"]
+            let records = if let Some(records) = response["Auths"]
                 .as_array()
                 .filter(|records| !records.is_empty())
-                .cloned()
-                .unwrap_or_else(|| vec![response["Auth"].clone()]);
+            {
+                serde_json::from_value::<Vec<AuthData>>(json!(records))?
+            } else {
+                let data: AuthData = serde_json::from_value(
+                    response
+                        .get("Auth")
+                        .filter(|auth| !auth.is_null())
+                        .cloned()
+                        .unwrap_or_else(|| json!({})),
+                )?;
+                if management_plugin_auth_has_data(&data) {
+                    vec![data]
+                } else {
+                    Vec::new()
+                }
+            };
             let plural = records.len() > 1;
             let mut output = Vec::with_capacity(records.len());
             for (ordinal, record) in records.into_iter().enumerate() {
-                if record.is_null() {
-                    continue;
+                let mut auth = decode_plugin_auth_data(record, request_provider)?;
+                if !plural {
+                    for (key, value) in source.as_object().into_iter().flatten() {
+                        auth.metadata
+                            .entry(key.clone())
+                            .or_insert_with(|| value.clone());
+                    }
                 }
-                let mut auth = decode_management_plugin_auth(&record, provider)?;
+                if !auth.attributes.contains_key("plugin_model_aliases") {
+                    if let Some(aliases) = auth
+                        .attributes
+                        .get("model_aliases")
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                        .and_then(|value| value.as_array().cloned())
+                        .filter(|aliases| !aliases.is_empty())
+                    {
+                        auth.attributes.insert(
+                            "plugin_model_aliases".into(),
+                            Value::Array(aliases).to_string(),
+                        );
+                    }
+                }
                 auth.attributes
                     .insert("auth_plugin_id".into(), plugin.adapter.native.id().into());
                 auth.attributes.insert(
                     "auth_plugin_instance".into(),
                     plugin.adapter.native.instance_id().to_string(),
                 );
-                if !provider.is_empty() && (auth.provider.as_ref() != provider || !hint.is_empty())
+                let explicit_portal = auth
+                    .attributes
+                    .get("oauth_provider")
+                    .map(String::as_str)
+                    .filter(|hint| !hint.is_empty())
+                    .unwrap_or(&hint);
+                let effective_portal = if explicit_portal.is_empty() {
+                    portal
+                } else {
+                    explicit_portal
+                };
+                if !effective_portal.is_empty()
+                    && (!explicit_portal.is_empty()
+                        || plugin.multi_auth_portal
+                        || auth.provider.as_ref() != effective_portal)
                 {
-                    auth.attributes
-                        .entry("oauth_provider".into())
-                        .or_insert_with(|| provider.into());
+                    let effective_portal = effective_portal.to_owned();
                     auth.metadata
-                        .entry("oauth_provider".into())
-                        .or_insert_with(|| json!(provider));
+                        .insert("oauth_provider".into(), json!(effective_portal));
+                    auth.attributes
+                        .insert("oauth_provider".into(), effective_portal);
                 }
                 if source["disabled"].as_bool() == Some(true) {
                     auth.disabled = true;
                     auth.status = Arc::from("disabled");
                     auth.metadata.insert("disabled".into(), json!(true));
                 }
-                for key in ["priority", "weight", "excluded_models", "model_aliases"] {
+                for key in ["priority", "weight", "excluded_models"] {
                     if let Some(value) = source.get(key) {
                         auth.metadata.insert(key.into(), value.clone());
                     }
+                }
+                if let Some(value) = source
+                    .get("model_aliases")
+                    .or_else(|| source.get("model-aliases"))
+                {
+                    auth.metadata.insert("model_aliases".into(), value.clone());
                 }
                 if let Some(priority) = source.get("priority") {
                     auth.priority = priority
@@ -174,11 +439,16 @@ impl Application {
                     );
                 }
                 if auth.proxy_url.is_empty() {
-                    auth.proxy_url = Arc::from(source["proxy_url"].as_str().unwrap_or(""));
+                    auth.proxy_url = Arc::from(source["proxy_url"].as_str().unwrap_or("").trim());
                 }
                 if auth.prefix.is_empty() {
-                    auth.prefix =
-                        Arc::from(source["prefix"].as_str().unwrap_or("").trim_matches('/'));
+                    auth.prefix = Arc::from(
+                        source["prefix"]
+                            .as_str()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches('/'),
+                    );
                 }
                 if let Some(headers) = source["headers"].as_object() {
                     for (name, value) in headers {
@@ -243,7 +513,7 @@ impl Application {
         }
         let state = self.publication.lock().await;
         if v8 {
-            let provider = value["type"].as_str().unwrap_or("unknown");
+            let provider = value["type"].as_str().unwrap_or("");
             let config = self
                 .config
                 .read()
@@ -298,9 +568,9 @@ impl Application {
                 continue;
             };
             let provider = value["type"].as_str().unwrap_or("");
-            if let Some(auths) = self
+            if let Ok(Some(auths)) = self
                 .parse_management_file(state, &path, &bytes, provider, config)
-                .await?
+                .await
             {
                 credentials.retain(|auth| {
                     auth.attributes
@@ -314,50 +584,149 @@ impl Application {
     }
 }
 
+fn host_auth_path(path: &Path) -> Result<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for component in std::path::absolute(path)?.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            component => normalized.push(component.as_os_str()),
+        }
+    }
+    Ok(normalized)
+}
+
+fn host_auth_matches_path(auth: &CredentialSnapshot, path: &Path) -> bool {
+    ["path", "source", "virtual_source"]
+        .into_iter()
+        .filter_map(|key| auth.attributes.get(key))
+        .filter(|source| !source.trim().is_empty())
+        .any(|source| {
+            host_auth_path(Path::new(source.trim())).is_ok_and(|source| {
+                if cfg!(windows) {
+                    source.as_os_str().eq_ignore_ascii_case(path.as_os_str())
+                } else {
+                    source == path
+                }
+            })
+        })
+        || (auth
+            .attributes
+            .get("path")
+            .is_none_or(|source| source.trim().is_empty())
+            && path.file_name().is_some_and(|name| {
+                name.to_string_lossy()
+                    .eq_ignore_ascii_case(auth.file_name.trim())
+            }))
+}
+
+fn management_plugin_auth_has_data(data: &AuthData) -> bool {
+    [
+        &data.provider,
+        &data.id,
+        &data.file_name,
+        &data.label,
+        &data.prefix,
+        &data.proxy_url,
+    ]
+    .into_iter()
+    .any(|value| !value.trim().is_empty())
+        || data.disabled
+        || !data.storage_json.iter().all(u8::is_ascii_whitespace)
+        || data
+            .metadata
+            .as_ref()
+            .is_some_and(|metadata| !metadata.is_empty())
+        || data
+            .attributes
+            .as_ref()
+            .is_some_and(|attributes| !attributes.is_empty())
+        || data
+            .next_refresh_after
+            .as_deref()
+            .is_some_and(|time| time != "0001-01-01T00:00:00Z")
+}
+
 pub(crate) fn decode_management_plugin_auth(
     record: &Value,
     provider: &str,
 ) -> Result<CredentialSnapshot> {
-    let mut metadata = record["StorageJSON"]
-        .as_str()
-        .filter(|encoded| !encoded.is_empty())
-        .map(|encoded| STANDARD.decode(encoded).map_err(invalid))
-        .transpose()?
-        .map(|bytes| serde_json::from_slice::<BTreeMap<String, Value>>(&bytes))
-        .transpose()?
-        .unwrap_or_default();
-    if let Some(extra) = record["Metadata"].as_object() {
-        metadata.extend(
-            extra
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone())),
-        );
+    decode_plugin_auth_data(serde_json::from_value(record.clone())?, provider)
+}
+
+fn decode_plugin_auth_data(data: AuthData, provider: &str) -> Result<CredentialSnapshot> {
+    let mut metadata = if data.storage_json.iter().all(u8::is_ascii_whitespace) {
+        BTreeMap::new()
+    } else {
+        serde_json::from_slice::<Option<BTreeMap<String, Value>>>(&data.storage_json)?
+            .unwrap_or_default()
+    };
+    let portal = ["oauth_provider", "portal"]
+        .into_iter()
+        .find_map(|key| {
+            [
+                data.attributes
+                    .as_ref()
+                    .and_then(|attributes| attributes.get(key))
+                    .map(String::as_str),
+                data.metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get(key))
+                    .and_then(Value::as_str),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+        })
+        .or_else(|| {
+            ["oauth_provider", "portal"].into_iter().find_map(|key| {
+                metadata
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            })
+        })
+        .map(str::to_lowercase);
+    if let Some(extra) = data.metadata {
+        metadata.extend(extra);
     }
-    let provider = record["Provider"]
-        .as_str()
-        .filter(|provider| !provider.is_empty())
-        .unwrap_or(provider);
-    if provider.trim().is_empty() {
+    let provider = if data.provider.trim().is_empty() {
+        provider
+    } else {
+        &data.provider
+    }
+    .trim()
+    .to_lowercase();
+    if provider.is_empty() {
         return Err(invalid("auth provider returned auth without provider"));
     }
     metadata.insert("type".into(), json!(provider));
     let mut auth = CredentialSnapshot {
-        id: Arc::from(record["ID"].as_str().unwrap_or("")),
-        provider: Arc::from(provider),
-        file_name: Arc::from(record["FileName"].as_str().unwrap_or("")),
-        label: Arc::from(record["Label"].as_str().unwrap_or(provider)),
-        prefix: Arc::from(record["Prefix"].as_str().unwrap_or("")),
-        proxy_url: Arc::from(record["ProxyURL"].as_str().unwrap_or("")),
-        disabled: record["Disabled"].as_bool().unwrap_or(false),
-        attributes: record
-            .get("Attributes")
-            .filter(|value| !value.is_null())
-            .map(|value| serde_json::from_value(value.clone()))
-            .transpose()?
-            .unwrap_or_default(),
+        id: Arc::from(data.id.trim()),
+        provider: Arc::from(provider.as_str()),
+        file_name: Arc::from(data.file_name.trim()),
+        label: Arc::from(data.label.trim()),
+        prefix: Arc::from(data.prefix.trim()),
+        proxy_url: Arc::from(data.proxy_url.trim()),
+        disabled: data.disabled,
+        attributes: data.attributes.unwrap_or_default(),
         metadata,
         ..Default::default()
     };
+    if let Some(portal) = portal {
+        auth.metadata.insert("oauth_provider".into(), json!(portal));
+        auth.attributes.insert("oauth_provider".into(), portal);
+    }
+    if let Some(time) = data.next_refresh_after.as_deref() {
+        let time = chrono::DateTime::parse_from_rfc3339(time).map_err(invalid)?;
+        if (time.timestamp(), time.timestamp_subsec_nanos()) != (-62_135_596_800, 0) {
+            auth.attributes
+                .insert("next_refresh_after".into(), time.to_rfc3339());
+        }
+    }
     auth.status = Arc::from(if auth.disabled { "disabled" } else { "active" });
     Ok(auth)
 }

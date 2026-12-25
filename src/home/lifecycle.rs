@@ -36,21 +36,19 @@ pub struct HomeRuntime {
     current: watch::Sender<Option<Arc<HomeClient>>>,
     pub releases: Arc<ReleaseFlusher>,
     initial: Arc<HomeClient>,
-    drain_bound: Duration,
 }
 impl HomeRuntime {
-    pub fn new(client: Arc<HomeClient>, drain_bound: Duration) -> Self {
+    pub fn new(client: Arc<HomeClient>) -> Self {
         let (current, _) = watch::channel(None);
         let releases = ReleaseFlusher::new(
             client.clone(),
-            Duration::from_millis(100),
-            Duration::from_secs(5),
+            Duration::from_millis(250),
+            Duration::from_secs(2),
         );
         Self {
             current,
             releases,
             initial: client,
-            drain_bound,
         }
     }
     pub fn subscribe(&self) -> watch::Receiver<Option<Arc<HomeClient>>> {
@@ -119,19 +117,26 @@ impl HomeRuntime {
             let rebalance = matches!(result, Err(HomeError::Rebalance));
             client.fence_dispatch();
             self.current.send_replace(None);
-            if rebalance {
-                tokio::time::timeout(self.drain_bound, drain(client.clone(), DrainMode::Pending))
-                    .await
-                    .map_err(|_| HomeError::Timeout)??;
-            }
-            if cancel.is_cancelled() || result.is_ok() {
-                let drained = tokio::time::timeout(self.drain_bound, async {
-                    drain(client.clone(), DrainMode::Executions).await?;
-                    self.releases.flush(&CancellationToken::new()).await
-                })
+            let pending = if rebalance {
+                tokio::time::timeout(
+                    client.lifecycle_settings().cancel_bound,
+                    drain(client.clone(), DrainMode::Pending),
+                )
                 .await
                 .map_err(|_| HomeError::Timeout)
-                .and_then(|result| result);
+                .and_then(|result| result)
+            } else {
+                Ok(())
+            };
+            if pending.is_ok() && (cancel.is_cancelled() || result.is_ok()) {
+                let drained =
+                    tokio::time::timeout(client.lifecycle_settings().cancel_bound, async {
+                        drain(client.clone(), DrainMode::Executions).await?;
+                        self.releases.flush(&CancellationToken::new()).await
+                    })
+                    .await
+                    .map_err(|_| HomeError::Timeout)
+                    .and_then(|result| result);
                 release_cancel.cancel();
                 let _ = release_task.await;
                 client.close();
@@ -140,10 +145,14 @@ impl HomeRuntime {
             release_cancel.cancel();
             let _ = release_task.await;
             client.close();
+            pending?;
             if !rebalance {
-                tokio::time::timeout(self.drain_bound, drain(client.clone(), DrainMode::Pending))
-                    .await
-                    .map_err(|_| HomeError::Timeout)??;
+                tokio::time::timeout(
+                    client.lifecycle_settings().cancel_bound,
+                    drain(client.clone(), DrainMode::Pending),
+                )
+                .await
+                .map_err(|_| HomeError::Timeout)??;
             }
             let message = match &result {
                 Err(HomeError::Server(message)) => message.to_ascii_lowercase(),
@@ -164,7 +173,7 @@ impl HomeRuntime {
                 || client.legacy_membership.load(Ordering::Acquire)
             {
                 tokio::time::timeout(
-                    self.drain_bound,
+                    client.lifecycle_settings().cancel_bound,
                     drain(client.clone(), DrainMode::Executions),
                 )
                 .await

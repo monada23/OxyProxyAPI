@@ -1,6 +1,6 @@
 // Antigravity v1internal request envelope and response conversion.
-mod first_wins;
 mod claude_grounding;
+mod first_wins;
 use crate::{
     core::{ExecutionError, RequestContext},
     registry::ModelInfo,
@@ -66,12 +66,22 @@ pub fn translate_request(
     }
     if pair == Pair::Claude {
         let supported = model_info.is_some_and(|info| {
-            info.native_capabilities.as_ref().and_then(|caps| caps.get("web_search")).and_then(Value::as_bool)
-                .unwrap_or_else(|| info.metadata.get("supports_web_search").and_then(Value::as_bool) == Some(true))
+            info.native_capabilities
+                .as_ref()
+                .and_then(|caps| caps.get("web_search"))
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| {
+                    info.metadata
+                        .get("supports_web_search")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                })
         });
         if let Some(native) = claude_grounding::request(model, &input, supported) {
             return Ok(TranslatedRequest {
-                body: Bytes::from(serde_json::to_vec(&native).map_err(|e| gemini::error(e.to_string()))?),
+                body: Bytes::from(
+                    serde_json::to_vec(&native).map_err(|e| gemini::error(e.to_string()))?,
+                ),
                 configuration_updates_changed: false,
             });
         }
@@ -219,7 +229,9 @@ pub fn translate_response(
                         model,
                         original.clone(),
                         translated.clone(),
-                        Bytes::from(serde_json::to_vec(&flush).map_err(|e| gemini::error(e.to_string()))?),
+                        Bytes::from(
+                            serde_json::to_vec(&flush).map_err(|e| gemini::error(e.to_string()))?,
+                        ),
                         &mut state.gemini,
                         context,
                         model_info,
@@ -240,11 +252,20 @@ pub fn translate_response(
             let value: Value = serde_json::from_slice(data)
                 .map_err(|e| gemini::error(format!("invalid Antigravity event: {e}")))?;
             let metadata = claude_grounding::metadata(&value);
-            let mut inner = value.get("response").cloned().unwrap_or_else(|| value.clone());
+            let mut inner = value
+                .get("response")
+                .cloned()
+                .unwrap_or_else(|| value.clone());
             let mut blocks = Vec::new();
-            state.grounding.buffered.push_str(&claude_grounding::text(&value));
+            state
+                .grounding
+                .buffered
+                .push_str(&claude_grounding::text(&value));
             if claude_grounding::valid(metadata) {
-                blocks = claude_grounding::content(&std::mem::take(&mut state.grounding.buffered), metadata);
+                blocks = claude_grounding::content(
+                    &std::mem::take(&mut state.grounding.buffered),
+                    metadata,
+                );
                 state.grounding.grounded = true;
                 state.gemini.claude_web_search_requests = 1;
             }
@@ -252,12 +273,17 @@ pub fn translate_response(
                 if candidate.get("content").is_none() {
                     candidate["content"] = json!({});
                 }
-                candidate["content"]["parts"] = if !state.grounding.grounded && candidate.get("finishReason").is_some() {
-                    let text = std::mem::take(&mut state.grounding.buffered);
-                    if text.is_empty() { json!([]) } else { json!([{"text":text}]) }
-                } else {
-                    json!([])
-                };
+                candidate["content"]["parts"] =
+                    if !state.grounding.grounded && candidate.get("finishReason").is_some() {
+                        let text = std::mem::take(&mut state.grounding.buffered);
+                        if text.is_empty() {
+                            json!([])
+                        } else {
+                            json!([{"text":text}])
+                        }
+                    } else {
+                        json!([])
+                    };
             }
             let start = state.gemini.reserve_claude_blocks(blocks.len());
             let mut output = gemini::translate_response(
@@ -270,13 +296,20 @@ pub fn translate_response(
                 context,
                 model_info,
             )?;
-            let insertion = usize::from(output.first().is_some_and(|frame| frame.starts_with(b"event: message_start\n")));
-            output.splice(insertion..insertion, claude_grounding::stream_blocks(start, &blocks));
+            let insertion = usize::from(
+                output
+                    .first()
+                    .is_some_and(|frame| frame.starts_with(b"event: message_start\n")),
+            );
+            output.splice(
+                insertion..insertion,
+                claude_grounding::stream_blocks(start, &blocks),
+            );
             return Ok(output);
         }
     }
     if data == b"[DONE]" {
-        return gemini::translate_response(
+        let mut output = gemini::translate_response(
             source,
             model,
             original,
@@ -285,7 +318,24 @@ pub fn translate_response(
             &mut state.gemini,
             context,
             model_info,
-        );
+        )?;
+        if source == "gemini" {
+            match state.native_alt.as_deref() {
+                None => output.clear(),
+                Some("") => {}
+                Some(_) => {
+                    for chunk in &mut output {
+                        let value: Value = serde_json::from_slice(chunk)
+                            .map_err(|e| gemini::error(e.to_string()))?;
+                        *chunk = Bytes::from(
+                            serde_json::to_vec(&json!([value]))
+                                .map_err(|e| gemini::error(e.to_string()))?,
+                        );
+                    }
+                }
+            }
+        }
+        return Ok(output);
     }
     let value: Value = serde_json::from_slice(data)
         .map_err(|e| gemini::error(format!("invalid Antigravity event: {e}")))?;
@@ -300,6 +350,9 @@ pub fn translate_response(
                 .flatten()
                 .filter_map(|item| item.get("response"))
                 .collect();
+            for response in &responses {
+                state.gemini.observe(response);
+            }
             return Ok(vec![Bytes::from(
                 serde_json::to_vec(&responses).map_err(|e| gemini::error(e.to_string()))?,
             )]);
@@ -341,7 +394,10 @@ pub fn translate_nonstream(
         let metadata = claude_grounding::metadata(&value);
         if claude_grounding::valid(metadata) {
             claude_grounding::message_metadata(&mut output, &value);
-            output["content"] = json!(claude_grounding::content(&claude_grounding::text(&value), metadata));
+            output["content"] = json!(claude_grounding::content(
+                &claude_grounding::text(&value),
+                metadata
+            ));
             output["usage"]["server_tool_use"] = json!({"web_search_requests":1});
         }
     }

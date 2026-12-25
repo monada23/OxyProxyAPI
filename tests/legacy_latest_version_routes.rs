@@ -42,7 +42,10 @@ const PATHS: [&str; 2] = [
     "/v8/management/server/latest-version",
 ];
 const RELEASES: [(&str, &str); 2] = [
-    (r#"{"tag_name":" v8.2.1 ","name":"ignored release name"}"#, "v8.2.1"),
+    (
+        r#"{"tag_name":" v8.2.1 ","name":"ignored release name"}"#,
+        "v8.2.1",
+    ),
     (r#"{"tag_name":"  ","name":" v8.2.2 "}"#, "v8.2.2"),
 ];
 
@@ -138,8 +141,14 @@ async fn latest_version_aliases_decode_successful_releases_through_runtime_route
             let mut observed = Vec::new();
             for _ in PATHS {
                 for (release, _) in RELEASES {
-                    let (mut socket, _) = listener.accept().await.unwrap();
-                    let (connect, headers) = read_headers(&mut socket).await;
+                    let (mut socket, connect, headers) = loop {
+                        let (mut socket, _) = listener.accept().await.unwrap();
+                        let (connect, headers) = read_headers(&mut socket).await;
+                        if connect.starts_with("CONNECT api.github.com:443 ") {
+                            break (socket, connect, headers);
+                        }
+                        socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                    };
                     assert_eq!(connect, "CONNECT api.github.com:443 HTTP/1.1");
                     assert_eq!(headers[header::HOST], "api.github.com:443");
                     socket

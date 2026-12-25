@@ -293,14 +293,47 @@ fn write_log_inner(out: &mut dyn Write, state: &Snapshot) -> io::Result<()> {
             let decoded =
                 decode_request(&raw, encoding, state.info.decoded_body_limit.min(32 << 20));
             out.write_all(&decoded)?;
-            spacing(
-                out,
-                if decoded.is_empty() {
-                    1
-                } else {
-                    decoded.iter().rev().take_while(|b| **b == b'\n').count()
-                },
-            )?;
+            let incomplete = !state.request_complete
+                && state
+                    .info
+                    .content_length
+                    .is_none_or(|length| state.request_read < length);
+            if state.request.truncated || incomplete {
+                if !decoded.is_empty() && !decoded.ends_with(b"\n") {
+                    out.write_all(b"\n")?;
+                }
+                if state.request.truncated {
+                    writeln!(
+                        out,
+                        "[REQUEST BODY TRUNCATED: captured first {} bytes]",
+                        state.request.len
+                    )?;
+                }
+                if incomplete {
+                    match state.info.content_length {
+                        Some(length) => write!(
+                            out,
+                            "[REQUEST BODY CAPTURE INCOMPLETE: consumed {} of {length} bytes]",
+                            state.request_read
+                        )?,
+                        None => write!(
+                            out,
+                            "[REQUEST BODY CAPTURE INCOMPLETE: consumed {} bytes from an unknown-length body]",
+                            state.request_read
+                        )?,
+                    }
+                }
+                spacing(out, 0)?;
+            } else {
+                spacing(
+                    out,
+                    if decoded.is_empty() {
+                        1
+                    } else {
+                        decoded.iter().rev().take_while(|b| **b == b'\n').count()
+                    },
+                )?;
+            }
         }
     }
     body_section(out, "WEBSOCKET TIMELINE", &state.downstream_ws)?;
@@ -451,7 +484,7 @@ fn write_log_inner(out: &mut dyn Write, state: &Snapshot) -> io::Result<()> {
 }
 fn decoder<'a>(reader: Box<dyn Read + 'a>, encoding: &str) -> io::Result<Box<dyn Read + 'a>> {
     Ok(match encoding {
-        "gzip" | "x-gzip" => Box::new(flate2::read::GzDecoder::new(reader)),
+        "gzip" | "x-gzip" => Box::new(flate2::read::MultiGzDecoder::new(reader)),
         "deflate" => Box::new(flate2::read::DeflateDecoder::new(reader)),
         "br" => Box::new(brotli::Decompressor::new(reader, 4096)),
         "zstd" => {
@@ -494,6 +527,57 @@ fn decode_request(raw: &[u8], encoding: &str, limit: usize) -> Vec<u8> {
         current = output;
     }
     current
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logging::{
+        LoggingConfig,
+        capture::{RequestCapture, RequestInfo},
+    };
+    use flate2::{Compression, write::GzEncoder};
+
+    fn gzip(payload: &[u8]) -> Vec<u8> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(payload).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn decodes_concatenated_gzip_members() {
+        let raw = [gzip(b"first "), gzip(b"second")].concat();
+        assert_eq!(decode_request(&raw, "gzip", 100), b"first second");
+    }
+
+    #[test]
+    fn compressed_request_log_keeps_capture_status_markers() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", "gzip".parse().unwrap());
+        headers.insert("content-length", "99".parse().unwrap());
+        let info = RequestInfo::new("/v1/test".into(), "POST".into(), headers, "id".into());
+        let capture = RequestCapture::new(
+            LoggingConfig {
+                request_log: true,
+                commercial_mode: false,
+                error_logs_max_files: 1,
+                logs_max_total_size_mb: 1,
+                directory: std::env::temp_dir(),
+                version: "test".into(),
+            },
+            info,
+        );
+        capture.append_request_chunk(&gzip(b"body")).unwrap();
+        let mut state = capture.take().unwrap();
+        state.request.truncated = true;
+        state.request_complete = false;
+        state.request_read = 5;
+        let mut rendered = Vec::new();
+        write_log(&mut rendered, &state).unwrap();
+        let rendered = String::from_utf8(rendered).unwrap();
+        assert!(rendered.contains("body\n[REQUEST BODY TRUNCATED: captured first "));
+        assert!(rendered.contains("[REQUEST BODY CAPTURE INCOMPLETE: consumed 5 of 99 bytes]"));
+    }
 }
 /// Holds only the longest explicitly registered secret across write boundaries.
 struct RedactingWriter<'a> {

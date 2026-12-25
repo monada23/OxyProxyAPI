@@ -4,17 +4,21 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
+    collections::{HashMap, VecDeque},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 #[derive(Clone, Debug, Deserialize, Serialize, thiserror::Error)]
 #[error("{message}")]
 pub struct StreamError {
+    #[serde(default)]
     pub code: String,
+    #[serde(default)]
     pub message: String,
     #[serde(default)]
     pub retryable: bool,
@@ -26,49 +30,131 @@ pub struct StreamError {
     pub credential_scoped: bool,
 }
 
+#[derive(Debug)]
+pub struct StreamChunk {
+    pub payload: Bytes,
+    pub error: Option<StreamError>,
+}
+
 struct StreamEntry {
-    sender: mpsc::Sender<Result<Bytes, StreamError>>,
+    sender: mpsc::Sender<StreamChunk>,
+    terminal: oneshot::Sender<StreamError>,
+    closed: CancellationToken,
     cancel: CancellationToken,
 }
 
+#[derive(Default)]
+pub struct StreamRegistry {
+    streams: Mutex<HashMap<String, StreamEntry>>,
+    next: AtomicU64,
+}
+
+impl StreamRegistry {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+}
+
 pub struct StreamBridge {
-    streams: Mutex<HashMap<(usize, String), StreamEntry>>,
+    registry: Arc<StreamRegistry>,
     runtime: tokio::runtime::Handle,
     downstream: Arc<HostDispatcher>,
+}
+
+struct StreamCleanup {
+    registry: Arc<StreamRegistry>,
+    id: String,
+    callback: Mutex<Option<CallbackScope>>,
+    finished: CancellationToken,
+}
+
+impl StreamCleanup {
+    fn run(&self) {
+        if let Ok(mut streams) = self.registry.streams.lock()
+            && let Some(entry) = streams.remove(&self.id)
+        {
+            entry.closed.cancel();
+        }
+        let mut callback = self.callback.lock().unwrap_or_else(|e| e.into_inner());
+        drop(callback.take());
+        self.finished.cancel();
+    }
 }
 
 pub struct PluginStream {
     pub headers: Value,
     pub attribution: Option<Value>,
-    pub(crate) receiver: mpsc::Receiver<Result<Bytes, StreamError>>,
-    bridge: Arc<StreamBridge>,
-    instance: usize,
-    id: String,
+    receiver: mpsc::Receiver<StreamChunk>,
+    terminal: Option<oneshot::Receiver<StreamError>>,
+    cleanup: Arc<StreamCleanup>,
     cancel: CancellationToken,
-    _callback: CallbackScope,
+    inline: Option<VecDeque<Bytes>>,
 }
 
 impl PluginStream {
     pub async fn recv(&mut self) -> Option<Result<Bytes, StreamError>> {
-        self.receiver.recv().await
+        self.recv_chunk()
+            .await
+            .map(|chunk| chunk.error.map_or(Ok(chunk.payload), Err))
+    }
+
+    pub async fn recv_chunk(&mut self) -> Option<StreamChunk> {
+        if let Some(chunks) = &mut self.inline {
+            return chunks.pop_front().map(|payload| StreamChunk {
+                payload,
+                error: None,
+            });
+        }
+        let chunk = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => {
+                self.cleanup.run();
+                self.receiver.close();
+                self.terminal.take();
+                return None;
+            }
+            chunk = self.receiver.recv() => chunk,
+        };
+        if chunk.is_some() {
+            return chunk;
+        }
+        let error = match self.terminal.take() {
+            Some(terminal) => terminal.await.ok(),
+            None => None,
+        };
+        self.cleanup.run();
+        error.map(|error| StreamChunk {
+            payload: Bytes::new(),
+            error: Some(error),
+        })
     }
 }
 impl Drop for PluginStream {
     fn drop(&mut self) {
+        self.cleanup.run();
         self.cancel.cancel();
-        if let Ok(mut streams) = self.bridge.streams.lock() {
-            streams.remove(&(self.instance, self.id.clone()));
-        }
     }
 }
 
 impl StreamBridge {
     pub fn new(runtime: tokio::runtime::Handle, downstream: Arc<HostDispatcher>) -> Arc<Self> {
+        Self::with_registry(runtime, downstream, StreamRegistry::new())
+    }
+
+    pub fn with_registry(
+        runtime: tokio::runtime::Handle,
+        downstream: Arc<HostDispatcher>,
+        registry: Arc<StreamRegistry>,
+    ) -> Arc<Self> {
         Arc::new(Self {
-            streams: Mutex::new(HashMap::new()),
+            registry,
             runtime,
             downstream,
         })
+    }
+
+    pub fn registry(&self) -> Arc<StreamRegistry> {
+        self.registry.clone()
     }
 
     pub fn dispatcher(self: &Arc<Self>) -> Arc<HostDispatcher> {
@@ -85,63 +171,117 @@ impl StreamBridge {
         if !matches!(method, "host.stream.emit" | "host.stream.close") {
             return (self.downstream)(context, method, bytes);
         }
-        #[derive(Deserialize)]
+        #[derive(Default, Deserialize)]
         struct Request {
-            stream_id: String,
             #[serde(default)]
-            payload: Option<String>,
+            stream_id: Option<String>,
             #[serde(default)]
-            error: String,
+            error: Option<String>,
             #[serde(default)]
             error_detail: Option<StreamError>,
         }
-        let request: Request = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        let key = (context.instance_id, request.stream_id);
-        let (sender, cancel) = {
-            let mut streams = self
-                .streams
-                .lock()
-                .map_err(|_| "stream registry poisoned")?;
-            if method == "host.stream.close" {
-                let Some(entry) = streams.remove(&key) else {
-                    return Ok(br#"{"ok":true,"result":{}}"#.to_vec());
-                };
-                (entry.sender, entry.cancel)
-            } else {
-                let entry = streams
-                    .get(&key)
-                    .ok_or("stream is not open for this instance")?;
-                (entry.sender.clone(), entry.cancel.clone())
-            }
+        #[derive(Default, Deserialize)]
+        struct EmitRequest {
+            #[serde(flatten)]
+            request: Request,
+            #[serde(default)]
+            payload: Option<String>,
+        }
+        let (request, payload) = if method == "host.stream.close" {
+            let request: Option<Request> = serde_json::from_slice(bytes)
+                .map_err(|e| format!("decode stream close request: {e}"))?;
+            (request.unwrap_or_default(), None)
+        } else {
+            let request: Option<EmitRequest> = serde_json::from_slice(bytes)
+                .map_err(|e| format!("decode stream emit request: {e}"))?;
+            let request = request.unwrap_or_default();
+            (request.request, request.payload)
         };
-        let error = request.error_detail.or_else(|| {
-            (!request.error.is_empty()).then(|| StreamError {
-                code: "plugin_error".into(),
-                message: request.error,
+        let payload = if method == "host.stream.emit" {
+            STANDARD
+                .decode(payload.unwrap_or_default())
+                .map_err(|e| e.to_string())?
+        } else {
+            Vec::new()
+        };
+        let id = request.stream_id.unwrap_or_default();
+        let message = request.error.unwrap_or_default();
+        let error = if let Some(mut detail) = request.error_detail {
+            detail.code = detail.code.trim().to_owned();
+            detail.retryable = false;
+            detail.message = if !detail.message.trim().is_empty() {
+                detail.message.trim()
+            } else if !message.trim().is_empty() {
+                message.trim()
+            } else {
+                "plugin stream failed"
+            }
+            .to_owned();
+            Some(detail)
+        } else {
+            (!message.is_empty()).then(|| StreamError {
+                code: String::new(),
+                message,
                 retryable: false,
-                http_status: 500,
+                http_status: 0,
                 retry_after_seconds: None,
                 credential_scoped: false,
             })
-        });
-        let chunk = if let Some(error) = error {
-            Some(Err(error))
-        } else if method == "host.stream.emit" {
-            Some(Ok(Bytes::from(
-                STANDARD
-                    .decode(request.payload.unwrap_or_default())
-                    .map_err(|e| e.to_string())?,
-            )))
-        } else {
-            None
         };
-        if let Some(chunk) = chunk {
-            self.runtime.block_on(async {
-                tokio::select! {
-                    _ = cancel.cancelled() => Err("stream canceled".to_owned()),
-                    _ = context.cancellation.cancelled() => Err("callback canceled".to_owned()),
-                    sent = sender.send(chunk) => sent.map_err(|_| "stream closed".to_owned()),
+        if method == "host.stream.close" {
+            let entry = self
+                .registry
+                .streams
+                .lock()
+                .map_err(|_| "stream registry poisoned")?
+                .remove(&id);
+            if let Some(entry) = entry {
+                entry.closed.cancel();
+                // The terminal error follows every accepted chunk, even when the queue is full.
+                if let Some(error) = error {
+                    let _ = entry.terminal.send(error);
                 }
+            }
+        } else {
+            if id.is_empty() {
+                return Err("stream id is required".into());
+            }
+            let (sender, closed, cancel) = {
+                let streams = self
+                    .registry
+                    .streams
+                    .lock()
+                    .map_err(|_| "stream registry poisoned")?;
+                let entry = streams
+                    .get(&id)
+                    .ok_or_else(|| format!("stream {id} is not open"))?;
+                (
+                    entry.sender.clone(),
+                    entry.closed.clone(),
+                    entry.cancel.clone(),
+                )
+            };
+            let chunk = StreamChunk {
+                payload: Bytes::from(payload),
+                error,
+            };
+            self.runtime.block_on(async {
+                let permit = tokio::select! {
+                    biased;
+                    _ = context.cancellation.cancelled() => return Err("context canceled".to_owned()),
+                    _ = cancel.cancelled() => return Err("context canceled".to_owned()),
+                    _ = closed.cancelled() => return Err(format!("stream {id} is not open")),
+                    permit = sender.reserve() => permit.map_err(|_| format!("stream {id} is not open"))?,
+                };
+                let streams = self.registry.streams.lock().map_err(|_| "stream registry poisoned")?;
+                if !streams.contains_key(&id) {
+                    return Err(format!("stream {id} is not open"));
+                }
+                if context.cancellation.is_cancelled() || cancel.is_cancelled() {
+                    return Err("context canceled".to_owned());
+                }
+                permit.send(chunk);
+                Ok(())
             })?;
         }
         Ok(br#"{"ok":true,"result":{}}"#.to_vec())
@@ -153,7 +293,7 @@ impl StreamBridge {
         cancel: CancellationToken,
         request: Value,
     ) -> Result<PluginStream, PluginError> {
-        self.execute_stream_inner(plugin, cancel, request, None)
+        self.execute_stream_scoped(plugin, cancel, request, None, None)
             .await
     }
 
@@ -164,93 +304,118 @@ impl StreamBridge {
         request: Value,
         context: Arc<crate::core::RequestContext>,
     ) -> Result<PluginStream, PluginError> {
-        self.execute_stream_inner(plugin, cancel, request, Some(context))
+        self.execute_stream_scoped(plugin, cancel, request, Some(context), None)
             .await
     }
 
-    async fn execute_stream_inner(
+    pub(super) async fn execute_stream_scoped(
         self: &Arc<Self>,
         plugin: &NativePlugin,
         cancel: CancellationToken,
         mut request: Value,
         context: Option<Arc<crate::core::RequestContext>>,
+        proxy: Option<&str>,
     ) -> Result<PluginStream, PluginError> {
         let cancel = cancel.child_token();
-        let id = Uuid::new_v4().to_string();
-        let instance = plugin.instance_id();
+        let id = self
+            .registry
+            .next
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
+            .to_string();
         let object = request
             .as_object_mut()
             .ok_or_else(|| PluginError::Call("executor request must be an object".into()))?;
         object.insert("stream_id".into(), Value::String(id.clone()));
         let callback = plugin.open_callback(cancel.clone())?;
+        if let Some(proxy) = proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
+            callback.bind_http_proxy(Arc::from(proxy))?;
+        }
         if let Some(context) = context {
             callback.bind_request(context)?;
         }
+        let cancel = callback.cancellation();
         let (sender, receiver) = mpsc::channel(16);
-        self.streams
+        let (close, terminal) = oneshot::channel();
+        self.registry
+            .streams
             .lock()
             .map_err(|_| PluginError::Call("stream registry poisoned".into()))?
             .insert(
-                (instance, id.clone()),
+                id.clone(),
                 StreamEntry {
                     sender,
-                    cancel: callback.cancellation(),
+                    terminal: close,
+                    closed: CancellationToken::new(),
+                    cancel: cancel.clone(),
                 },
             );
+        let cleanup = Arc::new(StreamCleanup {
+            registry: self.registry.clone(),
+            id,
+            callback: Mutex::new(Some(callback.clone())),
+            finished: CancellationToken::new(),
+        });
+        let watched_cleanup = cleanup.clone();
+        let watched_cancel = cancel.clone();
+        self.runtime.spawn(async move {
+            tokio::select! {
+                _ = watched_cancel.cancelled() => watched_cleanup.run(),
+                _ = watched_cleanup.finished.cancelled() => {}
+            }
+        });
         let mut stream = PluginStream {
             headers: json!({}),
             attribution: None,
             receiver,
-            bridge: self.clone(),
-            instance,
-            id,
+            terminal: Some(terminal),
+            cleanup,
             cancel: cancel.clone(),
-            _callback: callback.clone(),
+            inline: None,
         };
-        let response: Value = plugin
+        let mut response: Value = plugin
             .rpc_with_scope(&callback, "executor.execute_stream", &request)
             .await?;
+        drop(callback);
         stream.headers = response
-            .get("headers")
-            .cloned()
+            .get_mut("headers")
+            .map(Value::take)
             .unwrap_or_else(|| json!({}));
-        stream.attribution = response.get("attribution").cloned();
-        if let Some(chunks) = response
-            .get("chunks")
-            .and_then(Value::as_array)
-            .filter(|chunks| !chunks.is_empty())
+        stream.attribution = response.get_mut("attribution").map(Value::take);
+        #[derive(Default, Deserialize)]
+        struct InlineChunk {
+            #[serde(default, rename = "Payload", alias = "payload")]
+            payload: Option<String>,
+            #[serde(default, rename = "Err", alias = "err")]
+            error: Option<Value>,
+        }
+        let chunks: Option<Vec<Option<InlineChunk>>> = serde_json::from_value(
+            response
+                .get_mut("chunks")
+                .map(Value::take)
+                .unwrap_or(Value::Null),
+        )?;
+        if let Some(chunks) = chunks
+            && !chunks.is_empty()
         {
-            let entry = self
-                .streams
-                .lock()
-                .map_err(|_| PluginError::Call("stream registry poisoned".into()))?
-                .remove(&(instance, stream.id.clone()))
-                .ok_or_else(|| {
-                    PluginError::Call("stream was closed before initial chunks".into())
-                })?;
-            let chunks = chunks.clone();
-            tokio::spawn(async move {
-                for chunk in chunks {
-                    let payload = chunk
-                        .get("Payload")
-                        .or_else(|| chunk.get("payload"))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let decoded =
-                        STANDARD
-                            .decode(payload)
-                            .map(Bytes::from)
-                            .map_err(|error| StreamError {
-                                code: "invalid_payload".into(),
-                                message: error.to_string(),
-                                retryable: false,
-                                http_status: 500,
-                                retry_after_seconds: None,
-                                credential_scoped: false,
-                            });
-                    tokio::select! { _ = entry.cancel.cancelled() => break, result = entry.sender.send(decoded) => if result.is_err() { break; } }
+            let mut inline = VecDeque::with_capacity(chunks.len());
+            for chunk in chunks {
+                let chunk = chunk.unwrap_or_default();
+                // Go cannot unmarshal a non-null value into the SDK's nil error interface.
+                if chunk.error.is_some() {
+                    return Err(PluginError::Call(
+                        "cannot unmarshal inline chunk Err into Go error interface".into(),
+                    ));
                 }
-            });
+                let payload = STANDARD
+                    .decode(chunk.payload.unwrap_or_default())
+                    .map_err(|error| PluginError::Call(error.to_string()))?;
+                inline.push_back(Bytes::from(payload));
+            }
+            stream.cleanup.run();
+            stream.inline = Some(inline);
+            stream.receiver.close();
+            stream.terminal = None;
         }
         Ok(stream)
     }

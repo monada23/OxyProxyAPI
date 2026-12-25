@@ -25,11 +25,19 @@ use session::Session;
 pub const PENDING_CAPACITY: usize = 64;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, deserialize_with = "null_as_default")]
     pub id: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default, deserialize_with = "null_as_default")]
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload: Option<Map<String, Value>>,
+}
+
+fn null_as_default<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("{0}")]
@@ -87,6 +95,17 @@ impl Manager {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .contains_key(&provider.trim().to_lowercase())
+    }
+    pub fn providers(&self) -> Vec<String> {
+        let mut providers: Vec<_> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        providers.sort_unstable();
+        providers
     }
     pub fn stop(&self) {
         let sessions =
@@ -173,12 +192,7 @@ async fn upgrade(
         return StatusCode::NOT_FOUND.into_response();
     }
     if method != Method::GET {
-        return (
-            StatusCode::METHOD_NOT_ALLOWED,
-            [("allow", "GET")],
-            "method not allowed\n",
-        )
-            .into_response();
+        return StatusCode::NOT_FOUND.into_response();
     }
     let websocket = match websocket {
         Ok(websocket) => websocket,

@@ -1,6 +1,6 @@
-use axum::{Router, body::Body, routing::post};
+use axum::{Router, routing::post};
 use bytes::Bytes;
-use http::{HeaderMap, StatusCode};
+use http::StatusCode;
 use http_body_util::BodyExt;
 use oxyproxy_api::{
     core::{CredentialSnapshot, ExecutionObservation, RequestContext, ScopeSnapshot},
@@ -44,6 +44,9 @@ fn context(source: &str) -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: Arc::from(""),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -340,43 +343,53 @@ async fn local_server(response: &'static str) -> (String, tokio::task::JoinHandl
 }
 #[tokio::test]
 async fn native_http_terminal_usage_and_hosted_image_child_are_authoritative() {
-    let response = "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"image_generation_call\",\"status\":\"completed\",\"result\":\"AA==\",\"size\":\"1024x1024\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":120,\"input_tokens_details\":{\"cached_tokens\":20},\"output_tokens\":40,\"total_tokens\":160},\"tool_usage\":{\"image_gen\":{\"input_tokens\":5,\"output_tokens\":8,\"total_tokens\":13}}}}\n\n";
-    let (base, task) = local_server(response).await;
-    let provider = provider();
-    let context = context("openai-response");
-    let credential = credential(&base);
-    let request = request_from_value(
-        "gpt-5.4",
-        Bytes::from_static(br#"{"model":"gpt-5.4","input":"draw a cat"}"#),
-        Arc::from("openai-response"),
-        Arc::from("openai-response"),
-        true,
-    );
-    let mut prepared = provider
-        .prepare(
-            request,
-            credential.clone(),
-            context.clone(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    let observation = ExecutionObservation::default();
-    prepared.observation = Some(observation.clone());
-    let response = provider
-        .execute(prepared, credential, context, CancellationToken::new())
-        .await
-        .unwrap();
-    assert_eq!(response.status, StatusCode::OK);
-    let body = response.body.collect().await.unwrap().to_bytes();
-    assert!(String::from_utf8_lossy(&body).contains("response.completed"));
-    let observed = observation.take();
-    assert!(observed.accepted && observed.terminal);
-    assert!(observed.primary_detail.is_some());
-    assert_eq!(observed.additional.len(), 1);
-    assert_eq!(observed.additional[0].model.as_ref(), "gpt-image-2");
-    assert_eq!(observed.additional[0].detail["image_count"], 1);
-    task.abort();
+    let response = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_test\",\"model\":\"  gpt-5.4-served  \"}}\n\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"image_generation_call\",\"status\":\"completed\",\"result\":\"AA==\",\"size\":\"1024x1024\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":120,\"input_tokens_details\":{\"cached_tokens\":20},\"output_tokens\":40,\"total_tokens\":160},\"tool_usage\":{\"image_gen\":{\"input_tokens\":5,\"output_tokens\":8,\"total_tokens\":13}}}}\n\n";
+    for stream in [false, true] {
+        let (base, task) = local_server(response).await;
+        let provider = provider();
+        let context = context("openai-response");
+        let credential = credential(&base);
+        let request = request_from_value(
+            "gpt-5.4",
+            Bytes::from_static(br#"{"model":"gpt-5.4","input":"draw a cat"}"#),
+            Arc::from("openai-response"),
+            Arc::from("openai-response"),
+            stream,
+        );
+        let mut prepared = provider
+            .prepare(
+                request,
+                credential.clone(),
+                context.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let observation = ExecutionObservation::default();
+        prepared.observation = Some(observation.clone());
+        let response = provider
+            .execute(prepared, credential, context, CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(response.status, StatusCode::OK);
+        let body = response.body.collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&body).contains(if stream {
+            "response.completed"
+        } else {
+            "resp_test"
+        }));
+        let observed = observation.take();
+        assert!(observed.accepted && observed.terminal);
+        assert!(observed.primary_detail.is_some());
+        assert_eq!(
+            observed.primary_detail.as_ref().unwrap()["response_model"],
+            "gpt-5.4-served"
+        );
+        assert_eq!(observed.additional.len(), 1);
+        assert_eq!(observed.additional[0].model.as_ref(), "gpt-image-2");
+        assert_eq!(observed.additional[0].detail["image_count"], 1);
+        task.abort();
+    }
 }
 #[tokio::test]
 async fn accepted_eof_without_terminal_never_fabricates_success_or_terminal_usage() {
@@ -414,9 +427,8 @@ async fn accepted_eof_without_terminal_never_fabricates_success_or_terminal_usag
             )
             .await;
         if streaming {
-            let body = response.unwrap().body.collect().await.unwrap().to_bytes();
-            assert!(!String::from_utf8_lossy(&body).contains("response.completed"));
-            assert!(!String::from_utf8_lossy(&body).contains("[DONE]"));
+            let error = response.unwrap().body.collect().await.unwrap_err();
+            assert!(error.to_string().contains("closed before"));
         } else {
             match response {
                 Err(error) => assert!(error.accepted && error.stream_truncated),

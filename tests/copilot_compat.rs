@@ -35,6 +35,9 @@ fn context(source: &str) -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: Arc::from(""),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -298,33 +301,64 @@ async fn native_origin_fence_errors_cancel_and_counts() {
         Err(error) => error,
     };
     assert!(error.message.contains("different origin"));
-    let mut failed = prepared.clone();
-    let (url, peer) = peer(
-        "{\"error\":{\"code\":\"rate_limit_exceeded\"}}".into(),
-        StatusCode::TOO_MANY_REQUESTS,
-        vec![("Retry-After", "0")],
-    )
-    .await;
-    failed.request.url = url;
-    let error = match provider
-        .execute(
-            failed,
-            auth.clone(),
-            context.clone(),
-            CancellationToken::new(),
-        )
-        .await
-    {
-        Ok(_) => panic!("expected upstream error"),
-        Err(error) => error,
-    };
-    assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(error.retry_after, Some(std::time::Duration::ZERO));
-    assert_eq!(
-        error.body.as_ref(),
-        b"{\"error\":{\"code\":\"rate_limit_exceeded\"}}"
-    );
-    peer.await.unwrap();
+    for (headers, body, expected) in [
+        (
+            vec![("Retry-After", "0")],
+            json!({"error":{"code":"tpmRateLimitExceeded"}}),
+            std::time::Duration::ZERO,
+        ),
+        (
+            vec![("Retry-After", "Sun, 06 Nov 1994 08:49:37 GMT")],
+            json!({"error":{"code":"tpmRateLimitExceeded"}}),
+            std::time::Duration::ZERO,
+        ),
+        (
+            vec![("Retry-After", "Sunday, 06-Nov-94 08:49:37 GMT")],
+            json!({"error":{"code":"tpmRateLimitExceeded"}}),
+            std::time::Duration::ZERO,
+        ),
+        (
+            vec![("Retry-After", "Sun Nov  6 08:49:37 1994")],
+            json!({"error":{"code":"tpmRateLimitExceeded"}}),
+            std::time::Duration::ZERO,
+        ),
+        (
+            vec![],
+            json!({"error":{"code":"tpmRateLimitExceeded"}}),
+            std::time::Duration::from_secs(60),
+        ),
+        (
+            vec![],
+            json!({"error":{"message":"Tokens per minute limit exceeded"}}),
+            std::time::Duration::from_secs(60),
+        ),
+        (
+            vec![("Retry-After", "9223372036854775807")],
+            json!({"error":{"code":"rate_limit_exceeded"}}),
+            std::time::Duration::from_nanos(i64::MAX as u64),
+        ),
+    ] {
+        let mut failed = prepared.clone();
+        let body = body.to_string();
+        let (url, peer) = peer(body.clone(), StatusCode::TOO_MANY_REQUESTS, headers).await;
+        failed.request.url = url;
+        let error = match provider
+            .execute(
+                failed,
+                auth.clone(),
+                context.clone(),
+                CancellationToken::new(),
+            )
+            .await
+        {
+            Ok(_) => panic!("expected upstream error"),
+            Err(error) => error,
+        };
+        assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(error.retry_after, Some(expected));
+        assert_eq!(error.body.as_ref(), body.as_bytes());
+        peer.await.unwrap();
+    }
     let cancel = CancellationToken::new();
     cancel.cancel();
     let error = match provider
@@ -579,7 +613,7 @@ async fn pinned_native_sse_hooks_run_once_per_event_through_native_abi() {
         .await;
         prepared.request.url = url;
         let response = provider
-            .execute(prepared, auth, context, CancellationToken::new())
+            .execute(prepared, auth, context.clone(), CancellationToken::new())
             .await
             .unwrap();
         let output = response.body.collect().await.unwrap().to_bytes();
@@ -595,5 +629,78 @@ async fn pinned_native_sse_hooks_run_once_per_event_through_native_abi() {
         assert_eq!(counts["after"], case["after"]);
         assert_eq!(counts["requests"], 1);
         peer.await.unwrap();
+        if index == 0 {
+            let source = "openai";
+            let mut translated_context = context.clone();
+            Arc::make_mut(&mut translated_context).source_format = Arc::from(source);
+            let prepared = provider
+                .prepare(
+                    request(
+                        source,
+                        &json!({
+                            "messages":[{"role":"user","content":"hello"}],
+                            "max_tokens":128
+                        }),
+                        false,
+                    ),
+                    credential(),
+                    translated_context,
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let normalized: Value = native
+                .rpc(
+                    CancellationToken::new(),
+                    "fixture.normalized_request",
+                    &json!({}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                normalized["messages"][0]["content"][0],
+                json!({"type":"text","text":"hello"})
+            );
+            let wire: Value = serde_json::from_slice(&prepared.request.body).unwrap();
+            assert_eq!(wire["messages"][0]["content"][0]["text"], json!("hello"));
+        }
+        native.shutdown();
     }
+}
+
+#[tokio::test]
+async fn concrete_preparation_uses_refreshed_capabilities_on_the_same_endpoint() {
+    let (provider, auth) = provider("/v1/messages");
+    let context = context("claude");
+    let mut request = request(
+        "claude",
+        &json!({"messages":[{"role":"user","content":"hello"}],"max_tokens":128}),
+        false,
+    );
+    provider
+        .plan_request_route(
+            &mut request,
+            auth.clone(),
+            context.clone(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    provider.install_catalog(
+        &auth,
+        Catalog::parse(
+            &json!({"data":[{
+                "id":"claude-opus-5","supported_endpoints":["/v1/messages"],
+                "capabilities":{"limits":{"max_non_streaming_output_tokens":64}}
+            }]}),
+            chrono::Utc::now().timestamp(),
+        )
+        .unwrap(),
+    );
+    let error = provider
+        .prepare(request, auth, context, CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    assert!(error.message.contains("non-streaming limit of 64"));
 }

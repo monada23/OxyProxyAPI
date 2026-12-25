@@ -29,6 +29,7 @@ pub(crate) struct SessionRuntime {
     context: Arc<RequestContext>,
     pub(in crate::core) credential: Arc<CredentialSnapshot>,
     executor: Executor,
+    upstream_model: Arc<str>,
     pub(in crate::core) home: Option<Arc<HomeGrant>>,
     pub(crate) duplex: bool,
     pub(crate) cancel: CancellationToken,
@@ -74,6 +75,18 @@ impl Coordinator {
         if state.websocket_request.is_none() {
             return None;
         }
+        if let ExecutionOwner::Home { grant, .. } = owner
+            && let Executor::Native(provider) = executor
+            && let ProviderExecutor::Codex(provider) = provider.as_ref()
+            && let Some(runtime) = provider.execution_session_authority(id)
+            && runtime
+                .home
+                .as_ref()
+                .is_some_and(|bound| Arc::ptr_eq(bound, grant))
+        {
+            Arc::make_mut(state).session_runtime = Some(runtime.clone());
+            return Some(runtime);
+        }
         let config = self
             .config
             .read()
@@ -94,16 +107,21 @@ impl Coordinator {
             request: request.clone(),
             context: context.clone(),
             credential: owner.credential(),
+            upstream_model: prepared.upstream_model.clone(),
             executor: executor.clone(),
             home: match owner {
-                ExecutionOwner::Home { grant, .. } => Some(grant.clone()),
+                ExecutionOwner::Home { grant, .. }
+                | ExecutionOwner::Retained {
+                    home: Some(grant), ..
+                } => Some(grant.clone()),
                 _ => None,
             },
             duplex,
             cancel: match owner {
-                ExecutionOwner::Home { grant, .. } => {
-                    grant.home.client.execution_cancel().child_token()
-                }
+                ExecutionOwner::Home { grant, .. }
+                | ExecutionOwner::Retained {
+                    home: Some(grant), ..
+                } => grant.home.client.execution_cancel().child_token(),
                 _ => CancellationToken::new(),
             },
             retirement: CancellationToken::new(),
@@ -118,6 +136,75 @@ impl Coordinator {
         });
         Arc::make_mut(state).session_runtime = Some(runtime.clone());
         Some(runtime)
+    }
+    pub(super) async fn retained_home_websocket(
+        &self,
+        request: &ExecutionRequest,
+        context: &RequestContext,
+        retry: &RetryState,
+        rejected: &HashSet<CredentialId>,
+        fallback: bool,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(ExecutionOwner, Executor, Arc<str>)>, ExecutionError> {
+        let Some(id) = context.execution_session_id.as_deref() else {
+            return Ok(None);
+        };
+        let Ok(provider) = self.codex_session(id, context) else {
+            return Ok(None);
+        };
+        let ProviderExecutor::Codex(codex) = provider.as_ref() else {
+            return Ok(None);
+        };
+        let Some(runtime) = codex.execution_session_authority(id) else {
+            return Ok(None);
+        };
+        let Some(grant) = &runtime.home else {
+            return Ok(None);
+        };
+        runtime.authorize(context).await?;
+        if !grant.active() {
+            self.close_execution_session(id);
+            self.release_home_before_redispatch(grant, cancel).await?;
+            return Ok(None);
+        }
+        let model = request
+            .metadata
+            .get("auth_selection_model")
+            .and_then(Value::as_str)
+            .filter(|model| !model.is_empty())
+            .unwrap_or(&request.model);
+        let pinned = request
+            .metadata
+            .get("auth_id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
+        if !fallback
+            && retry.round() == 0
+            && !rejected.contains(&runtime.credential.id)
+            && !retry.excluded().any(|id| id == &runtime.credential.id)
+            && pinned.is_none_or(|id| id == runtime.credential.id.as_ref())
+            && super::super::home_execution::canonical_model(model)
+                == super::super::home_execution::canonical_model(&runtime.request.model)
+        {
+            return Ok(Some((
+                ExecutionOwner::Home {
+                    credential: runtime.credential.clone(),
+                    grant: grant.clone(),
+                },
+                runtime.executor.clone(),
+                runtime.upstream_model.clone(),
+            )));
+        }
+        runtime.cancel.cancel();
+        if runtime.started.load(Ordering::Acquire) {
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(canceled()),
+                _ = runtime.drained.cancelled() => {}
+            }
+        }
+        self.close_execution_session(id);
+        self.release_home_before_redispatch(grant, cancel).await?;
+        Ok(None)
     }
 }
 impl SessionRuntime {
@@ -242,6 +329,12 @@ impl SessionRuntime {
             let _ = send.send(std::mem::take(&mut handoff.2));
         }
         self.drained.cancel();
+        // Non-steering response EOF leaves ownership with the independent socket reader.
+        if !self.duplex
+            && let Some(grant) = &self.home
+        {
+            grant.complete();
+        }
     }
     pub(crate) async fn drain(&self) {
         if self.duplex && self.started.load(Ordering::Acquire) {
@@ -256,6 +349,9 @@ impl SessionRuntime {
                 tracing::error!(%error, "websocket bootstrap completion failed");
             }
         }
+    }
+    pub(crate) fn owns_home_socket(&self) -> bool {
+        !self.duplex && self.home.is_some() && self.started.load(Ordering::Acquire)
     }
     pub(crate) async fn authorize(&self, supplied: &RequestContext) -> Result<(), ExecutionError> {
         if self.access(supplied).await? {
@@ -273,7 +369,7 @@ impl SessionRuntime {
         if self.cancel.is_cancelled() || self.coordinator.tasks.cancel.is_cancelled() {
             return Err(canceled());
         }
-        let mut context = (*self.context).clone();
+        let context = (*self.context).clone();
         if let Some(grant) = &self.home {
             let current = self
                 .coordinator
@@ -281,11 +377,10 @@ impl SessionRuntime {
                 .read()
                 .unwrap_or_else(|error| error.into_inner())
                 .clone();
-            if current
-                .as_ref()
-                .is_none_or(|current| !Arc::ptr_eq(current, &grant.home))
-                || !grant.home.client.heartbeat_ok()
-            {
+            if current.as_ref().is_none_or(|current| {
+                !current.client.heartbeat_ok()
+                    || !current.client.shares_execution_lifetime(&grant.home.client)
+            }) {
                 return Err(failure(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "home_unavailable",
@@ -347,19 +442,26 @@ impl SessionRuntime {
         }
         let mut request = self.request.clone();
         let kind = value["type"].as_str().unwrap_or("").to_owned();
-        let mut context = (*supplied).clone();
+        let context = (*supplied).clone();
         request
             .metadata
             .insert("request_id".into(), json!(context.request_id));
         request
             .metadata
             .insert("selected_auth_id".into(), json!(self.credential.id));
-        let interceptors = self
+        let mut interceptors = self
             .coordinator
             .interceptors
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
+        if let Some(origin) = request
+            .metadata
+            .get("skip_interceptor_plugin_id")
+            .and_then(Value::as_str)
+        {
+            interceptors = interceptors.except(origin);
+        }
         if kind == "response.append" && value.get("instructions").is_none() {
             let original: Value =
                 serde_json::from_slice(&parent.original_payload).unwrap_or(Value::Null);
@@ -444,10 +546,12 @@ impl SessionRuntime {
         let owner = ExecutionOwner::Retained {
             credential: self.credential.clone(),
             home: self.home.clone(),
+            reused: true,
+            completion: None,
         };
         let now = chrono::Utc::now();
         let lifecycle = RequestLifecycle::new(
-            interceptors,
+            interceptors.clone(),
             RequestCompletion {
                 request_id: context.request_id.to_string(),
                 trace_id: context.trace_id.to_string(),
@@ -474,6 +578,7 @@ impl SessionRuntime {
         let context = Arc::new(context);
         let task = ExecutionTask::start_owned(owner, context, &mut prepared).await?;
         let task = task
+            .with_stream_interceptors(interceptors, false)
             .with_prepared_usage(&prepared)
             .with_usage_publisher(self.coordinator.usage_publisher())
             .with_error_policy(super::super::request_scoped::Policy {
@@ -500,5 +605,115 @@ impl SessionRuntime {
             return Err(error);
         }
         Ok((prepared, task))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        home::{
+            HomeConfig,
+            resp::{Connection, Frame},
+        },
+        providers::codex::CodexProvider,
+        registry::catalog::Catalogs,
+        scheduler::{Scheduler, SchedulerConfig},
+        transport::Transport,
+    };
+    use axum::{
+        Router,
+        extract::ws::{Message, WebSocketUpgrade},
+        routing::get,
+    };
+    use futures_util::StreamExt;
+    use std::future::IntoFuture;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn unsafe_home_drain_closes_idle_nonsteering_socket_and_releases_its_grant() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let (closed, upstream_closed) = oneshot::channel();
+            let closed = Arc::new(std::sync::Mutex::new(Some(closed)));
+            let upstream = tokio::spawn(axum::serve(listener, Router::new().route("/responses", get(move |upgrade: WebSocketUpgrade| {
+                let closed = closed.clone();
+                async move { upgrade.on_upgrade(move |mut socket| async move {
+                    assert!(matches!(socket.next().await, Some(Ok(Message::Text(_)))));
+                    socket.send(Message::Text(json!({"type":"response.completed","response":{"id":"drain-turn","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}).to_string().into())).await.unwrap();
+                    while let Some(Ok(message)) = socket.next().await {
+                        if matches!(message, Message::Close(_)) { break; }
+                    }
+                    closed.lock().unwrap().take().unwrap().send(()).unwrap();
+                }) }
+            }))).into_future());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut home_config = HomeConfig::new(listener.local_addr().unwrap().to_string());
+            home_config.cluster_discovery = false;
+            let (release, mut releases) = tokio::sync::mpsc::unbounded_channel::<Value>();
+            let peer = tokio::spawn(async move {
+                let mut peers = tokio::task::JoinSet::new();
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let base = base.clone(); let release = release.clone();
+                    peers.spawn(async move {
+                        let mut connection = Connection::new(socket);
+                        while let Ok(Frame::Array(Some(args))) = connection.receive().await {
+                            let args: Vec<_> = args.into_iter().map(|arg| arg.bytes().unwrap().unwrap()).collect();
+                            let body = match args[0].as_ref() {
+                                b"PING" => { connection.stream.write_all(b"+PONG\r\n").await.unwrap(); continue; }
+                                b"SUBSCRIBE" => { connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap(); continue; }
+                                b"GET" => Bytes::from_static(b"port: 0\nhome:\n  enabled: true\n"),
+                                b"RPOP" => Bytes::from(json!({"selection_id":"drain","auth_index":"drain-codex","user_api_key":"caller","model":"gpt-live-1-codex","concurrency":{"accounted":true,"credential_id":"drain-codex","model":"gpt-live-1-codex"},"auth":{"id":"drain-codex","provider":"codex","status":"active","attributes":{"base_url":base,"websockets":"true"},"metadata":{"access_token":"oauth"}}}).to_string()),
+                                b"LPUSH" => { if args[1] == "concurrency-release" { release.send(serde_json::from_slice(&args[2]).unwrap()).unwrap(); } connection.stream.write_all(b":1\r\n").await.unwrap(); continue; }
+                                _ => panic!("unexpected Home command {args:?}"),
+                            };
+                            connection.stream.write_all(format!("${}\r\n", body.len()).as_bytes()).await.unwrap();
+                            connection.stream.write_all(&body).await.unwrap();
+                            connection.stream.write_all(b"\r\n").await.unwrap();
+                        }
+                    });
+                }
+            });
+            let transport = Arc::new(Transport::new(Default::default()).unwrap());
+            let client = HomeClient::new(home_config, transport.clone());
+            let subscription_stop = CancellationToken::new();
+            let stop = subscription_stop.clone(); let subscribed = client.clone();
+            let (ready, ready_rx) = oneshot::channel();
+            let subscription = tokio::spawn(async move { subscribed.run_subscription(stop, |_| async { Ok(()) }, move || { ready.send(()).unwrap(); }).await });
+            ready_rx.await.unwrap();
+            let tasks = Arc::new(RuntimeTasks::default());
+            let coordinator = Coordinator::new(Arc::new(Config::parse_yaml(b"port: 0\nhome:\n  enabled: true\n").unwrap()), Arc::new(Scheduler::new(SchedulerConfig::default())), Arc::new(ModelRegistry::default()), tasks.clone());
+            coordinator.register_executor("codex".into(), Arc::new(ProviderExecutor::Codex(CodexProvider::new(transport, None, None, Arc::new(json!({})), Arc::new(Catalogs::embedded().unwrap()), None))));
+            let flusher = ReleaseFlusher::new(client.clone(), Duration::from_millis(100), Duration::from_secs(1));
+            coordinator.set_home(client.clone(), flusher.clone());
+            let id: Arc<str> = Uuid::new_v4().to_string().into();
+            let context = Arc::new(RequestContext {
+                plugin_nested_execution: None,
+                request_id: Uuid::new_v4(), trace_id: "drain".into(), access: Default::default(), client_metadata: Default::default(), scope: Default::default(), requested_model: "gpt-live-1-codex".into(), route: "/v1/responses".into(), source_format: "openai-response".into(), target_format: "codex".into(), session_id: Some(id.clone()), parent_session_id: None, execution_session_id: Some(id.clone()), translation_hooks: None, caller_scope: "caller".into(), client_key_hash: None, request_capture: None, http_log: None, antigravity_credits: false,
+            });
+            let payload = Bytes::from_static(br#"{"type":"response.create","model":"gpt-live-1-codex","input":[]}"#);
+            let request = ExecutionRequest { model: context.requested_model.clone(), original_payload: payload.clone(), payload, source_format: "openai-response".into(), response_format: "openai-response".into(), stream: true, operation: "generate".into(), method: http::Method::POST, path: context.route.clone(), headers: HeaderMap::new(), query: vec![], metadata: BTreeMap::from([("downstream_websocket".into(), json!(true))]), proxy_override: None };
+            let response = coordinator.execute(request, context, CancellationToken::new()).await.unwrap();
+            let body = axum::body::to_bytes(response.body, 1 << 20).await.unwrap();
+            assert!(String::from_utf8_lossy(&body).contains("response.completed"));
+            assert!(releases.try_recv().is_err());
+            let provider = coordinator.executors.read().unwrap().get("codex").unwrap().clone();
+            let Executor::Native(provider) = provider else { unreachable!() };
+            let ProviderExecutor::Codex(provider) = provider.as_ref() else { unreachable!() };
+            let runtime = provider.execution_session_authority(&id).unwrap();
+            assert!(runtime.home.as_ref().unwrap().active(), "stream EOF must leave socket ownership registered");
+            client.cancel_executions().await;
+            upstream_closed.await.unwrap();
+            assert!(!runtime.home.as_ref().unwrap().active());
+            flusher.flush(&CancellationToken::new()).await.unwrap();
+            assert_eq!(releases.recv().await.unwrap()["release_seq"], 1);
+            assert!(releases.try_recv().is_err());
+            coordinator.close_execution_session(&id);
+            subscription_stop.cancel(); subscription.await.unwrap().unwrap();
+            tasks.shutdown().await.unwrap();
+            upstream.abort(); peer.abort();
+        }).await.unwrap();
     }
 }

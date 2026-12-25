@@ -548,6 +548,41 @@ fn affinity_outweighs_recovered_priority_and_never_crosses_model_or_scope() {
 }
 
 #[test]
+fn failed_session_releases_only_its_own_affinity_binding() {
+    let scheduler = Scheduler::new(SchedulerConfig {
+        affinity: AffinityConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    scheduler
+        .replace(vec![credential("a", "p"), credential("b", "p")])
+        .unwrap();
+    let now = Instant::now();
+    let mut first = request("p");
+    first.session_id = Some(Arc::from("session:first"));
+    let failed = scheduler.acquire(&first, now).unwrap();
+    assert_eq!(failed.credential.id.as_ref(), "a");
+
+    let mut unrelated = request("p");
+    unrelated.session_id = Some(Arc::from("session:unrelated"));
+    let bound = scheduler.acquire(&unrelated, now).unwrap();
+    assert_eq!(bound.credential.id.as_ref(), "b");
+    drop(bound);
+
+    scheduler.complete_at(
+        failed,
+        AttemptOutcome {
+            status: Some(500),
+            ..Default::default()
+        },
+        now,
+    );
+    assert_eq!(pick(&scheduler, &unrelated, now), "b");
+}
+
+#[test]
 fn quota_only_affinity_preserves_transient_binding_and_never_policy_rejects_failover() {
     for policy in [RebindPolicy::Quota, RebindPolicy::Never] {
         let scheduler = Scheduler::new(SchedulerConfig {
@@ -690,6 +725,429 @@ fn persisted_cooldown_roundtrip_and_disabled_credentials_keep_operator_state() {
         restored
             .acquire(&request, now + Duration::from_secs(121))
             .is_err()
+    );
+}
+
+#[test]
+fn websocket_preference_precedes_priority_but_not_pins_or_affinity() {
+    for provider in ["codex", "xai"] {
+        for strategy in [
+            Strategy::RoundRobin,
+            Strategy::FillFirst,
+            Strategy::WeightedRoundRobin,
+        ] {
+            let scheduler = Scheduler::new(SchedulerConfig {
+                strategy,
+                affinity: AffinityConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let mut http = (*credential("http", provider)).clone();
+            http.priority = 10;
+            let mut ws = (*credential("ws", provider)).clone();
+            ws.attributes.insert("websockets".into(), "true".into());
+            let mut zero = (*credential("zero", provider)).clone();
+            zero.priority = 20;
+            zero.attributes.insert("websockets".into(), "true".into());
+            zero.attributes.insert("weight".into(), "0".into());
+            scheduler
+                .replace(vec![Arc::new(http), Arc::new(ws), Arc::new(zero)])
+                .unwrap();
+            let now = Instant::now();
+            let mut selected = request(provider);
+            selected.session_id = Some("bound-http".into());
+            // Bind HTTP before switching the downstream transport.
+            selected.scope.credentials = Some(Arc::new([Arc::from("http")].into()));
+            assert_eq!(pick(&scheduler, &selected, now), "http");
+            selected.scope = ScopeSnapshot::default();
+            selected.transport = Some("ws".into());
+            assert_eq!(pick(&scheduler, &selected, now), "http");
+            selected.session_id = None;
+            selected.pinned = Some("http".into());
+            assert_eq!(pick(&scheduler, &selected, now), "http");
+            selected.pinned = None;
+            let session = oxyproxy_api::scheduler::SessionInfo::default();
+            let (_, candidates) = scheduler
+                .observe_plugin_candidates(&selected, &session, now)
+                .unwrap();
+            assert!(candidates.iter().all(|c| c.id.as_ref() != "http"));
+            if strategy == Strategy::WeightedRoundRobin {
+                assert_eq!(
+                    candidates.iter().map(|c| c.id.as_ref()).collect::<Vec<_>>(),
+                    ["ws"]
+                );
+                assert_eq!(pick(&scheduler, &selected, now), "ws");
+            } else {
+                assert_eq!(pick(&scheduler, &selected, now), "zero");
+            }
+            selected.excluded.insert("zero".into());
+            assert_eq!(pick(&scheduler, &selected, now), "ws");
+            assert_eq!(
+                scheduler
+                    .acquire_across_providers(
+                        &[selected.clone(), selected.clone()],
+                        &mut oxyproxy_api::scheduler::SessionInfo::default(),
+                        now,
+                    )
+                    .unwrap()
+                    .credential
+                    .id
+                    .as_ref(),
+                "ws",
+            );
+            selected.excluded.insert("ws".into());
+            assert_eq!(pick(&scheduler, &selected, now), "http");
+        }
+    }
+}
+
+#[test]
+fn selector_reload_clears_explicit_and_lcp_bindings_but_model_policy_retains_them() {
+    for change in ["strategy", "enabled", "ttl", "subagent", "rebind", "models"] {
+        for implicit in [false, true] {
+            let mut config = SchedulerConfig {
+                affinity: AffinityConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let scheduler = Scheduler::new(config.clone());
+            scheduler
+                .replace(vec![credential("a", "p"), credential("b", "p")])
+                .unwrap();
+            let headers = if implicit {
+                http::HeaderMap::new()
+            } else {
+                let mut headers = http::HeaderMap::new();
+                headers.insert("x-session-id", http::HeaderValue::from_static("reload"));
+                headers
+            };
+            let metadata = BTreeMap::from([("caller_scope".into(), json!("caller"))]);
+            let body = br#"{"messages":[{"role":"user","content":"reload binding"}]}"#;
+            let now = Instant::now();
+            let mut session = scheduler.resolve_session(SessionInput {
+                headers: &headers,
+                body,
+                metadata: &metadata,
+                format: "openai",
+                count_tokens: false,
+            });
+            assert_eq!(
+                scheduler
+                    .acquire_with_session(&request("p"), &mut session, now)
+                    .unwrap()
+                    .credential
+                    .id
+                    .as_ref(),
+                "a"
+            );
+            match change {
+                "strategy" => config.strategy = Strategy::WeightedRoundRobin,
+                "enabled" => config.affinity.enabled = false,
+                "ttl" => config.affinity.ttl += Duration::from_secs(1),
+                "subagent" => config.affinity.subagent_affinity = false,
+                "rebind" => config.affinity.rebind = RebindPolicy::Quota,
+                "models" => {
+                    config.affinity.never_models.insert("unrelated".into());
+                }
+                _ => unreachable!(),
+            }
+            scheduler.configure(config.clone());
+            if change == "enabled" {
+                config.affinity.enabled = true;
+                scheduler.configure(config);
+            }
+            // A recovered higher-priority credential exposes whether the old binding survived.
+            let mut b = (*credential("b", "p")).clone();
+            b.priority = 10;
+            scheduler.register(Arc::new(b)).unwrap();
+            let mut session = scheduler.resolve_session(SessionInput {
+                headers: &headers,
+                body,
+                metadata: &metadata,
+                format: "openai",
+                count_tokens: false,
+            });
+            assert_eq!(
+                scheduler
+                    .acquire_with_session(&request("p"), &mut session, now)
+                    .unwrap()
+                    .credential
+                    .id
+                    .as_ref(),
+                if change == "models" { "a" } else { "b" },
+                "{change}, implicit={implicit}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_provider_priority_rotation_weights_and_transport_match_pinned_scheduler() {
+    let now = Instant::now();
+    let mut session = oxyproxy_api::scheduler::SessionInfo::default();
+    let mut requests = vec![request("codex"), request("xai")];
+    for selected in &mut requests {
+        selected.transport = Some("ws".into());
+    }
+    let scheduler = Scheduler::default();
+    let mut high = (*credential("high", "xai")).clone();
+    high.priority = 10;
+    let mut low = (*credential("low", "codex")).clone();
+    low.attributes.insert("websockets".into(), "true".into());
+    scheduler
+        .replace(vec![Arc::new(low), Arc::new(high)])
+        .unwrap();
+    assert_eq!(
+        scheduler
+            .acquire_across_providers(&requests, &mut session, now)
+            .unwrap()
+            .credential
+            .id
+            .as_ref(),
+        "high"
+    );
+    let scheduler = Scheduler::default();
+    scheduler
+        .replace(vec![
+            credential("a", "codex"),
+            credential("b", "codex"),
+            credential("c", "xai"),
+        ])
+        .unwrap();
+    let trace: Vec<_> = (0..6)
+        .map(|_| {
+            scheduler
+                .acquire_across_providers(&requests, &mut session, now)
+                .unwrap()
+                .credential
+                .id
+                .to_string()
+        })
+        .collect();
+    assert_eq!(trace, ["a", "b", "c", "a", "b", "c"]);
+
+    let scheduler = Scheduler::new(SchedulerConfig {
+        strategy: Strategy::WeightedRoundRobin,
+        ..Default::default()
+    });
+    let mut a = (*credential("a", "codex")).clone();
+    a.weight = 3;
+    let mut zero = (*credential("zero", "xai")).clone();
+    zero.attributes.insert("weight".into(), "0".into());
+    scheduler
+        .replace(vec![Arc::new(a), credential("b", "xai"), Arc::new(zero)])
+        .unwrap();
+    let trace: Vec<_> = (0..8)
+        .map(|_| {
+            scheduler
+                .acquire_across_providers(&requests, &mut session, now)
+                .unwrap()
+                .credential
+                .id
+                .to_string()
+        })
+        .collect();
+    assert_eq!(trace.iter().filter(|id| id.as_str() == "a").count(), 6);
+    assert_eq!(trace.iter().filter(|id| id.as_str() == "b").count(), 2);
+    for request in &mut requests {
+        request.pinned = Some("b".into());
+    }
+    assert_eq!(
+        scheduler
+            .acquire_across_providers(&requests, &mut session, now)
+            .unwrap()
+            .credential
+            .id
+            .as_ref(),
+        "b"
+    );
+    requests[0].pinned = None;
+    assert_eq!(
+        scheduler
+            .acquire_across_providers(&requests[..1], &mut session, now)
+            .unwrap()
+            .credential
+            .id
+            .as_ref(),
+        "a"
+    );
+}
+
+#[test]
+fn mixed_weighted_pins_do_not_charge_the_provider_local_pool() {
+    let scheduler = Scheduler::new(SchedulerConfig {
+        strategy: Strategy::WeightedRoundRobin,
+        ..Default::default()
+    });
+    scheduler
+        .replace(vec![
+            credential("a", "p"),
+            credential("b", "p"),
+            credential("c", "q"),
+        ])
+        .unwrap();
+    let now = Instant::now();
+    let mut session = oxyproxy_api::scheduler::SessionInfo::default();
+    let mut requests = [request("p"), request("q")];
+    for selected in &mut requests {
+        selected.pinned = Some("b".into());
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            scheduler
+                .acquire_across_providers(&requests, &mut session, now)
+                .unwrap()
+                .credential
+                .id
+                .as_ref(),
+            "b"
+        );
+    }
+    requests[0].pinned = None;
+    let trace: Vec<_> = (0..2)
+        .map(|_| {
+            scheduler
+                .acquire_across_providers(&requests[..1], &mut session, now)
+                .unwrap()
+                .credential
+                .id
+                .to_string()
+        })
+        .collect();
+    assert_eq!(trace, ["a", "b"]);
+}
+
+#[test]
+fn mixed_never_binding_refuses_failover_when_its_provider_has_no_ready_credentials() {
+    for implicit in [false, true] {
+        for unavailable in ["quota", "capacity", "disabled"] {
+            let scheduler = Scheduler::new(SchedulerConfig {
+                affinity: AffinityConfig {
+                    enabled: true,
+                    rebind: RebindPolicy::Never,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let mut bound = (*credential("bound", "p")).clone();
+            bound.capacity = 1;
+            scheduler
+                .replace(vec![Arc::new(bound), credential("other", "q")])
+                .unwrap();
+            let now = Instant::now();
+            let mut headers = http::HeaderMap::new();
+            if !implicit {
+                headers.insert(
+                    "x-session-id",
+                    http::HeaderValue::from_static("strict-mixed"),
+                );
+            }
+            let metadata = BTreeMap::from([("caller_scope".into(), json!("caller"))]);
+            let body = br#"{"messages":[{"role":"user","content":"keep this account"}]}"#;
+            let mut session = scheduler.resolve_session(SessionInput {
+                headers: &headers,
+                body,
+                metadata: &metadata,
+                format: "openai",
+                count_tokens: false,
+            });
+            let lease = scheduler
+                .acquire_with_session(&request("p"), &mut session, now)
+                .unwrap();
+            let held = if unavailable == "capacity" {
+                Some(lease)
+            } else {
+                scheduler.complete_at(
+                    lease,
+                    AttemptOutcome {
+                        status: Some(429),
+                        retry_after: Some(Duration::from_secs(60)),
+                        ..Default::default()
+                    },
+                    now,
+                );
+                if unavailable == "disabled" {
+                    let mut bound = (*scheduler.credential("bound").unwrap()).clone();
+                    bound.disabled = true;
+                    scheduler.register(Arc::new(bound)).unwrap();
+                }
+                None
+            };
+            // Resolve fresh input so the implicit case must recover its LCP authority.
+            let mut session = scheduler.resolve_session(SessionInput {
+                headers: &headers,
+                body,
+                metadata: &metadata,
+                format: "openai",
+                count_tokens: false,
+            });
+            assert_eq!(
+                scheduler
+                    .acquire_across_providers(&[request("p"), request("q")], &mut session, now,)
+                    .unwrap_err(),
+                SelectionError::SessionUnavailable,
+                "implicit={implicit}/{unavailable}"
+            );
+            drop(held);
+            assert_eq!(pick(&scheduler, &request("q"), now), "other");
+        }
+    }
+}
+
+#[test]
+fn mixed_provider_affinity_survives_recovered_global_priority() {
+    let scheduler = Scheduler::new(SchedulerConfig {
+        affinity: AffinityConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    scheduler
+        .replace(vec![credential("bound", "p"), credential("other", "q")])
+        .unwrap();
+    let now = Instant::now();
+    let mut session = oxyproxy_api::scheduler::SessionInfo::default();
+    let mut requests = vec![request("p"), request("q")];
+    for request in &mut requests {
+        request.session_id = Some("session".into());
+    }
+    assert_eq!(
+        scheduler
+            .acquire_across_providers(&requests, &mut session, now)
+            .unwrap()
+            .credential
+            .id
+            .as_ref(),
+        "bound"
+    );
+    let mut other = (*credential("other", "q")).clone();
+    other.priority = 10;
+    scheduler.register(Arc::new(other)).unwrap();
+    assert_eq!(
+        scheduler
+            .acquire_across_providers(&requests, &mut session, now)
+            .unwrap()
+            .credential
+            .id
+            .as_ref(),
+        "bound"
+    );
+    for request in &mut requests {
+        request.session_id = None;
+    }
+    assert_eq!(
+        scheduler
+            .acquire_across_providers(&requests, &mut session, now)
+            .unwrap()
+            .credential
+            .id
+            .as_ref(),
+        "other"
     );
 }
 
@@ -1765,4 +2223,194 @@ fn repeated_continuity_observation_preserves_selectors_affinity_and_capacity() {
             drop(expected);
         }
     }
+}
+
+#[test]
+fn credential_state_prefix_routes_share_failures_observation_reset_and_restore() {
+    let now = Instant::now();
+    let wall = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    for (failed, observed) in [("team/gpt", "gpt"), ("gpt", "team/gpt")] {
+        let scheduler = Scheduler::default();
+        let mut auth = (*credential("a", "codex")).clone();
+        auth.prefix = "team".into();
+        auth.models = ["gpt", "team/gpt", "other/gpt"].map(Arc::from).into();
+        let auth = Arc::new(auth);
+        scheduler.register(auth.clone()).unwrap();
+        let mut selected = request("codex");
+        selected.model = failed.into();
+        let old_success = scheduler.acquire(&selected, now).unwrap();
+        let failure = scheduler.acquire(&selected, now).unwrap();
+        assert_eq!(failure.model.as_ref(), failed);
+        let mut headers = http::HeaderMap::new();
+        headers.insert("x-codex-primary-used-percent", "100".parse().unwrap());
+        scheduler.complete_observed_at(
+            failure,
+            AttemptOutcome {
+                status: Some(429),
+                retry_after: Some(Duration::from_secs(120)),
+                response_headers: headers,
+                ..Default::default()
+            },
+            now,
+            wall,
+        );
+        scheduler.complete_at(
+            old_success,
+            AttemptOutcome {
+                success: true,
+                ..Default::default()
+            },
+            now,
+        );
+        selected.model = observed.into();
+        assert_eq!(
+            scheduler.acquire(&selected, now).unwrap_err(),
+            SelectionError::Cooldown {
+                retry_after: Duration::from_secs(120)
+            }
+        );
+        let continuity = scheduler.observe_codex_continuity(&selected, Default::default(), now);
+        assert_eq!(continuity.len(), 1);
+        assert_eq!(
+            continuity[0].quota_deadline,
+            Some(now + Duration::from_secs(120))
+        );
+        let observation = scheduler.auth_observation("a", now, wall).unwrap();
+        assert!(observation.model_quotas.contains_key("gpt"));
+        assert!(!observation.model_quotas.contains_key("team/gpt"));
+        assert_eq!(
+            scheduler.models(&Default::default(), now),
+            vec![Arc::<str>::from("other/gpt")]
+        );
+        let records = scheduler.cooldown_state(now, wall);
+        assert!(records.iter().any(|record| record["model"] == "gpt"));
+        assert!(!records.iter().any(|record| record["model"] == "team/gpt"));
+        let restarted = Scheduler::default();
+        restarted.register(auth).unwrap();
+        restarted
+            .restore_cooldown_state(&records, now, wall)
+            .unwrap();
+        assert!(restarted.acquire(&selected, now).is_err());
+        assert!(restarted.reset_cooldown("a", Some(observed)));
+        assert!(restarted.acquire(&selected, now).is_ok());
+        selected.model = "other/gpt".into();
+        assert!(scheduler.acquire(&selected, now).is_ok());
+        assert!(scheduler.reset_cooldown("a", Some(observed)));
+        selected.model = failed.into();
+        assert!(scheduler.acquire(&selected, now).is_ok());
+    }
+}
+
+#[test]
+fn credential_state_oauth_aliases_use_exact_then_base_but_api_keys_keep_route_keys() {
+    let now = Instant::now();
+    for kind in ["oauth", "api-key"] {
+        let scheduler = Scheduler::default();
+        let mut auth = (*credential("a", "codex")).clone();
+        auth.prefix = "team".into();
+        auth.models = ["public", "team/public", "native", "special", "other/native"]
+            .map(Arc::from)
+            .into();
+        auth.attributes.insert("auth_kind".into(), kind.into());
+        auth.metadata.insert(
+            "model_aliases".into(),
+            json!([
+                {"name":"native", "alias":"public"},
+                {"name":"special", "alias":"public(high)"}
+            ]),
+        );
+        scheduler.register(Arc::new(auth)).unwrap();
+        let mut selected = request("codex");
+        selected.model = "team/public(high)".into();
+        let failure = scheduler.acquire(&selected, now).unwrap();
+        scheduler.complete_at(
+            failure,
+            AttemptOutcome {
+                status: Some(429),
+                retry_after: Some(Duration::from_secs(120)),
+                ..Default::default()
+            },
+            now,
+        );
+        let expected = if kind == "oauth" { "special" } else { "public" };
+        assert_eq!(scheduler.cooldowns(now)[0].model.as_ref(), expected);
+        selected.model = "special".into();
+        assert_eq!(scheduler.acquire(&selected, now).is_err(), kind == "oauth");
+        selected.model = "native".into();
+        assert!(scheduler.acquire(&selected, now).is_ok());
+        selected.model = "other/native".into();
+        assert!(scheduler.acquire(&selected, now).is_ok());
+        assert!(scheduler.reset_cooldown("a", Some("team/public(high)")));
+        selected.model = "team/public(low)".into();
+        let failure = scheduler.acquire(&selected, now).unwrap();
+        scheduler.complete_at(
+            failure,
+            AttemptOutcome {
+                status: Some(429),
+                retry_after: Some(Duration::from_secs(120)),
+                ..Default::default()
+            },
+            now,
+        );
+        let expected = if kind == "oauth" { "native" } else { "public" };
+        assert_eq!(scheduler.cooldowns(now)[0].model.as_ref(), expected);
+    }
+}
+
+#[test]
+fn credential_state_registry_aliases_and_inflight_grants_keep_separate_route_identity() {
+    use oxyproxy_api::registry::{ModelInfo, ModelRegistry};
+    let registry = Arc::new(ModelRegistry::default());
+    let scheduler = Scheduler::with_registry(Default::default(), registry.clone());
+    let mut auth = (*credential("a", "codex")).clone();
+    auth.prefix = "team".into();
+    auth.models = ["team/public", "native", "next"].map(Arc::from).into();
+    scheduler.register(Arc::new(auth)).unwrap();
+    let publish = |target: &str| {
+        registry.register(
+            "a".into(),
+            "codex".into(),
+            [
+                Arc::new(ModelInfo {
+                    id: "team/public".into(),
+                    metadata: [("oauth_alias_source".into(), json!(target))].into(),
+                    ..Default::default()
+                }),
+                Arc::new(ModelInfo {
+                    id: "native".into(),
+                    ..Default::default()
+                }),
+                Arc::new(ModelInfo {
+                    id: "next".into(),
+                    ..Default::default()
+                }),
+            ]
+            .into(),
+        )
+    };
+    publish("native");
+    let now = Instant::now();
+    let mut selected = request("codex");
+    selected.model = "team/public".into();
+    let failure = scheduler.acquire(&selected, now).unwrap();
+    assert_eq!(failure.model.as_ref(), "team/public");
+    publish("next");
+    scheduler.complete_at(
+        failure,
+        AttemptOutcome {
+            status: Some(429),
+            retry_after: Some(Duration::from_secs(120)),
+            ..Default::default()
+        },
+        now,
+    );
+    assert_eq!(scheduler.cooldowns(now)[0].model.as_ref(), "native");
+    assert!(scheduler.acquire(&selected, now).is_ok());
+    selected.model = "native".into();
+    assert!(scheduler.acquire(&selected, now).is_err());
+    publish("native");
+    selected.model = "team/public".into();
+    assert!(scheduler.acquire(&selected, now).is_err());
+    assert!(scheduler.reset_cooldown("a", Some("team/public")));
+    assert!(scheduler.acquire(&selected, now).is_ok());
 }

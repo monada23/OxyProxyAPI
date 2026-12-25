@@ -70,12 +70,15 @@ pub struct StreamChunkInterceptResponse {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default, rename_all = "PascalCase")]
+#[serde(default)]
 struct WireResponse {
     headers: Option<BTreeMap<String, Option<Vec<String>>>>,
-    body: Option<String>,
+    #[serde(deserialize_with = "deserialize_bytes")]
+    body: Option<Bytes>,
+    #[serde(rename = "clearheaders")]
     clear_headers: Option<Vec<String>>,
-    drop_chunk: bool,
+    #[serde(rename = "dropchunk")]
+    drop_chunk: Option<bool>,
 }
 
 impl RequestInterceptors {
@@ -130,7 +133,8 @@ impl RequestInterceptors {
                 "OriginalRequest": if init || schema < 3 { wire_bytes(request.original_request) } else { Value::Null },
                 "RequestBody": if init || schema < 3 { wire_bytes(request.request_body) } else { Value::Null },
                 "Body": wire_bytes(&current.body), "HistoryChunks": history,
-                "ChunkIndex": request.chunk_index, "Metadata": request.metadata,
+                "ChunkIndex": request.chunk_index,
+                "Metadata": (!request.metadata.is_empty()).then_some(request.metadata),
             });
             let value = match adapter
                 .invoke_with_context(
@@ -148,38 +152,15 @@ impl RequestInterceptors {
                 }
             };
             let decoded = (|| -> Result<_, PluginError> {
-                let response: WireResponse = serde_json::from_value(value)?;
-                let mut clear = response.clear_headers.unwrap_or_default();
-                let headers = response.headers.map(|headers| {
-                    headers
-                        .into_iter()
-                        .map(|(name, values)| {
-                            if values.as_ref().is_none_or(Vec::is_empty) {
-                                clear.push(name.clone());
-                            }
-                            (name, values.unwrap_or_default())
-                        })
-                        .collect()
-                });
-                let headers = decode_headers(headers)?;
-                let clear = clear
-                    .into_iter()
-                    .map(|name| {
-                        HeaderName::from_bytes(name.as_bytes())
-                            .map_err(|error| PluginError::Call(error.to_string()))
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let body = response
-                    .body
-                    .filter(|body| !body.is_empty())
-                    .map(|body| {
-                        STANDARD
-                            .decode(body)
-                            .map(Bytes::from)
-                            .map_err(|error| PluginError::Call(error.to_string()))
-                    })
-                    .transpose()?;
-                Ok((headers, clear, body, response.drop_chunk))
+                let response: WireResponse = decode_wire_response(value)?;
+                let (headers, clear) =
+                    decode_header_updates(response.headers, response.clear_headers)?;
+                Ok((
+                    headers,
+                    clear,
+                    response.body,
+                    response.drop_chunk.unwrap_or_default(),
+                ))
             })();
             let (headers, clear, body, drop_chunk) = match decoded {
                 Ok(decoded) => decoded,
@@ -217,6 +198,7 @@ pub struct StreamInterception {
     context: Arc<RequestContext>,
     request_id: String,
     headers: HeaderMap,
+    first_delivered_headers: Option<HeaderMap>,
     initialized: bool,
     chunk_index: i64,
     history: StreamChunkHistory,
@@ -242,6 +224,7 @@ impl StreamInterception {
             context,
             request_id,
             headers: response_headers,
+            first_delivered_headers: None,
             initialized: false,
             chunk_index: 0,
             history: StreamChunkHistory::default(),
@@ -256,8 +239,39 @@ impl StreamInterception {
         &self.history
     }
 
+    pub(crate) fn delivery_headers(&self) -> &HeaderMap {
+        self.first_delivered_headers
+            .as_ref()
+            .unwrap_or(&self.headers)
+    }
+
     pub fn record_delivered(&mut self, chunk: Bytes) {
-        self.history.record_delivered(chunk);
+        if chunk.is_empty() {
+            return;
+        }
+        if self.first_delivered_headers.is_none() {
+            self.first_delivered_headers = Some(self.headers.clone());
+        }
+        // Recheck the live registry at delivery: a legacy interceptor can join mid-stream.
+        if self
+            .chain
+            .stream_active
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .any(|adapter| {
+                adapter.is_active()
+                    && adapter.registration.schema_version < 5
+                    && adapter
+                        .registration
+                        .capabilities
+                        .get("response_stream_interceptor")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+            })
+        {
+            self.history.record_delivered(chunk);
+        }
     }
 
     pub async fn payload(&mut self, body: Bytes, cancel: CancellationToken) -> Option<Bytes> {
@@ -321,15 +335,5 @@ fn wire_bytes(bytes: &[u8]) -> Value {
 }
 
 fn wire_headers(headers: &HeaderMap) -> Option<BTreeMap<String, Vec<String>>> {
-    if headers.is_empty() {
-        return None;
-    }
-    let mut result = BTreeMap::<String, Vec<String>>::new();
-    for (name, value) in headers {
-        result
-            .entry(name.to_string())
-            .or_default()
-            .push(String::from_utf8_lossy(value.as_bytes()).into_owned());
-    }
-    Some(result)
+    (!headers.is_empty()).then(|| crate::logging::header_values(headers))
 }

@@ -9,7 +9,7 @@ static void shutdown_plugin(void){}
 static int reply(buffer*out,const char*text){out->len=strlen(text);out->ptr=malloc(out->len);if(!out->ptr)return 1;memcpy(out->ptr,text,out->len);return 0;}
 static int contains(const uint8_t*input,size_t len,const char*text){size_t size=strlen(text);for(size_t i=0;i+size<=len;i++)if(!memcmp(input+i,text,size))return 1;return 0;}
 static int call(const char*method,const uint8_t*request,size_t len,buffer*out){(void)request;(void)len;
- if(!strcmp(method,"plugin.register"))return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"Name\":\"fixture\"},\"capabilities\":{\"auth_provider\":true}}}");
+ if(!strcmp(method,"plugin.register"))return reply(out,"{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"Name\":\"fixture\",\"Version\":\"fixture\",\"Author\":\"fixture\",\"GitHubRepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"auth_provider\":true}}}");
  if(!strcmp(method,"auth.identifier"))return reply(out,"{\"ok\":true,\"result\":{\"identifier\":\"fixture\"}}");
  if(!strcmp(method,"auth.parse")){
   if(contains(request,len,"login-a.json"))return reply(out,"{\"ok\":true,\"result\":{\"Handled\":true,\"Auth\":{\"ID\":\"login-a\",\"Provider\":\"fixture\",\"Metadata\":{\"email\":\"a@example.invalid\",\"access_token\":\"private-a\"}}}}");

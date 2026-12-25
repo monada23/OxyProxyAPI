@@ -342,12 +342,12 @@ async fn native_plugin_virtual_source_rebuilds_from_the_selected_file() {
     assert_eq!(status, json!({"status":"ok"}));
     for (id, name) in [("login-a", "login-a.json"), ("login-b", "login-b.json")] {
         let auth = app.scheduler.credential(id).unwrap();
-        assert!(auth.proxy_url.is_empty());
+        assert_eq!(auth.proxy_url.as_ref(), "http://127.0.0.1:3311");
         let raw: Value = serde_json::from_slice(
             &std::fs::read(app.credentials.as_ref().unwrap().directory().join(name)).unwrap(),
         )
         .unwrap();
-        assert!(raw.get("proxy_url").is_none());
+        assert_eq!(raw["proxy_url"], "http://127.0.0.1:3311");
         assert!(
             raw["access_token"]
                 .as_str()
@@ -604,6 +604,15 @@ async fn native_inference_observations_match_go_and_survive_refresh_reload_and_r
     assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let router = routes(app.clone());
+    // The Go observations oracle registers its Codex key explicitly as runtime-only.
+    let register_runtime = || {
+        let mut current = (*app.scheduler.credential(&auth.id).unwrap()).clone();
+        current
+            .attributes
+            .insert("runtime_only".into(), "true".into());
+        app.scheduler.register(Arc::new(current)).unwrap();
+    };
+    register_runtime();
     let (_, listing) = call(&router, "GET", "/v8/management/auth/files", "").await;
     let mut projected = listing["files"][0].clone();
     let expected: Value = serde_json::from_str(include_str!(
@@ -680,6 +689,7 @@ async fn native_inference_observations_match_go_and_survive_refresh_reload_and_r
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reset["models"], json!(["gpt-5.4"]));
+    register_runtime();
     let (_, listing) = call(&router, "GET", "/v8/management/auth/files", "").await;
     assert_eq!(listing["files"][0]["quota_blocked"], false);
     assert_eq!(listing["files"][0]["cooldowns"], json!([]));

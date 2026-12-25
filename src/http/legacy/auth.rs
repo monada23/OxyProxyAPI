@@ -7,8 +7,9 @@ use axum::{
 };
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::SocketAddr,
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
@@ -176,7 +177,10 @@ impl ManagementAuth {
     }
 }
 
-fn request_client_ip(request: &Request<Body>, config: &ManagementAuthConfig) -> Option<IpAddr> {
+fn request_client_ip<'a>(
+    request: &'a Request<Body>,
+    config: &ManagementAuthConfig,
+) -> Option<Cow<'a, str>> {
     crate::http::common::resolve_client_ip(
         request
             .extensions()
@@ -217,7 +221,7 @@ fn format_duration(seconds: f64) -> String {
 
 async fn authorize(
     State(auth): State<ManagementAuth>,
-    mut request: Request<Body>,
+    request: Request<Body>,
     next: Next,
 ) -> Response<Body> {
     let path = request.uri().path();
@@ -239,19 +243,39 @@ async fn authorize(
         }
         return next.run(request).await;
     }
+    let mut response = authorize_management(auth, request, next).await;
+    for (name, value) in [
+        ("x-cpa-version", option_env!("OXY_VERSION").unwrap_or("dev")),
+        ("x-cpa-commit", option_env!("OXY_COMMIT").unwrap_or("none")),
+        (
+            "x-cpa-build-date",
+            option_env!("OXY_BUILD_DATE").unwrap_or("unknown"),
+        ),
+        ("x-cpa-support-plugin", "1"),
+    ] {
+        response
+            .headers_mut()
+            .insert(name, http::HeaderValue::from_static(value));
+    }
+    response
+}
+
+async fn authorize_management(
+    auth: ManagementAuth,
+    mut request: Request<Body>,
+    next: Next,
+) -> Response<Body> {
     let auth_config = auth
         .config
         .read()
         .expect("management auth config lock poisoned")
         .clone();
     let client_ip = request_client_ip(&request, &auth_config);
-    let ip = client_ip.map_or_else(|| "unknown".to_owned(), |address| address.to_string());
-    let local = client_ip.is_some_and(|address| {
-        address == IpAddr::V4(Ipv4Addr::LOCALHOST) || address == IpAddr::V6(Ipv6Addr::LOCALHOST)
-    });
+    let ip = client_ip.as_deref().unwrap_or("unknown");
+    let local = matches!(ip, "127.0.0.1" | "::1");
     let provided = management_key(request.headers());
     if let Err((status, message)) =
-        auth.authenticate_config(&auth_config, &ip, local, provided.as_deref())
+        auth.authenticate_config(&auth_config, ip, local, provided.as_deref())
     {
         if status == StatusCode::NOT_FOUND {
             return Response::builder()
@@ -364,15 +388,15 @@ mod identity_tests {
             .extensions_mut()
             .insert(ConnectInfo("10.0.0.1:1234".parse::<SocketAddr>().unwrap()));
         assert_eq!(
-            request_client_ip(&request, &config),
-            Some("203.0.113.7".parse().unwrap())
+            request_client_ip(&request, &config).as_deref(),
+            Some("203.0.113.7")
         );
         request.extensions_mut().insert(ConnectInfo(
             "[::ffff:127.0.0.1]:1234".parse::<SocketAddr>().unwrap(),
         ));
         assert_eq!(
-            request_client_ip(&request, &config),
-            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
+            request_client_ip(&request, &config).as_deref(),
+            Some("127.0.0.1")
         );
     }
 

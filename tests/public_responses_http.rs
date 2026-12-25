@@ -2,6 +2,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http::{HeaderMap, Request, StatusCode};
@@ -14,7 +15,7 @@ use oxyproxy_api::{
     },
     logging::{Logger, LoggingConfig},
     plugin::{HostDispatcher, NativePlugin, adapters::PluginAdapter, stream::StreamBridge},
-    registry::{ModelInfo, ModelRegistry},
+    registry::{ModelInfo, ModelRegistry, ThinkingSupport},
     runtime::RuntimeTasks,
     scheduler::{Scheduler, SchedulerConfig},
 };
@@ -66,10 +67,16 @@ async fn responses_native_plugin_http_stream_and_compact() {
             self.0.1.notify_one();
         }
     }
+    let captured = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let callback_started = started.clone();
     let callback_release = release.clone();
-    let callback: Arc<HostDispatcher> = Arc::new(move |_, method, _| {
+    let callback_captured = captured.clone();
+    let callback: Arc<HostDispatcher> = Arc::new(move |_, method, bytes| {
         assert_eq!(method, "host.log");
+        callback_captured
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(bytes).into_owned());
         let started = callback_started.lock().unwrap().take();
         if let Some(started) = started {
             started.send(()).unwrap();
@@ -87,7 +94,7 @@ async fn responses_native_plugin_http_stream_and_compact() {
     let adapter = PluginAdapter::register(native, CancellationToken::new(), b"plugins: []")
         .await
         .unwrap();
-    let config = Arc::new(Config::parse_yaml(b"port: 0\n").unwrap());
+    let config = Arc::new(Config::parse_yaml(b"port: 0\nclient:\n  codex:\n    optimize-multi-agent-v2: true\nupstream:\n  codex:\n    orphan-delegation-compatibility: true\n").unwrap());
     let scheduler = Arc::new(Scheduler::new(SchedulerConfig::default()));
     scheduler
         .register(Arc::new(CredentialSnapshot {
@@ -103,10 +110,48 @@ async fn responses_native_plugin_http_stream_and_compact() {
     registry.register(
         "c1".into(),
         "fixture".into(),
-        Arc::from([Arc::new(ModelInfo {
-            id: "public".into(),
-            ..Default::default()
-        })]),
+        Arc::from([
+            Arc::new(ModelInfo {
+                id: "public".into(),
+                thinking: Some(ThinkingSupport {
+                    levels: vec![" HIGH ".into()],
+                    ..Default::default()
+                }),
+                metadata: BTreeMap::from([
+                    ("description".into(), json!("Live public description")),
+                    ("display_name".into(), json!(" Zulu ")),
+                ]),
+                ..Default::default()
+            }),
+            Arc::new(ModelInfo {
+                id: "gpt-4.1".into(),
+                thinking: Some(ThinkingSupport {
+                    levels: vec!["low".into()],
+                    ..Default::default()
+                }),
+                metadata: BTreeMap::from([
+                    ("description".into(), json!("Live known-model description")),
+                    ("display_name".into(), json!("Alpha")),
+                ]),
+                ..Default::default()
+            }),
+            Arc::new(ModelInfo {
+                id: "fallback-model".into(),
+                metadata: BTreeMap::from([
+                    ("description".into(), json!("Inherited default profile")),
+                    ("display_name".into(), json!("Middle")),
+                ]),
+                ..Default::default()
+            }),
+            Arc::new(ModelInfo {
+                id: "template-first".into(),
+                ..Default::default()
+            }),
+            Arc::new(ModelInfo {
+                id: "gpt-5.5".into(),
+                ..Default::default()
+            }),
+        ]),
     );
     let coordinator = Arc::new(Coordinator::new(
         config.clone(),
@@ -118,7 +163,8 @@ async fn responses_native_plugin_http_stream_and_compact() {
         "fixture".into(),
         adapter.clone(),
         bridge,
-        "openai-response".into(),
+        Arc::new(oxyproxy_api::registry::catalog::Catalogs::embedded().unwrap()),
+        Arc::from([]),
     );
     let logger = Arc::new(Logger::new(LoggingConfig {
         request_log: true,
@@ -137,6 +183,29 @@ async fn responses_native_plugin_http_stream_and_compact() {
         home: None,
         plugins: Arc::new(RwLock::new(Arc::from([]))),
     });
+    let (_, _, templates) = state.catalogs.codex_snapshot();
+    let mut default = templates
+        .iter()
+        .find(|model| model["slug"] == "gpt-5.5")
+        .unwrap()
+        .clone();
+    default["slug"] = json!(" gpt-5.5 ");
+    default["description"] = json!("Exact default description");
+    default["priority"] = json!(2.0);
+    default["default_reasoning_level"] = json!("low");
+    default["supported_reasoning_levels"] = json!([{"effort":"low"},{"effort":"high"}]);
+    default["service_tiers"] = json!([{"id":"default-tier"},{"id":"default-tier"}]);
+    let mut first = default.clone();
+    first["slug"] = json!(" template-first ");
+    first["description"] = json!("Exact first description");
+    first["priority"] = json!(1);
+    first["default_reasoning_level"] = json!("high");
+    first["supported_reasoning_levels"] = json!([{"effort":"high"}]);
+    first["service_tiers"] = json!([{"id":"fast"},{"id":"fast"},{"id":"auto"}]);
+    state
+        .catalogs
+        .publish_codex(&serde_json::to_vec(&json!({"models":[first, default]})).unwrap())
+        .unwrap();
     let app = routes(state.clone());
     for path in ["/v1/responses", "/backend-api/codex/responses"] {
         let response = app
@@ -160,6 +229,20 @@ async fn responses_native_plugin_http_stream_and_compact() {
         assert!(body.contains("event: response.created"));
         assert!(body.contains("event: response.completed"));
         assert!(body.contains("\"delta\":\"hello\""));
+        let completed = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+            .find(|event| event["type"] == "response.completed")
+            .unwrap();
+        assert_eq!(
+            completed["response"]["usage"]["input_tokens_details"]["cached_tokens"],
+            20
+        );
+        assert_eq!(
+            completed["response"]["usage"]["output_tokens_details"]["reasoning_tokens"],
+            0
+        );
     }
     let response = app
         .clone()
@@ -175,13 +258,159 @@ async fn responses_native_plugin_http_stream_and_compact() {
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(body["object"], "response.compaction");
+    assert!(
+        body["usage"].is_null(),
+        "compaction must not acquire usage details"
+    );
+    captured.lock().unwrap().clear();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/responses/compact")
+                .header("content-type", "application/json")
+                .header("user-agent", "codex_cli_rs/1.0")
+                .header("x-openai-subagent", "collab_spawn")
+                .body(Body::from(
+                    json!({
+                        "model":"public",
+                        "tools":[
+                            {"type":" function ","name":"send_message","parameters":{"properties":{"message":{"type":"string","encrypted":{"type":"string"}}}}},
+                            {"type":" namespace ","name":"collaboration","tools":[{"type":" function ","name":"spawn_agent","description":"Spawns an agent."}]}
+                        ],
+                        "input":[
+                            {"type":"function_call","call_id":"paired","name":"create_thread"},
+                            {"type":"function_call_output","call_id":"paired","namespace":"codex_app","name":"create_thread","output":"paired output"},
+                            {"type":"function_call_output","call_id":"orphan","namespace":"codex_app","name":"send_message_to_thread","output":"exact orphan text"},
+                            {"type":" additional_tools ","tools":[{"type":" function ","name":"followup_task","parameters":{"properties":{"message":{"encrypted":true}}}},{"type":" namespace ","tools":[{"type":" function ","name":"spawn_agent","description":"Spawns an agent."}]}]}
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let captured_entries = captured.lock().unwrap();
+    let upstream = captured_entries
+        .last()
+        .expect("native plugin captured the compact request");
+    let envelope: Value = serde_json::from_str(upstream).unwrap();
+    let prepared: Value = serde_json::from_slice(
+        &STANDARD
+            .decode(envelope["Payload"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(prepared["input"][1]["output"], "paired output");
+    assert_eq!(
+        prepared["input"][2],
+        json!({"type":"message","role":"user","content":[{"type":"input_text","text":"Tool output from codex_app__send_message_to_thread:\nexact orphan text"}]})
+    );
+    assert_eq!(
+        prepared["tools"][0]["parameters"]["properties"]["message"],
+        json!({"type":"string"})
+    );
+    assert_eq!(
+        prepared["input"][3]["tools"][0]["parameters"]["properties"]["message"],
+        json!({})
+    );
+    let description = prepared["tools"][1]["tools"][0]["description"]
+        .as_str()
+        .unwrap();
+    assert!(description.starts_with("Available model overrides (optional; inherited parent model is preferred):\n- `template-first`: Exact first description."), "{description}");
+    assert!(description.ends_with("Spawns an agent."), "{description}");
+    assert_eq!(
+        description.lines().skip(1).take(5).collect::<Vec<_>>(),
+        [
+            "- `template-first`: Exact first description. Reasoning efforts: high (default). Service tiers: fast, auto.",
+            "- `gpt-5.5`: Exact default description. Reasoning efforts: low (default), high. Service tiers: default-tier.",
+            "- `gpt-4.1`: Live known-model description. Reasoning efforts: low (default).",
+            "- `fallback-model`: Inherited default profile. Reasoning efforts: low (default), high.",
+            "- `public`: Live public description. Reasoning efforts: high (default).",
+        ]
+    );
+    assert_eq!(
+        prepared["input"][3]["tools"][1]["tools"][0]["description"],
+        description
+    );
+    drop(captured_entries);
+    for path in ["/v1/responses", "/v1/responses/compact"] {
+        for nested in [false, true] {
+            captured.lock().unwrap().clear();
+            let conflict = json!({"type":"custom","name":" collaboration-optimize.foo "});
+            let mut payload = json!({
+                "model":"public",
+                "tools":[{"type":"function","name":"spawn_agent","description":"Spawns an agent.","parameters":{"properties":{"message":{"type":"string","encrypted":true}}}}],
+                "input":[]
+            });
+            if nested {
+                payload["input"] = json!([{"type":" additional_tools ","tools":[{"type":" namespace ","tools":[conflict]}]}]);
+            } else {
+                payload["tools"].as_array_mut().unwrap().push(conflict);
+            }
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(path)
+                        .header("content-type", "application/json")
+                        .header("user-agent", "codex_cli_rs/1.0")
+                        .body(Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let entries = captured.lock().unwrap();
+            let envelope: Value = serde_json::from_str(entries.last().unwrap()).unwrap();
+            let prepared: Value = serde_json::from_slice(
+                &STANDARD
+                    .decode(envelope["Payload"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(prepared["tools"][0]["description"], "Spawns an agent.");
+            assert_eq!(
+                prepared["tools"][0]["parameters"]["properties"]["message"],
+                json!({"type":"string"})
+            );
+        }
+    }
     for path in ["/v1/responses", "/backend-api/codex/responses"] {
+        captured.lock().unwrap().clear();
         let messages = websocket_messages(
             app.clone(),
             path,
-            r#"{"type":"response.create","model":"public","input":[]}"#,
+            r#"{"type":"response.create","model":"public","tools":[{"type":" function ","name":"send_message","parameters":{"properties":{"message":{"type":"string","encrypted":true}}}},{"type":"function","name":"spawn_agent","description":"Spawns an agent.","parameters":{"properties":{"message":{"type":"string","encrypted":true}}}},{"type":"custom","name":"collaboration-optimize.foo"}],"input":[{"type":"function_call_output","namespace":"codex_app","name":"create_thread","output":"websocket delegation"},{"type":" additional_tools ","tools":[{"type":" function ","name":"followup_task","parameters":{"properties":{"message":{"type":"string","encrypted":true}}}}]}]}"#,
         )
         .await;
+        let entries = captured.lock().unwrap();
+        let envelope: Value = serde_json::from_str(entries.first().unwrap()).unwrap();
+        let prepared: Value = serde_json::from_slice(
+            &STANDARD
+                .decode(envelope["Payload"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            prepared["tools"][0]["parameters"]["properties"]["message"],
+            json!({"type":"string"})
+        );
+        assert_eq!(prepared["tools"][1]["description"], "Spawns an agent.");
+        assert_eq!(
+            prepared["tools"][1]["parameters"]["properties"]["message"],
+            json!({"type":"string"})
+        );
+        assert_eq!(
+            prepared["input"][1]["tools"][0]["parameters"]["properties"]["message"],
+            json!({"type":"string"})
+        );
+        assert_eq!(
+            prepared["input"][0]["content"][0]["text"],
+            "Tool output from codex_app__create_thread:\nwebsocket delegation"
+        );
+        drop(entries);
         assert!(
             messages
                 .iter()
@@ -321,6 +550,12 @@ async fn responses_native_plugin_http_stream_and_compact() {
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .filter(|path| !paths.contains(path))
+            .filter(|path| path.extension().is_some_and(|extension| extension == "log"))
+            .filter(|path| {
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .contains("Method: POST\n")
+            })
             .collect();
         assert_eq!(logs.len(), 1);
         let log = std::fs::read_to_string(&logs[0]).unwrap();
@@ -329,6 +564,154 @@ async fn responses_native_plugin_http_stream_and_compact() {
         assert_eq!(projection.matches(body).count(), 1);
     }
     state.coordinator.tasks.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn home_spawn_lookup_cancellation() {
+    use oxyproxy_api::{
+        home::{
+            HomeClient, HomeConfig,
+            lifecycle::HomeRuntime,
+            resp::{Connection, Frame},
+        },
+        transport::Transport,
+    };
+    use std::time::Duration;
+    use tokio::sync::{mpsc, oneshot};
+    tokio::time::timeout(Duration::from_secs(5), async {
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = HomeConfig::new(listener.local_addr().unwrap().to_string());
+    config.cluster_discovery = false;
+    config.operation_timeout = Duration::MAX;
+    config.pool_size = 1;
+    let client = HomeClient::new(config, Arc::new(Transport::new(Default::default()).unwrap()));
+    let stop = CancellationToken::new();
+    let peer_stop = stop.clone();
+    let (started, mut lookups) = mpsc::unbounded_channel();
+    let peer = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            let socket = tokio::select! {
+                _ = peer_stop.cancelled() => break,
+                socket = listener.accept() => socket.unwrap().0,
+            };
+            let stop = peer_stop.clone();
+            let started = started.clone();
+            connections.spawn(async move {
+                let mut connection = Connection::new(socket);
+                loop {
+                    let frame = tokio::select! {
+                        _ = stop.cancelled() => return,
+                        frame = connection.receive() => match frame { Ok(frame) => frame, Err(_) => return },
+                    };
+                    let Frame::Array(Some(args)) = frame else { panic!("expected RESP command") };
+                    let args: Vec<_> = args.into_iter().map(|arg| arg.bytes().unwrap().unwrap()).collect();
+                    match args[0].as_ref() {
+                        b"PING" => connection.stream.write_all(b"+PONG\r\n").await.unwrap(),
+                        b"SUBSCRIBE" => connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap(),
+                        b"GET" if args[1] == "config" => {
+                            let body = b"home-scheduler-protocol: 2\n";
+                            connection.stream.write_all(format!("${}\r\n", body.len()).as_bytes()).await.unwrap();
+                            connection.stream.write_all(body).await.unwrap();
+                            connection.stream.write_all(b"\r\n").await.unwrap();
+                        }
+                        b"GET" => {
+                            let request: Value = serde_json::from_slice(&args[1]).unwrap();
+                            assert_eq!(request["type"], "models");
+                            assert_eq!(request["query"], json!({"client_version":""}));
+                            let (closed, closing) = oneshot::channel();
+                            started.send(closing).unwrap();
+                            assert_eq!(connection.stream.read(&mut [0]).await.unwrap(), 0);
+                            closed.send(()).unwrap();
+                            return;
+                        }
+                        _ => panic!("unexpected Home command {args:?}"),
+                    }
+                }
+            });
+        }
+        while let Some(result) = connections.join_next().await { result.unwrap(); }
+    });
+    let runtime = Arc::new(HomeRuntime::new(client.clone()));
+    let mut ready = runtime.subscribe();
+    let lifetime_cancel = CancellationToken::new();
+    let lifetime = tokio::spawn({
+        let runtime = runtime.clone();
+        let cancel = lifetime_cancel.clone();
+        async move { runtime.run(cancel, |_, _| async { Ok(()) }, |_, _| async { Ok(()) }).await }
+    });
+    while ready.borrow_and_update().is_none() { ready.changed().await.unwrap(); }
+    let directory = tempfile::tempdir().unwrap();
+    let config = Arc::new(Config::parse_yaml(b"port: 0\nclient:\n  codex:\n    optimize-multi-agent-v2: true\n").unwrap());
+    let coordinator = Arc::new(Coordinator::new(
+        config.clone(),
+        Arc::new(Scheduler::default()),
+        Arc::new(ModelRegistry::default()),
+        Arc::new(RuntimeTasks::default()),
+    ));
+    coordinator.set_home(client.clone(), runtime.releases.clone());
+    let app = routes(Arc::new(PublicState {
+        coordinator: coordinator.clone(),
+        logger: Arc::new(Logger::new(LoggingConfig {
+            request_log: false,
+            commercial_mode: false,
+            error_logs_max_files: 10,
+            logs_max_total_size_mb: 0,
+            directory: directory.path().join("logs"),
+            version: "fixture".into(),
+        })),
+        config: Arc::new(RwLock::new(config)),
+        catalogs: Arc::new(oxyproxy_api::registry::catalog::Catalogs::embedded().unwrap()),
+        home: Some(runtime),
+        plugins: Arc::new(RwLock::new(Arc::from([]))),
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    for (path, websocket) in [
+        ("/v1/responses", false),
+        ("/v1/responses/compact", false),
+        ("/v1/responses", true),
+        ("/backend-api/codex/responses", true),
+    ] {
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        let payload = json!({"type":"response.create","model":"public","tools":[{"type":"function","name":"spawn_agent","description":"Spawns an agent."}],"input":[]}).to_string();
+        if websocket {
+            socket.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nUser-Agent: codex_cli_rs/1.0\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").as_bytes()).await.unwrap();
+            let mut handshake = Vec::new();
+            while !handshake.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).await.unwrap();
+                handshake.push(byte[0]);
+            }
+            assert!(handshake.starts_with(b"HTTP/1.1 101"));
+            websocket_write(&mut socket, 1, payload.as_bytes()).await;
+        } else {
+            socket.write_all(format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nUser-Agent: codex_cli_rs/1.0\r\nContent-Length: {}\r\n\r\n{payload}", payload.len()).as_bytes()).await.unwrap();
+        }
+        let closed = lookups.recv().await.unwrap();
+        if websocket {
+            for index in 0..32 {
+                websocket_write(&mut socket, 1, json!({"type":"response.append","input":[{"type":"message","role":"user","content":index.to_string()}]}).to_string().as_bytes()).await;
+            }
+            websocket_write(&mut socket, 8, &[]).await;
+        }
+        drop(socket);
+        closed.await.unwrap();
+        client.ping(&CancellationToken::new()).await.unwrap();
+    }
+    server.abort();
+    let _ = server.await;
+    coordinator.clear_home();
+    coordinator.tasks.shutdown().await.unwrap();
+    lifetime_cancel.cancel();
+    lifetime.await.unwrap().unwrap();
+    stop.cancel();
+    peer.await.unwrap();
+    })
+    .await
+    .expect("Home model lookup cancellation must release the connection and command pool");
 }
 
 async fn websocket_messages(app: Router, path: &str, request: &str) -> Vec<String> {
@@ -340,7 +723,7 @@ async fn websocket_messages(app: Router, path: &str, request: &str) -> Vec<Strin
     let mut socket = TcpStream::connect(address).await.unwrap();
     socket
         .write_all(
-            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").as_bytes(),
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nUser-Agent: codex_cli_rs/1.0\r\nX-Openai-Subagent: collab_spawn\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").as_bytes(),
         )
         .await
         .unwrap();
@@ -398,19 +781,19 @@ async fn websocket_messages(app: Router, path: &str, request: &str) -> Vec<Strin
 }
 
 async fn websocket_write(socket: &mut TcpStream, opcode: u8, payload: &[u8]) {
-    assert!(payload.len() < 126);
     let mask = [17, 23, 31, 47];
-    socket
-        .write_all(&[
-            0x80 | opcode,
-            0x80 | payload.len() as u8,
-            mask[0],
-            mask[1],
-            mask[2],
-            mask[3],
-        ])
-        .await
-        .unwrap();
+    let mut header = vec![0x80 | opcode];
+    if payload.len() < 126 {
+        header.push(0x80 | payload.len() as u8);
+    } else if let Ok(length) = u16::try_from(payload.len()) {
+        header.push(0x80 | 126);
+        header.extend_from_slice(&length.to_be_bytes());
+    } else {
+        header.push(0x80 | 127);
+        header.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    }
+    header.extend_from_slice(&mask);
+    socket.write_all(&header).await.unwrap();
     let masked: Vec<_> = payload
         .iter()
         .enumerate()
@@ -503,4 +886,120 @@ async fn responses_preparation_continues_one_framer_across_empty_and_fragmented_
         to_bytes(response.body, 4096).await.unwrap(),
         Bytes::from([bytes.as_ref(), b"\n"].concat())
     );
+}
+
+#[tokio::test]
+async fn responses_http_consumes_plugin_chat_translation_and_normalized_usage() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path().join(if cfg!(target_os = "macos") {
+        "chat-responses.dylib"
+    } else {
+        "chat-responses.so"
+    });
+    let compiled = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args(if cfg!(target_os = "macos") {
+            &["-dynamiclib", "-fPIC"][..]
+        } else {
+            &["-shared", "-fPIC"][..]
+        })
+        .arg("-DOUTPUT_FORMAT=\"openai\"")
+        .arg("tests/fixtures/compat/public_responses/native.c")
+        .arg("-o")
+        .arg(&library)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let callback: Arc<HostDispatcher> = Arc::new(|_, method, _| {
+        assert_eq!(method, "host.log");
+        Ok(br#"{"ok":true,"result":{}}"#.to_vec())
+    });
+    let bridge = StreamBridge::new(tokio::runtime::Handle::current(), callback);
+    let native = NativePlugin::load("chat-responses", &library, bridge.dispatcher()).unwrap();
+    let adapter = PluginAdapter::register(native, CancellationToken::new(), b"{}")
+        .await
+        .unwrap();
+    let config = Arc::new(Config::parse_yaml(b"port: 0\n").unwrap());
+    let scheduler = Arc::new(Scheduler::default());
+    scheduler
+        .register(Arc::new(CredentialSnapshot {
+            id: "chat".into(),
+            provider: "fixture".into(),
+            status: "active".into(),
+            models: Arc::from([Arc::from("public")]),
+            ..Default::default()
+        }))
+        .unwrap();
+    let registry = Arc::new(ModelRegistry::default());
+    let models = Arc::from([Arc::new(ModelInfo {
+        id: "public".into(),
+        ..Default::default()
+    })]);
+    registry.register("chat".into(), "fixture".into(), models);
+    let tasks = Arc::new(RuntimeTasks::default());
+    let coordinator = Arc::new(Coordinator::new(
+        config.clone(),
+        scheduler,
+        registry,
+        tasks.clone(),
+    ));
+    let catalogs = Arc::new(oxyproxy_api::registry::catalog::Catalogs::embedded().unwrap());
+    coordinator.register_plugin_executor(
+        "fixture".into(),
+        adapter,
+        bridge,
+        catalogs.clone(),
+        Arc::from([]),
+    );
+    let logger = Arc::new(Logger::new(LoggingConfig {
+        request_log: false,
+        commercial_mode: false,
+        error_logs_max_files: 10,
+        logs_max_total_size_mb: 0,
+        directory: directory.path().join("logs"),
+        version: "fixture".into(),
+    }));
+    let state = Arc::new(PublicState {
+        coordinator,
+        logger,
+        config: Arc::new(RwLock::new(config)),
+        catalogs,
+        home: None,
+        plugins: Arc::new(RwLock::new(Arc::from([]))),
+    });
+    let response = routes(state)
+        .oneshot(
+            Request::post("/v1/responses")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"model":"public","input":"hi","stream":true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let wire = std::str::from_utf8(&bytes).unwrap();
+    assert!(!wire.contains("data: data:"));
+    let events: Vec<Value> = wire
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str(data).ok())
+        .collect();
+    assert!(events.iter().any(|event| event["type"] == "response.output_text.delta" && event["delta"] == "hello"));
+    let terminal: Vec<_> = events
+        .iter()
+        .filter(|event| event["type"] == "response.completed")
+        .collect();
+    assert_eq!(terminal.len(), 1, "{wire}");
+    assert_eq!(terminal[0]["response"]["usage"]["input_tokens"], 7);
+    assert_eq!(
+        terminal[0]["response"]["usage"]["output_tokens_details"]["reasoning_tokens"],
+        0
+    );
+    tasks.join().await.unwrap();
 }

@@ -11,6 +11,11 @@ pub(super) async fn prepare(
     context: Arc<RequestContext>,
     cancel: CancellationToken,
 ) -> Result<PreparedExecution, ExecutionError> {
+    request.payload = crate::providers::openai::compaction::expand(&request.payload, true)?;
+    if !request.original_payload.is_empty() {
+        request.original_payload =
+            crate::providers::openai::compaction::expand(&request.original_payload, true)?;
+    }
     // Images always use the original Codex credential, even for SIWC-enabled accounts.
     let token = auth::active_token(&credential, false);
     if auth::use_siwc(&credential) && token.is_empty() {
@@ -175,6 +180,15 @@ pub(super) async fn prepare(
             websocket_request: None,
             http_payload: prepared.translated_payload.clone(),
             session_runtime: None,
+            context: context.clone(),
+            instruction_turn: Default::default(),
+            reasoning_scope: None,
+            model_level_cooling: false,
+            bootstrap_buffering: false,
+            bootstrap_timeout: Duration::ZERO,
+            visible_commentary: false,
+            compaction: false,
+            compaction_stream: false,
         },
     )));
     Ok(prepared)

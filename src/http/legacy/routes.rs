@@ -1,5 +1,5 @@
 use super::{LegacyOperation, LegacyOperations};
-use crate::config::{Config, ConfigManager, ConfigSnapshot, ConfigWriteError};
+use crate::config::{Config, ConfigFileSnapshot, ConfigManager, ConfigSnapshot, ConfigWriteError};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -44,7 +44,7 @@ pub fn routes(state: LegacyState) -> Router {
 
 async fn dispatch(State(state): State<Arc<LegacyState>>, request: Request<Body>) -> Response<Body> {
     let path = request.uri().path().to_owned();
-    if is_config_path(&path) {
+    if is_config_route(&path, request.method().as_str()) {
         return config_request(state, request).await;
     }
     let Some(operation) = operation_for(&path, request.method()) else {
@@ -53,12 +53,17 @@ async fn dispatch(State(state): State<Arc<LegacyState>>, request: Request<Body>)
     state.operations.execute(operation, request).await
 }
 
-fn is_config_path(path: &str) -> bool {
-    path == "/v0/management/config"
-        || path == "/v0/management/config.yaml"
-        || path == "/v8/management/config"
-        || path == "/v8/management/config.yaml"
-        || path.starts_with("/v8/management/config/")
+fn is_config_route(path: &str, method: &str) -> bool {
+    match path {
+        "/v0/management/config.yaml" | "/v8/management/config.yaml" => {
+            matches!(method, "GET" | "PUT")
+        }
+        "/v8/management/config" => matches!(method, "GET" | "PUT" | "PATCH"),
+        _ => {
+            path.starts_with("/v8/management/config/")
+                && matches!(method, "GET" | "PUT" | "PATCH" | "DELETE")
+        }
+    }
 }
 
 async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Response<Body> {
@@ -74,7 +79,7 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
     let method = request.method().clone();
     let supplied_if_match = joined_if_match(request.headers());
     let if_match_present = supplied_if_match.is_some();
-    let mut snapshot = match read_snapshot(state.config.clone()).await {
+    let snapshot = match read_snapshot(state.config.clone()).await {
         Ok(snapshot) => snapshot,
         Err(error) => {
             return json_error(
@@ -122,8 +127,8 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                 }
             };
             if yaml_endpoint {
-                let content_type = if snapshot.bytes.starts_with(&[0xff, 0xfe])
-                    || snapshot.bytes.starts_with(&[0xfe, 0xff])
+                let content_type = if projected.starts_with(&[0xff, 0xfe])
+                    || projected.starts_with(&[0xfe, 0xff])
                 {
                     "application/yaml; charset=utf-16"
                 } else {
@@ -151,7 +156,7 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                     );
                 }
             };
-            let value = state.operations.decorate_config(redact_config(value));
+            let value = state.operations.decorate_config(redact_v8_config(value));
             let config_path = config_key_path(&path);
             let Some(result) = lookup_path(&value, &config_path).cloned() else {
                 return etag_error(StatusCode::NOT_FOUND, "not_found", &etag);
@@ -188,17 +193,17 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
             }
         }
         let updated = if yaml_endpoint {
-            body = match Config::prepare_v8_management(&body) {
-                Ok(body) => body,
-                Err(error) => {
-                    return json_error(
-                        StatusCode::BAD_REQUEST,
-                        "invalid_body",
-                        Some(&error.to_string()),
-                    );
-                }
-            };
-            replace(&state, Some(&snapshot.etag), &body).await
+            if let Err(error) = Config::document_value(&body) {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_body",
+                    Some(&error.to_string()),
+                );
+            }
+            match Config::replace_v8_management(&snapshot.bytes, &body) {
+                Ok(bytes) => replace(&state, Some(&snapshot.etag), &bytes).await,
+                Err(error) => Err(ConfigWriteError::Invalid(error)),
+            }
         } else {
             let config_path = config_key_path(&path);
             let update = if method == Method::DELETE {
@@ -230,7 +235,7 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
             )
             .await
         };
-        snapshot = match updated {
+        let snapshot = match updated {
             Ok(snapshot) => snapshot,
             Err(ConfigWriteError::PreconditionFailed | ConfigWriteError::Conflict) => {
                 let status = if if_match_present {
@@ -254,6 +259,24 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
                 if method == Method::DELETE && error == "not_found" =>
             {
                 return json_error(StatusCode::NOT_FOUND, "not_found", None);
+            }
+            Err(ConfigWriteError::Invalid(crate::config::ConfigError::InvalidConfig(error)))
+                if error == "invalid_path" =>
+            {
+                return json_error(StatusCode::BAD_REQUEST, "invalid_path", None);
+            }
+            Err(ConfigWriteError::Invalid(crate::config::ConfigError::ReadOnlyField(field))) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    serde_json::json!({"error":"read_only_field","field":field}),
+                );
+            }
+            Err(ConfigWriteError::Invalid(crate::config::ConfigError::InvalidRuntime(error))) => {
+                return json_error(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_config",
+                    Some(&error),
+                );
             }
             Err(ConfigWriteError::Invalid(error)) => {
                 return json_error(
@@ -290,9 +313,6 @@ async fn config_request(state: Arc<LegacyState>, request: Request<Body>) -> Resp
     }
 
     match (method, path.as_str()) {
-        (Method::GET, "/v0/management/config") => {
-            json_response(StatusCode::OK, redact_config(snapshot.config.value.clone()))
-        }
         (Method::GET, "/v0/management/config.yaml") => {
             let content_type = if snapshot.bytes.starts_with(&[0xff, 0xfe])
                 || snapshot.bytes.starts_with(&[0xfe, 0xff])
@@ -379,8 +399,8 @@ fn config_identity(
     response
 }
 
-async fn read_snapshot(manager: ConfigManager) -> Result<ConfigSnapshot, String> {
-    tokio::task::spawn_blocking(move || manager.snapshot())
+async fn read_snapshot(manager: ConfigManager) -> Result<ConfigFileSnapshot, String> {
+    tokio::task::spawn_blocking(move || manager.file_snapshot())
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
@@ -399,7 +419,7 @@ async fn replace(
 
 async fn edit(
     state: &LegacyState,
-    snapshot: &ConfigSnapshot,
+    snapshot: &ConfigFileSnapshot,
     path: &[String],
     value: Option<&Value>,
     merge: bool,
@@ -459,39 +479,25 @@ fn lookup_path<'a>(value: &'a Value, path: &[String]) -> Option<&'a Value> {
         .try_fold(value, |current, key| current.as_object()?.get(key))
 }
 
-fn redact_config(mut value: Value) -> Value {
-    redact(&mut value);
-    value
-}
-
-fn redact(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            map.remove("secret-key");
-            map.remove("auth_index");
-            map.remove("auth-index");
-            for (key, child) in map.iter_mut() {
-                if key == "ice-servers" {
-                    if let Some(servers) = child.as_array_mut() {
-                        for server in servers {
-                            if let Some(server) = server.as_object_mut() {
-                                server.remove("username");
-                                server.remove("credential");
-                            }
-                        }
-                    }
-                } else {
-                    redact(child);
+fn redact_v8_config(mut value: Value) -> Value {
+    super::config_operations::strip_auth_indexes(&[], &mut value);
+    for servers_path in [
+        "/codex/live-media-relay/ice-servers",
+        "/oauth/providers/codex/live-media-relay/ice-servers",
+    ] {
+        if let Some(servers) = value
+            .pointer_mut(servers_path)
+            .and_then(Value::as_array_mut)
+        {
+            for server in servers {
+                if let Some(server) = server.as_object_mut() {
+                    server.remove("username");
+                    server.remove("credential");
                 }
             }
         }
-        Value::Array(items) => {
-            for item in items {
-                redact(item);
-            }
-        }
-        _ => {}
     }
+    value
 }
 
 fn joined_if_match(headers: &HeaderMap) -> Option<String> {
@@ -574,6 +580,7 @@ fn operation_for(path: &str, method: &Method) -> Option<LegacyOperation> {
         ("/oauth-callback", &Method::GET) => GetOAuthCallback,
         ("/oauth-callback", &Method::POST) => PostOAuthCallback,
         ("/latest-version", &Method::GET) => GetLatestVersion,
+        ("/config", &Method::GET) => GetConfig,
         ("/plugins", &Method::GET) => ListPlugins,
         ("/plugin-store", &Method::GET) => ListPluginStore,
         ("/debug", &Method::GET) => GetDebug,
@@ -688,41 +695,55 @@ fn operation_for(path: &str, method: &Method) -> Option<LegacyOperation> {
         ("/oauth-session", &Method::DELETE) => CancelAuthSession,
         _ => {
             if let Some(id) = v0.strip_prefix("/plugins/") {
-                if id.ends_with("/enabled") && method == Method::PATCH {
+                let (id, action) = id.split_once('/').unwrap_or((id, ""));
+                if id.is_empty() {
+                    return None;
+                }
+                if action == "enabled" && method == Method::PATCH {
                     PatchPluginEnabled
-                } else if id.ends_with("/config") && method == Method::GET {
+                } else if action == "config" && method == Method::GET {
                     GetPluginConfig
-                } else if id.ends_with("/config") && method == Method::PUT {
+                } else if action == "config" && method == Method::PUT {
                     PutPluginConfig
-                } else if id.ends_with("/config") && method == Method::PATCH {
+                } else if action == "config" && method == Method::PATCH {
                     PatchPluginConfig
-                } else if id.ends_with("/quota") && method == Method::GET {
+                } else if action == "quota" && method == Method::GET {
                     GetPluginQuota
-                } else if id.ends_with("/quota") && method == Method::POST {
+                } else if action == "quota" && method == Method::POST {
                     FetchPluginQuota
-                } else if (id.ends_with("/quota") && method == Method::DELETE)
-                    || (id.ends_with("/quota/reset") && method == Method::POST)
+                } else if (action == "quota" && method == Method::DELETE)
+                    || (action == "quota/reset" && method == Method::POST)
                 {
                     ResetPluginQuota
-                } else if !id.contains('/') && method == Method::DELETE {
+                } else if action.is_empty() && !v0.ends_with('/') && method == Method::DELETE {
                     DeletePlugin
                 } else {
                     return None;
                 }
-            } else if v0.starts_with("/plugin-store/")
-                && v0.ends_with("/install")
+            } else if v0
+                .strip_prefix("/plugin-store/")
+                .and_then(|id| id.strip_suffix("/install"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
                 && method == Method::POST
             {
                 InstallPluginFromStore
-            } else if v0.starts_with("/request-error-logs/")
-                && matches!(method, &Method::GET | &Method::HEAD)
+            } else if v0
+                .strip_prefix("/request-error-logs/")
+                .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+                && method == Method::GET
             {
                 DownloadRequestErrorLog
-            } else if v0.starts_with("/request-log-by-id/")
-                && matches!(method, &Method::GET | &Method::HEAD)
+            } else if v0
+                .strip_prefix("/request-log-by-id/")
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+                && method == Method::GET
             {
                 GetRequestLogByID
-            } else if v0.starts_with("/model-definitions/") && method == Method::GET {
+            } else if v0
+                .strip_prefix("/model-definitions/")
+                .is_some_and(|channel| !channel.is_empty() && !channel.contains('/'))
+                && method == Method::GET
+            {
                 GetStaticModelDefinitions
             } else {
                 return None;
@@ -770,37 +791,57 @@ fn operation_v8(path: &str, method: &Method) -> Option<LegacyOperation> {
         ("/plugins", &Method::GET) => ListPlugins,
         ("/plugins/store", &Method::GET) => ListPluginStore,
         _ => {
-            if rest.starts_with("/observability/logs/errors/")
-                && matches!(method, &Method::GET | &Method::HEAD)
+            if rest
+                .strip_prefix("/observability/logs/errors/")
+                .is_some_and(|name| !name.is_empty() && !name.contains('/'))
+                && method == &Method::GET
             {
                 DownloadRequestErrorLog
-            } else if rest.starts_with("/observability/logs/requests/")
-                && matches!(method, &Method::GET | &Method::HEAD)
+            } else if rest
+                .strip_prefix("/observability/logs/requests/")
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+                && method == &Method::GET
             {
                 GetRequestLogByID
-            } else if rest.starts_with("/routing/model-definitions/") && method == &Method::GET {
+            } else if rest
+                .strip_prefix("/routing/model-definitions/")
+                .is_some_and(|channel| !channel.is_empty() && !channel.contains('/'))
+                && method == &Method::GET
+            {
                 GetStaticModelDefinitions
-            } else if rest.starts_with("/plugins/store/")
-                && rest.ends_with("/install")
+            } else if rest
+                .strip_prefix("/plugins/store/")
+                .and_then(|id| id.strip_suffix("/install"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
                 && method == &Method::POST
             {
                 InstallPluginFromStore
-            } else if rest.starts_with("/plugins/")
-                && rest.ends_with("/quota")
+            } else if rest
+                .strip_prefix("/plugins/")
+                .and_then(|id| id.strip_suffix("/quota"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
                 && method == &Method::GET
             {
                 GetPluginQuota
-            } else if rest.starts_with("/plugins/")
-                && rest.ends_with("/quota")
+            } else if rest
+                .strip_prefix("/plugins/")
+                .and_then(|id| id.strip_suffix("/quota"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
                 && method == &Method::POST
             {
                 FetchPluginQuota
-            } else if rest.starts_with("/plugins/")
-                && rest.ends_with("/quota")
+            } else if rest
+                .strip_prefix("/plugins/")
+                .and_then(|id| id.strip_suffix("/quota"))
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
                 && method == &Method::DELETE
             {
                 ResetPluginQuota
-            } else if rest.starts_with("/plugins/") && method == &Method::DELETE {
+            } else if rest
+                .strip_prefix("/plugins/")
+                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+                && method == &Method::DELETE
+            {
                 DeletePlugin
             } else {
                 return None;
@@ -810,12 +851,7 @@ fn operation_v8(path: &str, method: &Method) -> Option<LegacyOperation> {
 }
 
 pub(super) fn is_builtin_route(path: &str, method: &str) -> bool {
-    let config_route = match path {
-        "/v0/management/config" => method == "GET",
-        "/v0/management/config.yaml" => matches!(method, "GET" | "PUT"),
-        _ => is_config_path(path),
-    };
-    config_route
+    is_config_route(path, method)
         || Method::from_bytes(method.as_bytes())
             .ok()
             .is_some_and(|method| operation_for(path, &method).is_some())

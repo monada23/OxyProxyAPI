@@ -34,12 +34,13 @@ const HANDOFF_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn serve(
     listener: TcpListener,
+    startup_config: Arc<Config>,
     config: Arc<RwLock<Arc<Config>>>,
     router: axum::Router,
     redis: Arc<RedisOutput>,
     stop: CancellationToken,
 ) -> Result<()> {
-    let acceptor = build_acceptor(&config.read().unwrap_or_else(|e| e.into_inner()))?;
+    let acceptor = build_acceptor(&startup_config)?;
     let (http_tx, mut http_rx) = mpsc::channel::<HttpConnection>(ACCEPT_QUEUE_CAPACITY);
     let closing = CancellationToken::new();
     let mut connections = JoinSet::new();
@@ -153,9 +154,15 @@ impl Drop for TrackedStream {
     }
 }
 impl AsyncRead for TrackedStream {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
         let mut socket = self.0.socket.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(stream) = socket.stream.as_mut() else { return Poll::Ready(Ok(())); };
+        let Some(stream) = socket.stream.as_mut() else {
+            return Poll::Ready(Ok(()));
+        };
         let result = Pin::new(stream).poll_read(cx, buf);
         if result.is_pending() {
             socket.read = Some(cx.waker().clone());
@@ -164,7 +171,11 @@ impl AsyncRead for TrackedStream {
     }
 }
 impl AsyncWrite for TrackedStream {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
         let mut socket = self.0.socket.lock().unwrap_or_else(|e| e.into_inner());
         let Some(stream) = socket.stream.as_mut() else {
             return Poll::Ready(Err(io::Error::from(io::ErrorKind::ConnectionAborted)));
@@ -175,7 +186,11 @@ impl AsyncWrite for TrackedStream {
         }
         result
     }
-    fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[io::IoSlice<'_>]) -> Poll<io::Result<usize>> {
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
         let mut socket = self.0.socket.lock().unwrap_or_else(|e| e.into_inner());
         let Some(stream) = socket.stream.as_mut() else {
             return Poll::Ready(Err(io::Error::from(io::ErrorKind::ConnectionAborted)));
@@ -210,7 +225,11 @@ enum ClientIo {
     Tls(tokio_btls::SslStream<TrackedStream>),
 }
 impl AsyncRead for ClientIo {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
             Self::Tls(stream) => Pin::new(stream).poll_read(cx, buf),
@@ -218,13 +237,21 @@ impl AsyncRead for ClientIo {
     }
 }
 impl AsyncWrite for ClientIo {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
             Self::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::Tls(stream) => Pin::new(stream).poll_write(cx, buf),
         }
     }
-    fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[io::IoSlice<'_>]) -> Poll<io::Result<usize>> {
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
             Self::Plain(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
             Self::Tls(stream) => Pin::new(stream).poll_write_vectored(cx, bufs),
@@ -279,7 +306,9 @@ fn build_acceptor(config: &Config) -> Result<Option<btls::ssl::SslAcceptor>> {
         ));
     }
     let mut builder = btls::ssl::SslAcceptor::mozilla_intermediate_v5(btls::ssl::SslMethod::tls())
-        .map_err(|error| crate::runtime::RuntimeError::Invalid(format!("TLS setup failed: {error}")))?;
+        .map_err(|error| {
+            crate::runtime::RuntimeError::Invalid(format!("TLS setup failed: {error}"))
+        })?;
     builder.set_certificate_chain_file(cert).map_err(|error| {
         crate::runtime::RuntimeError::Invalid(format!("TLS certificate failed: {error}"))
     })?;
@@ -289,10 +318,13 @@ fn build_acceptor(config: &Config) -> Result<Option<btls::ssl::SslAcceptor>> {
             crate::runtime::RuntimeError::Invalid(format!("TLS private key failed: {error}"))
         })?;
     builder.check_private_key().map_err(|error| {
-        crate::runtime::RuntimeError::Invalid(format!("TLS private key does not match certificate: {error}"))
+        crate::runtime::RuntimeError::Invalid(format!(
+            "TLS private key does not match certificate: {error}"
+        ))
     })?;
     builder.set_alpn_select_callback(|_, client| {
-        btls::ssl::select_next_proto(b"\x02h2\x08http/1.1", client).ok_or(btls::ssl::AlpnError::NOACK)
+        btls::ssl::select_next_proto(b"\x02h2\x08http/1.1", client)
+            .ok_or(btls::ssl::AlpnError::NOACK)
     });
     Ok(Some(builder.build()))
 }
@@ -310,7 +342,12 @@ fn transient_accept(error: &io::Error) -> bool {
     ) {
         return true;
     }
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd"
+    ))]
     if matches!(error.raw_os_error(), Some(23 | 24 | 55 | 105)) {
         return true;
     }
@@ -331,8 +368,12 @@ async fn route(
 ) {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     let (stream, http2) = if let Some(acceptor) = acceptor {
-        let Ok(ssl) = btls::ssl::Ssl::new(acceptor.context()) else { return; };
-        let Ok(mut tls) = tokio_btls::SslStream::new(ssl, stream) else { return; };
+        let Ok(ssl) = btls::ssl::Ssl::new(acceptor.context()) else {
+            return;
+        };
+        let Ok(mut tls) = tokio_btls::SslStream::new(ssl, stream) else {
+            return;
+        };
         let accepted = tokio::select! {
             _ = closing.cancelled() => return,
             result = tokio::time::timeout_at(deadline, Pin::new(&mut tls).accept()) => matches!(result, Ok(Ok(()))),
@@ -366,7 +407,11 @@ async fn route(
             return;
         }
     }
-    let connection = HttpConnection { stream, address, http2 };
+    let connection = HttpConnection {
+        stream,
+        address,
+        http2,
+    };
     tokio::select! {
         _ = closing.cancelled() => {},
         _ = tokio::time::timeout(HANDOFF_TIMEOUT, http_tx.send(connection)) => {},
@@ -374,16 +419,26 @@ async fn route(
 }
 
 async fn serve_http(connection: HttpConnection, router: axum::Router, closing: CancellationToken) {
-    let HttpConnection { stream, address, http2 } = connection;
+    let HttpConnection {
+        stream,
+        address,
+        http2,
+    } = connection;
     let service = tower::service_fn(move |mut request: Request<Incoming>| {
         let router = router.clone();
         async move {
             request.extensions_mut().insert(ConnectInfo(address));
-            router.oneshot(request).await.map_err(|never: Infallible| match never {})
+            router
+                .oneshot(request)
+                .await
+                .map_err(|never: Infallible| match never {})
         }
     });
     let mut builder = Builder::new(TokioExecutor::new());
-    builder.http1().timer(TokioTimer::new()).header_read_timeout(HEADER_TIMEOUT);
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT);
     let builder = match http2 {
         Some(true) => builder.http2_only(),
         Some(false) => builder.http1_only(),
@@ -402,7 +457,10 @@ async fn serve_http(connection: HttpConnection, router: axum::Router, closing: C
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{http::legacy::{ManagementAuth, ManagementAuthConfig}, runtime::usage_output::UsageOutput};
+    use crate::{
+        http::legacy::{ManagementAuth, ManagementAuthConfig},
+        runtime::usage_output::UsageOutput,
+    };
     use tokio::io::AsyncWriteExt;
 
     fn output() -> Arc<RedisOutput> {
@@ -415,13 +473,38 @@ mod tests {
 
     async fn pair() -> (TcpStream, TrackedStream, Arc<SocketState>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let peer = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let peer = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
         let (stream, _) = listener.accept().await.unwrap();
         let state = Arc::new(SocketState {
-            socket: Mutex::new(SocketIo { stream: Some(stream), read: None, write: None }),
+            socket: Mutex::new(SocketIo {
+                stream: Some(stream),
+                read: None,
+                write: None,
+            }),
             dropped: Notify::new(),
         });
         (peer, TrackedStream(state.clone()), state)
+    }
+
+    #[tokio::test]
+    async fn acceptor_uses_startup_snapshot_before_first_poll() {
+        let startup = Arc::new(Config::parse_yaml(b"tls:\n  enable: false\n").unwrap());
+        let config = Arc::new(RwLock::new(startup.clone()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stop = CancellationToken::new();
+        let server = serve(
+            listener,
+            startup,
+            config.clone(),
+            axum::Router::new(),
+            output(),
+            stop.clone(),
+        );
+        *config.write().unwrap() = Arc::new(Config::parse_yaml(b"tls:\n  enable: true\n").unwrap());
+        stop.cancel();
+        server.await.unwrap();
     }
 
     #[tokio::test]
@@ -452,9 +535,35 @@ mod tests {
         second_peer.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
         let (sender, mut receiver) = mpsc::channel(1);
         let address = "127.0.0.1:1".parse().unwrap();
-        std::future::poll_fn(|cx| state.socket.lock().unwrap().stream.as_ref().unwrap().poll_read_ready(cx)).await.unwrap();
-        route(first, address, output(), None, sender.clone(), CancellationToken::new()).await;
-        let mut pending = Box::pin(route(second, address, output(), None, sender, CancellationToken::new()));
+        std::future::poll_fn(|cx| {
+            state
+                .socket
+                .lock()
+                .unwrap()
+                .stream
+                .as_ref()
+                .unwrap()
+                .poll_read_ready(cx)
+        })
+        .await
+        .unwrap();
+        route(
+            first,
+            address,
+            output(),
+            None,
+            sender.clone(),
+            CancellationToken::new(),
+        )
+        .await;
+        let mut pending = Box::pin(route(
+            second,
+            address,
+            output(),
+            None,
+            sender,
+            CancellationToken::new(),
+        ));
         assert!(futures_util::poll!(pending.as_mut()).is_pending());
         tokio::time::pause();
         let before = tokio::time::Instant::now();
@@ -463,7 +572,9 @@ mod tests {
         tokio::time::advance(Duration::from_secs(1)).await;
         pending.await;
         let elapsed = tokio::time::Instant::now() - before;
-        assert!(elapsed >= HANDOFF_TIMEOUT && elapsed <= HANDOFF_TIMEOUT + Duration::from_millis(1));
+        assert!(
+            elapsed >= HANDOFF_TIMEOUT && elapsed <= HANDOFF_TIMEOUT + Duration::from_millis(1)
+        );
         assert!(state.socket.lock().unwrap().stream.is_none());
         assert_eq!(receiver.recv().await.unwrap().address, address);
     }
@@ -472,10 +583,19 @@ mod tests {
     async fn tls_handshake_and_sniff_share_one_deadline() {
         let (peer, stream, state) = pair().await;
         let root = env!("CARGO_MANIFEST_DIR");
-        let yaml = format!("tls:\n  enable: true\n  cert: {root}/tests/fixtures/server-cert.pem\n  key: {root}/tests/fixtures/server-key.pem\n");
+        let yaml = format!(
+            "tls:\n  enable: true\n  cert: {root}/tests/fixtures/server-cert.pem\n  key: {root}/tests/fixtures/server-key.pem\n"
+        );
         let acceptor = build_acceptor(&Config::parse_yaml(yaml.as_bytes()).unwrap()).unwrap();
         let (sender, _receiver) = mpsc::channel(1);
-        let mut pending = Box::pin(route(stream, "127.0.0.1:1".parse().unwrap(), output(), acceptor, sender, CancellationToken::new()));
+        let mut pending = Box::pin(route(
+            stream,
+            "127.0.0.1:1".parse().unwrap(),
+            output(),
+            acceptor,
+            sender,
+            CancellationToken::new(),
+        ));
         assert!(futures_util::poll!(pending.as_mut()).is_pending());
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(9)).await;
@@ -483,7 +603,12 @@ mod tests {
         let task = tokio::spawn(pending);
         let mut connector = btls::ssl::SslConnector::builder(btls::ssl::SslMethod::tls()).unwrap();
         connector.set_verify(btls::ssl::SslVerifyMode::NONE);
-        let ssl = connector.build().configure().unwrap().into_ssl("localhost").unwrap();
+        let ssl = connector
+            .build()
+            .configure()
+            .unwrap()
+            .into_ssl("localhost")
+            .unwrap();
         let mut tls = tokio_btls::SslStream::new(ssl, peer).unwrap();
         Pin::new(&mut tls).connect().await.unwrap();
         tokio::time::pause();
@@ -496,7 +621,11 @@ mod tests {
 
     #[test]
     fn source_temporary_accept_errors_are_retryable() {
-        for kind in [io::ErrorKind::Interrupted, io::ErrorKind::WouldBlock, io::ErrorKind::ConnectionAborted] {
+        for kind in [
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::WouldBlock,
+            io::ErrorKind::ConnectionAborted,
+        ] {
             assert!(transient_accept(&io::Error::from(kind)));
         }
         #[cfg(unix)]

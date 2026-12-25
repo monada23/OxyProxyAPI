@@ -80,6 +80,20 @@ pub(super) fn created(root: &Value) -> i64 {
         .map_or(0, |date| date.timestamp())
 }
 pub(super) fn restored_name(name: &str, original: &Value) -> String {
+    if original.get("input").is_some() {
+        let tools = super::response_tool_winners(original);
+        let names = super::response_tool_names(&tools);
+        for tool in tools {
+            let identity = if tool.search {
+                "\0client_tool_search"
+            } else {
+                tool.name.as_ref()
+            };
+            if names.get(identity).is_some_and(|mapped| mapped == name) {
+                return tool.name.into_owned();
+            }
+        }
+    }
     for tool in values(&original["tools"]) {
         let raw = tool
             .pointer("/function/name")
@@ -299,7 +313,12 @@ pub(crate) fn render(
                 output.push(json!({"id":format!("msg_{response_id}_0"),"type":"message","status":state,"role":"assistant","content":[{"type":"output_text","text":visible,"annotations":[],"logprobs":[]}]}));
             }
             output.extend(items);
-            let mut out = json!({"id":format!("resp_{response_id}"),"object":"response","created_at":chrono::Utc::now().timestamp(),"status":state,"background":false,"error":null,"incomplete_details":incomplete,"model":actual_model,"output":output,"usage":responses_usage(usage)});
+            let created = root
+                .get("createTime")
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map_or_else(|| chrono::Utc::now().timestamp(), |date| date.timestamp());
+            let mut out = json!({"id":format!("resp_{response_id}"),"object":"response","created_at":created,"status":state,"background":false,"error":null,"incomplete_details":incomplete,"model":actual_model,"output":output,"usage":responses_usage(usage)});
             echo(&mut out, original);
             Ok(out)
         }

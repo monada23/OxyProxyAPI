@@ -65,6 +65,8 @@ impl XaiProvider {
             .append_pair("client_id", "b1a00492-073a-47ea-816f-4c329264a828")
             .append_pair("refresh_token", refresh)
             .finish();
+        // A dispatched exchange can rotate the grant even after its caller disconnects.
+        let cancel = CancellationToken::new();
         let token = self
             .auth_json(
                 Method::POST,
@@ -208,7 +210,7 @@ impl XaiProvider {
             &request,
             TransportProfile::Standard,
             proxy(&request, credential),
-            ConnectionPool::Shared,
+            ConnectionPool::for_credential(credential),
             vec![],
         );
         request.timeout = Some(Duration::from_secs(30));

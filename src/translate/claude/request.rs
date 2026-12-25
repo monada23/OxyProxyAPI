@@ -101,7 +101,7 @@ pub fn convert(
             }
         }
     }
-    let visibility = summary::extract(input, source, false);
+    let visibility = summary::translated(input, source, "claude");
     summary::apply(&mut out, "claude", "claude", info, &visibility);
     Ok(out)
 }

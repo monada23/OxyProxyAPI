@@ -18,7 +18,7 @@ use crate::{
     translate::{
         codex,
         common::{
-            payload, summary, thinking,
+            payload, thinking, thinking_fields,
             thinking_pipeline::{self, ThinkingInput},
         },
     },
@@ -95,6 +95,8 @@ impl MetaProvider {
             ));
         }
         let credential = self.ensure_auth(credential, cancel.clone()).await?;
+        let observation = crate::core::ExecutionObservation::default();
+        observation.observe_access_token_fingerprint(&credential);
         request.payload = crate::providers::claude::compaction::expand(&request.payload)?;
         if !request.original_payload.is_empty() {
             request.original_payload =
@@ -179,19 +181,35 @@ impl MetaProvider {
         if source.as_ref() == "openai-response" {
             protocol::strip_include(&mut original_body);
         }
-        thinking_pipeline::apply(
+        let info = self.catalogs.lookup(&base);
+        let summary = super::request_summary::request_summary(
+            &body,
+            &source_body,
+            if original == request.payload {
+                &[]
+            } else {
+                &original
+            },
+            &source,
+            "codex",
+            info.as_deref(),
+        );
+        thinking_pipeline::apply_with_plugins(
             &mut body,
             ThinkingInput {
                 model: &request.model,
                 source_format: &source,
                 target_format: "codex",
                 provider: "meta",
-                model_info: self.catalogs.lookup(&base).as_deref(),
+                model_info: info.as_deref(),
                 source: Some(&source_body),
-                summary: summary::extract(&source_body, &source, false),
+                summary,
                 configuration_updates_changed: false,
             },
+            context.translation_hooks.as_deref(),
+            cancel.clone(),
         )
+        .await
         .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
         body["model"] = json!(base);
         body["stream"] = json!(!count);
@@ -245,6 +263,19 @@ impl MetaProvider {
                 .and_then(Value::as_str)
                 .unwrap_or(""),
         );
+        let mut reasoning = thinking_fields::configuration_update(&body);
+        if !thinking_fields::has_config(&reasoning) {
+            reasoning = thinking_fields::extract(&body, "codex");
+        }
+        let effort = match reasoning.mode {
+            thinking::Mode::None => "none".to_owned(),
+            thinking::Mode::Auto => "auto".to_owned(),
+            thinking::Mode::Level => reasoning.level.trim().to_lowercase(),
+            thinking::Mode::Budget => String::new(),
+        };
+        request
+            .metadata
+            .insert("reasoning_effort".into(), json!(effort));
         let mut headers = HeaderMap::new();
         auth::api_headers(
             &mut headers,
@@ -292,7 +323,7 @@ impl MetaProvider {
             stream: request.stream,
             original_payload: original,
             translated_payload: body,
-            observation: None,
+            observation: Some(observation),
             state: Some(crate::providers::PreparedState::Meta(Arc::new(state))),
             metadata: request.metadata,
         })
@@ -383,10 +414,11 @@ impl MetaProvider {
             &prepared.request,
             TransportProfile::Standard,
             state.proxy.clone(),
-            ConnectionPool::Shared,
+            ConnectionPool::for_credential(&credential),
             vec![],
         );
         let response = tokio::select! {biased; _=cancel.cancelled()=>return Err(cancelled()), response=self.transport.send_with_dispatch(transport)=>response.map_err(|dispatch|{capture::error(capture.as_ref(), &dispatch.source.to_string());let mut err=error(StatusCode::BAD_GATEWAY,dispatch.source.to_string());if dispatch.dispatch==crate::transport::DispatchStatus::MayHaveDispatched{err.accepted=true;if let Some(observer)=&prepared.observation{observer.mark_accepted();observer.mark_failed();}}err})?};
+        prepared.observe_response_headers(&response.headers);
         let response = capture::response(capture, response);
         if !response.status.is_success() {
             let body = collect(response.body, &cancel).await?;
@@ -410,7 +442,7 @@ impl MetaProvider {
             &request,
             TransportProfile::Standard,
             self.proxy(request.proxy_override.as_deref(), &credential),
-            ConnectionPool::Shared,
+            ConnectionPool::for_credential(&credential),
             vec![],
         );
         let response = tokio::select! {biased; _=cancel.cancelled()=>return Err(cancelled()), response=self.transport.send(outbound)=>response.map_err(|e| error(StatusCode::BAD_GATEWAY,e.to_string()))?};
@@ -473,6 +505,8 @@ fn error(status: StatusCode, message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 fn cancelled() -> ExecutionError {

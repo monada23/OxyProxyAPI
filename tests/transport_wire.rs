@@ -6,6 +6,52 @@ use oxyproxy_api::transport::{
 use std::{collections::BTreeMap, pin::Pin, sync::Arc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[tokio::test]
+async fn explicit_direct_keywords_bypass_proxy_parsing_for_http_and_raw_connections() {
+    let transport = Transport::new(TransportConfig::default()).unwrap();
+    for keyword in ["direct", " NoNe "] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(b"GET /direct HTTP/1.1\r\n"));
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        let response = transport
+            .send(TransportRequest {
+                method: http::Method::GET,
+                uri: format!("http://{address}/direct").parse().unwrap(),
+                headers: http::HeaderMap::new(),
+                ordered_headers: vec![],
+                body: Bytes::new(),
+                profile: TransportProfile::Standard,
+                proxy: ProxyConfig::Explicit(Arc::from(keyword)),
+                tls: None,
+                pool: ConnectionPool::Disabled,
+                timeout: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(response.status, http::StatusCode::OK);
+        server.await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let authority = listener.local_addr().unwrap().to_string();
+        let (connection, accepted) = tokio::join!(
+            transport.connect(&authority, ProxyConfig::Explicit(Arc::from(keyword))),
+            listener.accept(),
+        );
+        connection.unwrap();
+        accepted.unwrap();
+    }
+}
+
 fn hello(record: &[u8]) -> (Vec<u16>, Vec<(u16, Vec<u8>)>) {
     assert_eq!(&record[..3], &[22, 3, 1]);
     assert_eq!(record[5], 1);
@@ -342,6 +388,11 @@ async fn connect_proxy_preserves_tunnel_bytes() {
         assert!(
             request.starts_with(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n")
         );
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        assert!(String::from_utf8(request).unwrap().contains(&format!(
+            "Proxy-Authorization: Basic {}\r\n",
+            STANDARD.encode("ali+ce:p@ss:word/密")
+        )));
         stream
             .write_all(b"HTTP/1.1 200 Connection established\r\n\r\nhello")
             .await
@@ -351,7 +402,9 @@ async fn connect_proxy_preserves_tunnel_bytes() {
     let mut stream = transport
         .connect(
             "example.com:443",
-            ProxyConfig::Explicit(Arc::from(format!("http://{addr}"))),
+            ProxyConfig::Explicit(Arc::from(format!(
+                "http://ali+ce:p%40ss%3Aword%2F%E5%AF%86@{addr}"
+            ))),
         )
         .await
         .unwrap();
@@ -517,8 +570,8 @@ async fn tls12_session_retention_for_http_and_raw_transports() {
         rsa::Rsa,
         ssl::{Ssl, SslAcceptor, SslMethod, SslVersion},
         x509::{
-            extension::{BasicConstraints, SubjectAlternativeName},
             X509, X509NameBuilder,
+            extension::{BasicConstraints, SubjectAlternativeName},
         },
     };
     use http_body_util::BodyExt;
@@ -610,6 +663,84 @@ async fn tls12_session_retention_for_http_and_raw_transports() {
         assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok");
     }
     assert_eq!(http_peer.await.unwrap(), vec![false, true, true]);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server_acceptor = acceptor.clone();
+    let credential_peer = tokio::spawn(async move {
+        let mut resumed = Vec::new();
+        for _ in 0..12 {
+            let (socket, _) = listener.accept().await.unwrap();
+            let ssl = Ssl::new(server_acceptor.context()).unwrap();
+            let mut socket = tokio_btls::SslStream::new(ssl, socket).unwrap();
+            Pin::new(&mut socket).accept().await.unwrap();
+            resumed.push(socket.ssl().session_reused());
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            // Force a new TLS handshake, not another request on the pooled socket.
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+            socket.shutdown().await.unwrap();
+        }
+        resumed
+    });
+    let original_generation = transport.advance_pool_generation();
+    let mut credential = oxyproxy_api::core::CredentialSnapshot {
+        id: Arc::from("credential-a"),
+        pool_generation: original_generation,
+        proxy_connection_pool: Some(Default::default()),
+        ..Default::default()
+    };
+    for turn in 0..12 {
+        match turn {
+            2 => credential.id = Arc::from("credential-b"),
+            4 => {
+                credential.id = Arc::from("credential-a");
+                credential.pool_generation = transport.advance_pool_generation();
+            }
+            6 => credential.pool_generation = original_generation,
+            8 => {
+                credential.pool_generation = transport.advance_pool_generation();
+                credential.proxy_connection_pool = Some(
+                    serde_json::from_value(serde_json::json!({"max-idle-conns-per-host":0}))
+                        .unwrap(),
+                );
+            }
+            10 => {
+                credential.proxy_connection_pool = Some(
+                    serde_json::from_value(serde_json::json!({"idle-conn-timeout":"0"})).unwrap(),
+                );
+            }
+            _ => (),
+        }
+        let response = transport
+            .send(TransportRequest {
+                method: http::Method::GET,
+                uri: format!("https://localhost:{port}/").parse().unwrap(),
+                headers: http::HeaderMap::new(),
+                ordered_headers: vec![],
+                body: Bytes::new(),
+                profile: TransportProfile::ClaudeInference,
+                proxy: ProxyConfig::Direct,
+                tls: Some(tls(TransportProfile::ClaudeInference)),
+                pool: ConnectionPool::for_credential(&credential),
+                timeout: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(response.body.collect().await.unwrap().to_bytes(), "ok");
+    }
+    assert_eq!(
+        credential_peer.await.unwrap(),
+        vec![
+            false, true, false, true, false, true, false, false, false, false, false, false
+        ],
+        "credential identity, generation, and stale snapshots isolate TLS sessions"
+    );
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let authority = listener.local_addr().unwrap().to_string();
@@ -743,11 +874,17 @@ async fn native_hybrids_and_four_profiles_finish_against_go126() {
                             profile,
                             proxy: ProxyConfig::Direct,
                             tls: Some(tls),
-                            // Switching pools must not fragment OAuth's per-proxy session cache.
+                            // Inference credential pools isolate sessions; OAuth keeps its shared cache.
                             pool: if turn == 0 {
                                 ConnectionPool::Disabled
                             } else {
-                                ConnectionPool::Credential(Arc::from("credential"))
+                                ConnectionPool::for_credential(
+                                    &oxyproxy_api::core::CredentialSnapshot {
+                                        id: Arc::from("credential"),
+                                        proxy_connection_pool: Some(Default::default()),
+                                        ..Default::default()
+                                    },
+                                )
                             },
                             timeout: None,
                         })
@@ -775,7 +912,7 @@ async fn native_hybrids_and_four_profiles_finish_against_go126() {
                 matches!(
                     profile,
                     TransportProfile::ClaudeInference | TransportProfile::ClaudeOAuth
-                ),
+                ) && (raw || profile == TransportProfile::ClaudeOAuth),
                 "{profile:?} raw={raw} session policy"
             );
         }
@@ -905,7 +1042,11 @@ async fn chrome_actual_h2_settings_and_header_order_match_go() {
                 roots: RootStore::Explicit(Arc::from([cert])),
                 ..TlsConfig::default()
             }),
-            pool: ConnectionPool::Credential(Arc::from("cannot-enable-chrome-idle")),
+            pool: ConnectionPool::for_credential(&oxyproxy_api::core::CredentialSnapshot {
+                id: Arc::from("cannot-enable-chrome-idle"),
+                proxy_connection_pool: Some(Default::default()),
+                ..Default::default()
+            }),
             timeout: None,
         })
         .await
@@ -979,8 +1120,8 @@ async fn socks5h_keeps_dns_at_proxy_and_cancels_without_forwarding() {
         let length = socket.read_u8().await.unwrap();
         let mut password = vec![0; usize::from(length)];
         socket.read_exact(&mut password).await.unwrap();
-        assert_eq!(username, b"user");
-        assert_eq!(password, b"password");
+        assert_eq!(username, b"u+ser");
+        assert_eq!(password, "p@ss/密".as_bytes());
         socket.write_all(&[1, 0]).await.unwrap();
         let mut prefix = [0; 4];
         socket.read_exact(&mut prefix).await.unwrap();
@@ -996,7 +1137,9 @@ async fn socks5h_keeps_dns_at_proxy_and_cancels_without_forwarding() {
         assert_eq!(socket.read(&mut byte).await.unwrap(), 0);
     });
     let transport = Transport::new(TransportConfig::default()).unwrap();
-    let proxy = ProxyConfig::Explicit(Arc::from(format!("socks5h://user:password@{address}")));
+    let proxy = ProxyConfig::Explicit(Arc::from(format!(
+        "socks5h://u+ser:p%40ss%2F%E5%AF%86@{address}"
+    )));
     let mut connect = Box::pin(transport.connect("unresolvable.invalid:443", proxy));
     tokio::select! { result=&mut connect=>panic!("proxy must not complete: {}",result.is_ok()), result=observed=>result.unwrap() }
     drop(connect);
@@ -1048,7 +1191,11 @@ async fn chrome_credential_pool_cannot_reenable_idle_connections() {
                 profile: TransportProfile::Chrome133,
                 proxy: ProxyConfig::Direct,
                 tls: None,
-                pool: ConnectionPool::Credential(Arc::from("credential")),
+                pool: ConnectionPool::for_credential(&oxyproxy_api::core::CredentialSnapshot {
+                    id: Arc::from("credential"),
+                    proxy_connection_pool: Some(Default::default()),
+                    ..Default::default()
+                }),
                 timeout: None,
             })
             .await
@@ -1109,4 +1256,528 @@ async fn explicit_compression_opt_out_preserves_wire_bytes_and_headers() {
         "native compressed response"
     );
     server.await.unwrap();
+}
+
+struct PoolPeer {
+    address: std::net::SocketAddr,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl PoolPeer {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            let mut next = 0usize;
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                next += 1;
+                let id = format!("{address}:{next}");
+                connections.spawn(async move {
+                    loop {
+                        let mut request = Vec::new();
+                        while !request.ends_with(b"\r\n\r\n") {
+                            match socket.read_u8().await {
+                                Ok(byte) => request.push(byte),
+                                Err(_) => return,
+                            }
+                        }
+                        if socket
+                            .write_all(
+                                format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{id}",
+                                    id.len()
+                                )
+                                .as_bytes(),
+                            )
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        Self { address, task }
+    }
+}
+
+impl Drop for PoolPeer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn pool_exchange(
+    transport: &Transport,
+    peer: &PoolPeer,
+    credential: &oxyproxy_api::core::CredentialSnapshot,
+    proxy: ProxyConfig,
+) -> Bytes {
+    let response = transport
+        .send(TransportRequest {
+            method: http::Method::GET,
+            uri: format!("http://{}/pool", peer.address).parse().unwrap(),
+            headers: http::HeaderMap::new(),
+            ordered_headers: vec![],
+            body: Bytes::new(),
+            profile: TransportProfile::Standard,
+            proxy,
+            tls: None,
+            pool: ConnectionPool::for_credential(credential),
+            timeout: None,
+        })
+        .await
+        .unwrap();
+    axum::body::to_bytes(response.body, 1024).await.unwrap()
+}
+
+#[tokio::test]
+async fn connection_pool_policy_reuses_disables_and_isolates_real_connections() {
+    use oxyproxy_api::core::CredentialSnapshot;
+    use serde_json::json;
+    let peer = PoolPeer::start().await;
+    let transport = Transport::new(TransportConfig::default()).unwrap();
+    for proxied in [false, true] {
+        let proxy = if proxied {
+            ProxyConfig::Explicit(Arc::from(format!("http://{}", peer.address)))
+        } else {
+            ProxyConfig::Direct
+        };
+        for (settings, reuses) in [
+            (None, false),
+            (Some(json!({"enabled":false})), false),
+            (Some(json!({})), true),
+            (Some(json!({"enabled":true})), true),
+            (Some(json!({"idle-conn-timeout":"invalid"})), true),
+            (Some(json!({"idle-conn-timeout":"0"})), false),
+            (Some(json!({"idle-conn-timeout":"-1s"})), false),
+            (Some(json!({"max-idle-conns-per-host":0})), false),
+            (Some(json!({"max-idle-conns-per-host":-1})), false),
+        ] {
+            let credential = CredentialSnapshot {
+                id: Arc::from("policy"),
+                proxy_connection_pool: settings
+                    .map(|settings| serde_json::from_value(settings).unwrap()),
+                ..Default::default()
+            };
+            let first = pool_exchange(&transport, &peer, &credential, proxy.clone()).await;
+            let second = pool_exchange(&transport, &peer, &credential, proxy.clone()).await;
+            assert_eq!(
+                first == second,
+                reuses,
+                "{proxied}: {:?}",
+                credential.proxy_connection_pool
+            );
+        }
+    }
+    let mut credential = CredentialSnapshot {
+        id: Arc::from("isolation"),
+        proxy_connection_pool: Some(Default::default()),
+        attributes: BTreeMap::from([("api_key".into(), "secret-one".into())]),
+        ..Default::default()
+    };
+    let original = pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await;
+    assert_eq!(
+        original,
+        pool_exchange(
+            &transport,
+            &peer,
+            &credential,
+            ProxyConfig::Explicit(Arc::from(" NoNe "))
+        )
+        .await
+    );
+    credential.id = Arc::from("other-key");
+    assert_ne!(
+        original,
+        pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await
+    );
+    credential.id = Arc::from("isolation");
+    credential
+        .attributes
+        .insert("api_key".into(), "secret-two".into());
+    assert_ne!(
+        original,
+        pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await
+    );
+    credential
+        .attributes
+        .insert("api_key".into(), "secret-one".into());
+    credential.proxy_connection_pool =
+        Some(serde_json::from_value(json!({"max-idle-conns-per-host":4})).unwrap());
+    assert_ne!(
+        original,
+        pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await
+    );
+    let other_runtime = Transport::new(TransportConfig::default()).unwrap();
+    assert_ne!(
+        original,
+        pool_exchange(&other_runtime, &peer, &credential, ProxyConfig::Direct).await
+    );
+}
+
+#[tokio::test]
+async fn connection_pool_idle_expiry_uses_configured_and_default_timeouts() {
+    use oxyproxy_api::core::CredentialSnapshot;
+    use serde_json::json;
+    let peer = PoolPeer::start().await;
+    let transport = Transport::new(TransportConfig::default()).unwrap();
+    for (index, settings, seconds) in [
+        (0, json!({}), 300),
+        (1, json!({"idle-conn-timeout":"bad"}), 300),
+        (
+            2,
+            json!({"idle-conn-timeout":"5m","max-idle-conns-per-host":4}),
+            300,
+        ),
+        (3, json!({"idle-conn-timeout":"2s"}), 2),
+    ] {
+        let credential = CredentialSnapshot {
+            id: Arc::from(format!("expiry-{index}")),
+            proxy_connection_pool: Some(serde_json::from_value(settings).unwrap()),
+            ..Default::default()
+        };
+        let first = pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await;
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(seconds - 1)).await;
+        tokio::time::resume();
+        assert_eq!(
+            first,
+            pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await
+        );
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(seconds + 1)).await;
+        tokio::time::resume();
+        assert_ne!(
+            first,
+            pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await
+        );
+    }
+}
+
+#[tokio::test]
+async fn connection_pool_reload_retires_old_snapshot_without_interrupting_body() {
+    use oxyproxy_api::core::CredentialSnapshot;
+    let peer = PoolPeer::start().await;
+    let transport = Transport::new(TransportConfig::default()).unwrap();
+    let mut credential = CredentialSnapshot {
+        id: Arc::from("reload"),
+        pool_generation: transport.advance_pool_generation(),
+        proxy_connection_pool: Some(Default::default()),
+        ..Default::default()
+    };
+    let first = pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await;
+    let active = transport
+        .send(TransportRequest {
+            method: http::Method::GET,
+            uri: format!("http://{}/pool", peer.address).parse().unwrap(),
+            headers: http::HeaderMap::new(),
+            ordered_headers: vec![],
+            body: Bytes::new(),
+            profile: TransportProfile::Standard,
+            proxy: ProxyConfig::Direct,
+            tls: None,
+            pool: ConnectionPool::for_credential(&credential),
+            timeout: None,
+        })
+        .await
+        .unwrap();
+    let generation = transport.advance_pool_generation();
+    assert_eq!(
+        first,
+        axum::body::to_bytes(active.body, 1024).await.unwrap()
+    );
+    let stale_one = pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await;
+    let stale_two = pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await;
+    assert_ne!(first, stale_one);
+    assert_ne!(stale_one, stale_two);
+    credential.pool_generation = generation;
+    let current = pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await;
+    assert_ne!(current, first);
+    assert_eq!(
+        current,
+        pool_exchange(&transport, &peer, &credential, ProxyConfig::Direct).await
+    );
+}
+
+#[tokio::test]
+async fn claude_config_and_home_pool_settings_reach_actual_transport() {
+    use oxyproxy_api::{
+        core::{CredentialSnapshot, PreparedRequest},
+        providers::claude::{ClaudeProvider, ClaudeState},
+        runtime::{credentials::synthesize_config, kv::BoltStore},
+    };
+    use serde_json::json;
+    let peer = PoolPeer::start().await;
+    let config = oxyproxy_api::config::Config::parse_yaml(
+        br#"api-keys:
+  claude:
+    - name: team
+      connection-pool: {idle-conn-timeout: 5m, max-idle-conns-per-host: 8}
+      keys:
+        - api-key: one
+          connection-pool: {max-idle-conns-per-host: 4}
+        - api-key: two
+          connection-pool: {enabled: false}
+        - api-key: three
+"#,
+    )
+    .unwrap();
+    let credentials = synthesize_config(&config.value).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let provider = ClaudeProvider::new(
+        Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+        None,
+        Arc::new(json!({})),
+        Arc::new(oxyproxy_api::registry::catalog::Catalogs::embedded().unwrap()),
+        ClaudeState::Local(Arc::new(
+            BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+        )),
+    );
+    let mut seen = Vec::new();
+    let mut inputs: Vec<(CredentialSnapshot, bool)> =
+        credentials.into_iter().zip([true, false, true]).collect();
+    for (id, settings, reuses) in [
+        ("home-default", json!({}), true),
+        (
+            "home-enabled",
+            json!({"enabled":true,"max-idle-conns-per-host":4}),
+            true,
+        ),
+        ("home-disabled", json!({"enabled":false}), false),
+    ] {
+        inputs.push((
+            serde_json::from_value(json!({
+                "id": id,
+                "provider": "claude",
+                "proxy_connection_pool": settings,
+                "attributes": {"api_key": "home-secret"}
+            }))
+            .unwrap(),
+            reuses,
+        ));
+    }
+    for (credential, reuses) in inputs {
+        let credential = Arc::new(credential);
+        let mut pair = Vec::new();
+        for _ in 0..2 {
+            let response = provider
+                .http_request(
+                    PreparedRequest {
+                        method: http::Method::GET,
+                        url: format!("http://{}/pool", peer.address).parse().unwrap(),
+                        headers: http::HeaderMap::new(),
+                        body: Bytes::new(),
+                        proxy_override: Some(Arc::from("direct")),
+                    },
+                    credential.clone(),
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            pair.push(axum::body::to_bytes(response.body, 1024).await.unwrap());
+        }
+        assert_eq!(pair[0] == pair[1], reuses);
+        assert!(!seen.contains(&pair[0]));
+        seen.push(pair.remove(0));
+    }
+}
+
+#[tokio::test]
+async fn connection_pool_total_idle_limit_applies_across_upstream_hosts() {
+    let first_peer = PoolPeer::start().await;
+    let second_peer = PoolPeer::start().await;
+    let transport = Transport::new(TransportConfig::default()).unwrap();
+    let credential = oxyproxy_api::core::CredentialSnapshot {
+        id: Arc::from("total-bound"),
+        proxy_connection_pool: Some(
+            serde_json::from_value(serde_json::json!({"max-idle-conns-per-host":1})).unwrap(),
+        ),
+        ..Default::default()
+    };
+    let first = pool_exchange(&transport, &first_peer, &credential, ProxyConfig::Direct).await;
+    pool_exchange(&transport, &second_peer, &credential, ProxyConfig::Direct).await;
+    assert_ne!(
+        first,
+        pool_exchange(&transport, &first_peer, &credential, ProxyConfig::Direct).await
+    );
+}
+
+#[tokio::test]
+async fn claude_pool_proxy_priority_is_request_then_credential_then_global() {
+    use oxyproxy_api::{
+        core::{CredentialSnapshot, PreparedRequest},
+        providers::claude::{ClaudeProvider, ClaudeState},
+        runtime::kv::BoltStore,
+    };
+    let direct = PoolPeer::start().await;
+    let global = PoolPeer::start().await;
+    let account = PoolPeer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let provider = ClaudeProvider::new(
+        Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+        None,
+        Arc::new(serde_json::json!({"proxy-url":format!("http://{}", global.address)})),
+        Arc::new(oxyproxy_api::registry::catalog::Catalogs::embedded().unwrap()),
+        ClaudeState::Local(Arc::new(
+            BoltStore::open(&directory.path().join("kv.db")).unwrap(),
+        )),
+    );
+    for (account_proxy, request_proxy, expected) in [
+        (String::new(), None, global.address),
+        (format!("http://{}", account.address), None, account.address),
+        (
+            format!("http://{}", account.address),
+            Some(" NoNe "),
+            direct.address,
+        ),
+    ] {
+        let credential = Arc::new(CredentialSnapshot {
+            id: Arc::from("proxy-priority"),
+            proxy_url: Arc::from(account_proxy),
+            attributes: BTreeMap::from([("api_key".into(), "secret".into())]),
+            proxy_connection_pool: Some(Default::default()),
+            ..Default::default()
+        });
+        for _ in 0..2 {
+            let response = provider
+                .http_request(
+                    PreparedRequest {
+                        method: http::Method::GET,
+                        url: format!("http://{}/pool", direct.address).parse().unwrap(),
+                        headers: http::HeaderMap::new(),
+                        body: Bytes::new(),
+                        proxy_override: request_proxy.map(Arc::from),
+                    },
+                    credential.clone(),
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            let body = axum::body::to_bytes(response.body, 1024).await.unwrap();
+            assert!(body.starts_with(expected.to_string().as_bytes()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn connection_pool_claude_profile_opt_in_overrides_short_lived_default() {
+    let peer = PoolPeer::start().await;
+    let transport = Transport::new(TransportConfig::default()).unwrap();
+    for (settings, reuse) in [
+        (None, false),
+        (Some(serde_json::json!({})), true),
+        (
+            Some(serde_json::json!({"max-idle-conns-per-host":0})),
+            false,
+        ),
+    ] {
+        let credential = oxyproxy_api::core::CredentialSnapshot {
+            id: Arc::from("claude-profile"),
+            proxy_connection_pool: settings
+                .map(|settings| serde_json::from_value(settings).unwrap()),
+            ..Default::default()
+        };
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let response = transport
+                .send(TransportRequest {
+                    method: http::Method::GET,
+                    uri: format!("http://{}/pool", peer.address).parse().unwrap(),
+                    headers: http::HeaderMap::new(),
+                    ordered_headers: vec![],
+                    body: Bytes::new(),
+                    profile: TransportProfile::ClaudeInference,
+                    proxy: ProxyConfig::Direct,
+                    tls: None,
+                    pool: ConnectionPool::for_credential(&credential),
+                    timeout: None,
+                })
+                .await
+                .unwrap();
+            ids.push(axum::body::to_bytes(response.body, 1024).await.unwrap());
+        }
+        assert_eq!(ids[0] == ids[1], reuse);
+    }
+}
+
+#[tokio::test]
+async fn connection_pool_retains_only_the_requested_number_of_idle_sockets() {
+    use oxyproxy_api::core::CredentialSnapshot;
+    use serde_json::json;
+    for (settings, retained) in [(json!({}), 2), (json!({"max-idle-conns-per-host":4}), 4)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let barrier = Arc::new(tokio::sync::Barrier::new(5));
+        let server = tokio::spawn(async move {
+            let mut tasks = tokio::task::JoinSet::new();
+            let mut next = 0;
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                next += 1;
+                let id = next.to_string();
+                let barrier = barrier.clone();
+                tasks.spawn(async move {
+                    loop {
+                        let mut request = Vec::new();
+                        while !request.ends_with(b"\r\n\r\n") {
+                            match socket.read_u8().await {
+                                Ok(byte) => request.push(byte),
+                                Err(_) => return,
+                            }
+                        }
+                        barrier.wait().await;
+                        socket
+                            .write_all(
+                                format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{id}",
+                                    id.len()
+                                )
+                                .as_bytes(),
+                            )
+                            .await
+                            .unwrap();
+                    }
+                });
+            }
+        });
+        let transport = Transport::new(TransportConfig::default()).unwrap();
+        let credential = CredentialSnapshot {
+            id: Arc::from("idle-capacity"),
+            proxy_connection_pool: Some(serde_json::from_value(settings).unwrap()),
+            ..Default::default()
+        };
+        let mut rounds = Vec::new();
+        for _ in 0..2 {
+            rounds.push(
+                futures_util::future::join_all((0..5).map(|_| async {
+                    let response = transport
+                        .send(TransportRequest {
+                            method: http::Method::GET,
+                            uri: format!("http://{address}/pool").parse().unwrap(),
+                            headers: http::HeaderMap::new(),
+                            ordered_headers: vec![],
+                            body: Bytes::new(),
+                            profile: TransportProfile::Standard,
+                            proxy: ProxyConfig::Direct,
+                            tls: None,
+                            pool: ConnectionPool::for_credential(&credential),
+                            timeout: None,
+                        })
+                        .await
+                        .unwrap();
+                    axum::body::to_bytes(response.body, 1024).await.unwrap()
+                }))
+                .await,
+            );
+        }
+        assert_eq!(
+            rounds[1].iter().filter(|id| rounds[0].contains(id)).count(),
+            retained
+        );
+        server.abort();
+    }
 }

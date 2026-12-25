@@ -1,6 +1,7 @@
 //! Target-Codex translators, ported from CLIProxyAPI (MIT), revision 1c0d1cd5.
 pub mod claude;
 pub mod gemini;
+pub mod hooks;
 pub mod interactions;
 pub mod openai;
 pub mod openai_responses;
@@ -12,7 +13,9 @@ use crate::{
     translate::{Format, TranslatedRequest},
 };
 use bytes::Bytes;
-pub use response::{StreamState, translate_nonstream, translate_response};
+pub use response::{
+    StreamState, translate_nonstream, translate_nonstream_with_options, translate_response,
+};
 use serde_json::Value;
 use std::sync::Arc;
 pub use util::{SseDecoder, event_data};

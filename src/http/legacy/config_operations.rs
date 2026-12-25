@@ -1,19 +1,12 @@
 use crate::{
-    config::{Config, ConfigSnapshot, ConfigWriteError},
+    config::{Config, ConfigError, ConfigSnapshot, ConfigWriteError, SCHEMA, is_v8_layout},
     runtime::{assembly::Application, credentials::synthesize_config},
 };
 use axum::body::{Body, to_bytes};
 use http::{Request, Response, StatusCode, header};
 use serde_json::{Map, Value, json};
-use std::{
-    collections::HashMap,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Mutex;
-
-static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../config/schema.json")).expect("source config schema")
-});
 
 pub struct ConfigOperations {
     application: Arc<Application>,
@@ -130,17 +123,7 @@ impl ConfigOperations {
         entry["excluded-models"] = Value::Array(excluded);
         let path = format!("/{family}");
         next = normalize(&path, next).map_err(|(_, error)| error)?;
-        let raw = Config::document_value(&current.bytes).map_err(|error| error.to_string())?;
-        let write_path = write_path(&path, &raw);
-        if write_path.starts_with("/api-keys/") {
-            next = grouped_keys(&path, next);
-        }
-        let parts: Vec<String> = write_path
-            .trim_matches('/')
-            .split('/')
-            .map(str::to_owned)
-            .collect();
-        let bytes = Config::edit_management(&current.bytes, &parts, Some(&next), false)
+        let bytes = edit_setting(&current.bytes, &current.config, &path, next)
             .map_err(|error| error.to_string())?;
         self.commit_config(Some(&current.etag), &bytes)
             .await
@@ -153,6 +136,26 @@ impl ConfigOperations {
         operation: super::LegacyOperation,
         request: Request<Body>,
     ) -> Result<Response<Body>, Request<Body>> {
+        if operation == super::LegacyOperation::GetConfig {
+            // CPA serializes the accepted runtime config. The YAML and v8 routes read the file.
+            let config = self
+                .application
+                .config_manager
+                .as_ref()
+                .and_then(|manager| manager.file_snapshot().ok())
+                .map(|snapshot| self.application.management_config_for(&snapshot.etag))
+                .unwrap_or_else(|| {
+                    self.application
+                        .config
+                        .read()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .clone()
+                });
+            return Ok(response(
+                StatusCode::OK,
+                project(&config.value, &SCHEMA["schema"], Projection::Json),
+            ));
+        }
         let Some((path, verb, _envelope)) = operation_spec(operation) else {
             return Err(request);
         };
@@ -196,7 +199,7 @@ impl ConfigOperations {
                 json!({"error":"not found"}),
             ));
         };
-        let current = match manager.snapshot() {
+        let current = match manager.file_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 return Ok(response(
@@ -205,32 +208,19 @@ impl ConfigOperations {
                 ));
             }
         };
-        let raw = match Config::document_value(&current.bytes) {
-            Ok(value) => value,
-            Err(error) => {
-                return Ok(response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":error.to_string()}),
-                ));
-            }
-        };
+        let config = self.application.management_config_for(&current.etag);
         if verb == "GET" {
-            let mut value = current
-                .config
-                .value
-                .pointer(path)
-                .cloned()
-                .unwrap_or(Value::Null);
-            if (is_provider(path) || path.starts_with("/oauth-") || path == "/api-keys")
-                && let Some(schema) = SCHEMA["schema"]["fields"].get(path.trim_start_matches('/'))
-            {
-                value = json_projection(&value, schema);
-            } else {
-                let actual = write_path(path, &raw);
-                if let Some(setting) = raw.pointer(&actual) {
-                    value = setting.clone();
-                }
-            }
+            let raw = config.value.pointer(path).unwrap_or(&Value::Null);
+            let mut value =
+                if is_provider(path) || path.starts_with("/oauth-") || path == "/api-keys" {
+                    project(
+                        raw,
+                        &SCHEMA["schema"]["fields"][path.trim_start_matches('/')],
+                        Projection::Json,
+                    )
+                } else {
+                    raw.clone()
+                };
             if path == "/routing/strategy" {
                 value = Value::from(
                     routing_strategy(value.as_str().unwrap_or(""))
@@ -241,39 +231,36 @@ impl ConfigOperations {
                 if value.is_null() {
                     value = json!([]);
                 }
-                self.decorate_keys(path, &current.config.value, &mut value);
+                self.decorate_keys(path, &config.value, &mut value);
             }
             return Ok(response(
                 StatusCode::OK,
                 json!({response_key(operation):value}),
             ));
         }
-        let mut next = match mutate(operation, path, verb, &query, body, &current) {
+        if config.source_hash() != current.etag
+            && let Err(error) = Config::parse_yaml(&current.bytes)
+        {
+            return Ok(response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":error.to_string()}),
+            ));
+        }
+        let next = match mutate(operation, path, verb, &query, body, &config) {
             Ok(value) => value,
             Err((status, message)) => return Ok(response(status, json!({"error":message}))),
         };
-        let write_path = write_path(path, &raw);
-        if is_provider(path) && write_path.starts_with("/api-keys/") {
-            let previous = json_projection(
-                &current.config.value[path.trim_start_matches('/')],
-                &SCHEMA["schema"]["fields"][path.trim_start_matches('/')],
-            );
-            next = if next == previous {
-                raw.pointer(&write_path)
-                    .cloned()
-                    .unwrap_or_else(|| grouped_keys(path, next.clone()))
-            } else {
-                grouped_keys(path, next)
-            };
-        }
-        let parts: Vec<String> = write_path
-            .trim_matches('/')
-            .split('/')
-            .map(str::to_owned)
-            .collect();
-        let updated = Config::edit_management(&current.bytes, &parts, Some(&next), false);
-        let result = match updated {
-            Ok(bytes) => self.commit_config(Some(&current.etag), &bytes).await,
+        let setting = if next.is_boolean() || next.is_number() || next.is_string() {
+            Some((config.as_ref(), path, next.clone()))
+        } else {
+            None
+        };
+        let result = match edit_setting(&current.bytes, &config, path, next) {
+            Ok(bytes) => {
+                self.application
+                    .commit_management_update(Some(&current.etag), &bytes, setting)
+                    .await
+            }
             Err(error) => Err(ConfigWriteError::Invalid(error)),
         };
         match result {
@@ -311,7 +298,7 @@ impl ConfigOperations {
             .into_iter()
             .map(|auth| (auth.id.clone(), auth.auth_index.to_string()))
             .collect();
-        let Some(providers) = value["api-keys"].as_object_mut() else {
+        let Some(providers) = value.get_mut("api-keys").and_then(Value::as_object_mut) else {
             return value;
         };
         for (family, groups) in providers {
@@ -841,35 +828,58 @@ fn is_provider(path: &str) -> bool {
     )
 }
 
-fn write_path(path: &str, raw: &Value) -> String {
-    if path == "/api-keys" && raw["api-keys"].is_object() {
-        return "/access/api-keys".to_owned();
-    }
-    if is_provider(path) && raw["api-keys"].is_object() {
-        return format!(
-            "/api-keys/{}",
-            path.trim_start_matches('/').trim_end_matches("-api-key")
+fn edit_setting(
+    bytes: &[u8],
+    config: &Config,
+    path: &str,
+    mut next: Value,
+) -> Result<Vec<u8>, ConfigError> {
+    let raw = Config::document_value(bytes)?;
+    let key = path.trim_start_matches('/');
+    let grouped = is_v8_layout(&raw);
+    let parts = if !grouped {
+        key.split('/').map(str::to_owned).collect()
+    } else if is_provider(path) {
+        let family = key.trim_end_matches("-api-key");
+        let previous = project(
+            &config.value[key],
+            &SCHEMA["schema"]["fields"][key],
+            Projection::Yaml,
         );
-    }
-    let dotted = path.trim_start_matches('/').replace('/', ".");
-    if let Some(current) = SCHEMA["paths"]
-        .as_array()
-        .expect("paths")
-        .iter()
-        .find_map(|pair| {
-            (pair[0].as_str() == Some(&dotted)).then(|| pair[1].as_str().expect("path"))
-        })
-    {
-        let current = format!("/{}", current.replace('.', "/"));
-        if raw.pointer(&current).is_some()
-            || raw["config-version"] == 8
-            || raw["api-keys"].is_object()
-            || raw["server"].is_object()
-        {
-            return current;
-        }
-    }
-    path.to_owned()
+        next = match raw["api-keys"].get(family) {
+            Some(groups) if next == previous => groups.clone(),
+            _ => grouped_keys(path, next),
+        };
+        vec!["api-keys".to_owned(), family.to_owned()]
+    } else {
+        let dotted = key.replace('/', ".");
+        let target = SCHEMA["paths"]
+            .as_array()
+            .expect("paths")
+            .iter()
+            .find(|pair| pair[0] == dotted)
+            .map_or(dotted.as_str(), |pair| pair[1].as_str().expect("path"));
+        target.split('.').map(str::to_owned).collect()
+    };
+    let omitted_default = !is_provider(path)
+        && !path.starts_with("/oauth-")
+        && (next == false
+            || next.as_i64() == Some(0)
+            || next == ""
+            || (key == "routing/strategy" && next == "round-robin"))
+        && config.value.pointer(path) == Some(&next)
+        && raw.pointer(path).is_none()
+        && raw.pointer(&format!("/{}", parts.join("/"))).is_none();
+    let edited = if omitted_default && grouped {
+        Config::prepare_v8_management(&Config::project_v8_layout(bytes, &[])?)?
+    } else if omitted_default {
+        bytes.to_vec()
+    } else if grouped {
+        Config::edit_v8_management(bytes, &parts, Some(&next), false)?
+    } else {
+        Config::edit_management(bytes, &parts, Some(&next), false)?
+    };
+    config.render_legacy_save(edited, grouped)
 }
 
 fn grouped_keys(path: &str, value: Value) -> Value {
@@ -936,45 +946,140 @@ fn routing_strategy(raw: &str) -> Option<&'static str> {
     }
 }
 
-// Required fields are the pinned Go JSON tags, not the YAML decoder defaults.
-fn required_fields(name: &str) -> &'static [&'static str] {
+// The pinned schema describes YAML fields. Go's JSON tags control zero-value omission.
+fn omit_empty(name: &str, key: &str) -> bool {
     match name {
-        "ClaudeKey" | "CodexKey" => &["api-key", "base-url", "proxy-url", "models"],
-        "GeminiKey" | "VertexCompatKey" | "OpenAICompatibilityAPIKey" => &["api-key"],
-        "OpenAICompatibility" => &["name", "base-url", "models"],
+        "Config" => matches!(
+            key,
+            "gpt-image-2-base-model"
+                | "video-result-auth-cache-ttl"
+                | "nonstream-keepalive-interval"
+                | "antigravity-signature-cache-enabled"
+                | "antigravity-signature-bypass-strict"
+                | "oauth-excluded-models"
+                | "oauth-model-alias"
+                | "oauth-request-scoped-errors"
+                | "oauth-settings"
+        ),
+        "ResponseCompressionConfig" => key == "enabled",
+        "PluginsConfig" => matches!(key, "store-sources" | "store-auth" | "auth-revision"),
+        "KVStoreConfig" => key != "disabled",
+        "CodexConfig" => matches!(
+            key,
+            "websocket-compression"
+                | "upstream-request-compression-min-bytes"
+                | "stream-bootstrap-timeout"
+                | "signin-with-chatgpt-identifier"
+        ),
+        "ClaudeConfig" => key == "oauth-include-create-api-key",
+        "ClaudeHeaderDefaults" => matches!(
+            key,
+            "stabilize-device-profile"
+                | "native-entrypoints"
+                | "anthropic-beta-strip"
+                | "anthropic-beta-append"
+                | "inject-diagnostics"
+                | "client-request-id"
+        ),
+        "PayloadReplaceTarget" => key == "paths",
+        "ClaudeKey" | "CodexKey" => !matches!(key, "api-key" | "base-url" | "proxy-url" | "models"),
+        "GeminiKey" | "VertexCompatKey" | "OpenAICompatibilityAPIKey" => key != "api-key",
+        "OpenAICompatibility" => !matches!(key, "name" | "base-url" | "models"),
         "ClaudeModel"
         | "CodexModel"
         | "GeminiModel"
         | "VertexCompatModel"
         | "OpenAICompatibilityModel"
-        | "OAuthModelAlias" => &["name", "alias"],
-        "SensitivePatternRule" => &["pattern", "replacement"],
-        _ => &[],
+        | "OAuthModelAlias" => !matches!(key, "name" | "alias"),
+        "OAuthModelSetting" => key != "name",
+        "AntigravityConfig"
+        | "AntigravityConnectionPoolConfig"
+        | "AuthConfig"
+        | "CatalogSources"
+        | "ClaudeCloakDefaults"
+        | "CloakConfig"
+        | "DevinConfig"
+        | "PluginInstanceConfig"
+        | "ProxyConnectionPoolConfig"
+        | "RequestScopedErrorRule"
+        | "RoutingConfig"
+        | "StreamingConfig"
+        | "ThinkingSupport" => true,
+        _ => false,
     }
 }
 
-fn json_projection(value: &Value, schema: &Value) -> Value {
+fn json_name<'a>(name: &str, key: &'a str) -> &'a str {
+    match (name, key) {
+        ("AuthConfig", "apply-to") => "apply_to",
+        ("AuthConfig", "token-env") => "token_env",
+        ("AuthConfig", "username-env") => "username_env",
+        ("AuthConfig", "password-env") => "password_env",
+        ("AuthConfig", "header-name") => "header_name",
+        ("AuthConfig", "header-value-env") => "header_value_env",
+        ("AuthConfig", "allow-insecure") => "allow_insecure",
+        ("ThinkingSupport", "zero-allowed") => "zero_allowed",
+        ("ThinkingSupport", "dynamic-allowed") => "dynamic_allowed",
+        ("ThinkingSupport", "disable-type") => "disable_type",
+        _ => key,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Projection {
+    Json,
+    Yaml,
+}
+
+fn empty_value(value: &Value, field: &Value) -> bool {
+    if field["pointer"] == true {
+        return value.is_null();
+    }
+    match value {
+        Value::Null => true,
+        Value::Bool(v) => !v,
+        Value::Number(v) => v.as_i64() == Some(0),
+        Value::String(v) => v.is_empty(),
+        Value::Array(v) => v.is_empty(),
+        Value::Object(v) => field["kind"] == "map" && v.is_empty(),
+    }
+}
+
+fn project(value: &Value, schema: &Value, output: Projection) -> Value {
     if value.is_null() {
         return Value::Null;
     }
     match schema["kind"].as_str().unwrap_or("") {
         "struct" => {
-            let required = required_fields(schema["name"].as_str().unwrap_or(""));
+            let name = schema["name"].as_str().expect("struct name");
+            if name == "PluginInstanceConfig" && !value.is_object() {
+                return json!({"enabled":false});
+            }
             let fields = schema["fields"].as_object().expect("struct fields");
             Value::Object(
                 fields
                     .iter()
                     .filter_map(|(key, field)| {
-                        let child = &value[key];
-                        let empty = child.is_null()
-                            || (field["pointer"] != true
-                                && (child == ""
-                                    || child == false
-                                    || child == 0
-                                    || child.as_array().is_some_and(Vec::is_empty)
-                                    || child.as_object().is_some_and(Map::is_empty)));
-                        (!empty || required.contains(&key.as_str()))
-                            .then(|| (key.clone(), json_projection(child, field)))
+                        if matches!(
+                            (name, key.as_str()),
+                            (
+                                "Config",
+                                "host" | "port" | "github-token" | "remote-management" | "auth-dir"
+                            ) | ("CodexLiveICEServer", "username" | "credential")
+                        ) {
+                            return None;
+                        }
+                        let json_key = json_name(name, key);
+                        // Plugin store auth is already normalized to JSON names at load time.
+                        let child = &value[if name == "AuthConfig" { json_key } else { key }];
+                        if omit_empty(name, key) && empty_value(child, field) {
+                            return None;
+                        }
+                        let key = match output {
+                            Projection::Json => json_key,
+                            Projection::Yaml => key,
+                        };
+                        Some((key.to_owned(), project(child, field, output)))
                     })
                     .collect(),
             )
@@ -984,7 +1089,7 @@ fn json_projection(value: &Value, schema: &Value) -> Value {
                 .as_array()
                 .expect("typed array")
                 .iter()
-                .map(|v| json_projection(v, &schema["element"]))
+                .map(|v| project(v, &schema["element"], output))
                 .collect(),
         ),
         "map" => Value::Object(
@@ -992,7 +1097,7 @@ fn json_projection(value: &Value, schema: &Value) -> Value {
                 .as_object()
                 .expect("typed map")
                 .iter()
-                .map(|(key, v)| (key.clone(), json_projection(v, &schema["element"])))
+                .map(|(key, v)| (key.clone(), project(v, &schema["element"], output)))
                 .collect(),
         ),
         _ => value.clone(),
@@ -1028,11 +1133,13 @@ fn decode_json(value: &Value, schema: &Value) -> Result<Value, MutationError> {
         "struct" => {
             let input = value.as_object().ok_or_else(|| bad("invalid body"))?;
             let mut fields = Map::new();
+            let name = schema["name"].as_str().expect("struct name");
             for (key, field) in schema["fields"].as_object().expect("fields") {
-                let value = input.get(key).or_else(|| {
+                let json_key = json_name(name, key);
+                let value = input.get(json_key).or_else(|| {
                     input
                         .iter()
-                        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                        .find(|(name, _)| name.eq_ignore_ascii_case(json_key))
                         .map(|(_, v)| v)
                 });
                 fields.insert(
@@ -1074,9 +1181,10 @@ fn normalize(path: &str, mut value: Value) -> Result<Value, MutationError> {
     let field = path.trim_start_matches('/');
     let bytes = serde_json::to_vec(&json!({field:value})).expect("config JSON");
     let config = Config::parse_yaml(&bytes).map_err(|_| bad("invalid body"))?;
-    Ok(json_projection(
+    Ok(project(
         &config.value[field],
         &SCHEMA["schema"]["fields"][field],
+        Projection::Yaml,
     ))
 }
 
@@ -1175,7 +1283,7 @@ fn mutate(
     verb: &str,
     query: &HashMap<String, String>,
     body: Value,
-    current: &ConfigSnapshot,
+    current: &Config,
 ) -> Result<Value, MutationError> {
     use super::LegacyOperation::*;
     if operation == DeleteProxyURL {
@@ -1225,12 +1333,7 @@ fn mutate(
             .ok_or_else(|| bad("invalid body"));
     }
     let schema = &SCHEMA["schema"]["fields"][path.trim_start_matches('/')];
-    let value = current
-        .config
-        .value
-        .pointer(path)
-        .cloned()
-        .unwrap_or(Value::Null);
+    let value = current.value.pointer(path).cloned().unwrap_or(Value::Null);
     if path.starts_with("/oauth-") {
         return mutate_oauth(path, verb, query, body, value, schema);
     }
@@ -1311,7 +1414,19 @@ fn mutate(
                     .filter(|v| v.as_array().is_some_and(|v| !v.is_empty()))
                     .ok_or_else(|| bad("invalid body"))?
             };
-            let decoded = decode_json(input, schema)?;
+            let mut input = input.clone();
+            if path == "/openai-compatibility"
+                && let Some(groups) = input.as_array_mut()
+            {
+                for group in groups {
+                    if let Some(fields) = group.as_object_mut()
+                        && let Some(keys) = fields.remove("keys")
+                    {
+                        fields.insert("api-key-entries".to_owned(), keys);
+                    }
+                }
+            }
+            let decoded = decode_json(&input, schema)?;
             let mut replacement = decoded.as_array().cloned().unwrap_or_default();
             for (index, entry) in replacement.iter_mut().enumerate() {
                 if path == "/claude-api-key"

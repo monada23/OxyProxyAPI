@@ -9,7 +9,7 @@ use crate::{
 };
 use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
-pub(crate) use request::valid_gpt_signature;
+pub(crate) use request::{claude_system_reminder, valid_gpt_signature};
 pub use response::{
     ResponseState, SseDecoder, event_data, translate_nonstream, translate_response,
 };
@@ -57,6 +57,26 @@ pub fn translate_request_compat(
     stream: bool,
     preserve_thinking: bool,
 ) -> Result<TranslatedRequest, ExecutionError> {
+    translate_request_with_media(source, model, payload, stream, preserve_thinking, false)
+}
+
+pub(crate) fn translate_request_copilot(
+    source: &str,
+    model: &str,
+    payload: Bytes,
+    stream: bool,
+) -> Result<TranslatedRequest, ExecutionError> {
+    translate_request_with_media(source, model, payload, stream, true, true)
+}
+
+fn translate_request_with_media(
+    source: &str,
+    model: &str,
+    payload: Bytes,
+    stream: bool,
+    preserve_thinking: bool,
+    inline_tool_media: bool,
+) -> Result<TranslatedRequest, ExecutionError> {
     let pair = Pair::from_format(source, OPENAI);
     // Registry fallback still replaces the selected model before asking plugins.
     if pair.is_none() {
@@ -93,9 +113,11 @@ pub fn translate_request_compat(
         input["model"] = json!(model);
     } else {
         input = match pair.unwrap() {
-            Pair::Claude => request::claude(&input, model, stream, preserve_thinking)?,
+            Pair::Claude => {
+                request::claude(&input, model, stream, preserve_thinking, inline_tool_media)?
+            }
             Pair::Gemini => request::gemini(&input, model, stream)?,
-            Pair::OpenAiResponses => request::responses(&input, model, stream)?,
+            Pair::OpenAiResponses => request::responses(&input, model, stream, inline_tool_media)?,
             Pair::Interactions => request::interactions(&input, model, stream)?,
             Pair::OpenAiChat => unreachable!(),
         };
@@ -150,5 +172,7 @@ pub(crate) fn error(message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }

@@ -1,4 +1,7 @@
+#![allow(dead_code)]
+
 use bytemuck::{Pod, Zeroable};
+
 use std::fmt::{Display, Formatter};
 use std::ops::{Add, AddAssign, Sub, SubAssign};
 

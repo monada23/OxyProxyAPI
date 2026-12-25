@@ -188,6 +188,7 @@ pub(super) fn finalize(
     wire: &[u8],
     interactions: &Value,
     request: &ExecutionRequest,
+    requested_model: &str,
     credential: &CredentialSnapshot,
     config: &Value,
     catalogs: &Catalogs,
@@ -258,7 +259,7 @@ pub(super) fn finalize(
         PayloadInput {
             config,
             model: crate::translate::common::thinking::parse_suffix(&request.model).model,
-            requested_model: &request.model,
+            requested_model,
             source_model_ids: &[],
             protocol: "devin",
             source_protocol: &request.source_format,

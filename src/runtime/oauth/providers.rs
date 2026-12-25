@@ -88,7 +88,7 @@ impl OAuthSpec {
                 spec.token_url = "https://api.devin.ai/auth/cli/token".into();
                 spec.extra_authorize
                     .push(("prompt".into(), "select_account".into()));
-                "http://localhost:8888/callback"
+                "http://127.0.0.1:0/callback"
             }
             _ => {
                 return Err(RuntimeError::Invalid(
@@ -101,12 +101,15 @@ impl OAuthSpec {
 }
 
 pub(super) fn jwt_claims(token: &str) -> Result<Value> {
-    let payload = token
-        .split('.')
-        .nth(1)
-        .ok_or_else(|| RuntimeError::Invalid("invalid OAuth ID token".into()))?;
+    let mut parts = token.split('.');
+    let payload = parts.next().and_then(|_| parts.next());
+    if parts.next().is_none() || parts.next().is_some() {
+        return Err(RuntimeError::Invalid("invalid OAuth ID token".into()));
+    }
+    let payload = payload.ok_or_else(|| RuntimeError::Invalid("invalid OAuth ID token".into()))?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload.trim_end_matches('='))
+        .decode(payload)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload))
         .map_err(|_| RuntimeError::Invalid("invalid OAuth ID token".into()))?;
     let value: Value = serde_json::from_slice(&bytes)?;
     if !value.is_object() {
@@ -150,9 +153,10 @@ pub(super) fn codex_credential(mut value: Value) -> Result<Value> {
     value["email"] = claims.get("email").cloned().unwrap_or_else(|| json!(""));
     value["plan_type"] = auth
         .get("chatgpt_plan_type")
-        .filter(|value| value.as_str().is_some_and(|value| !value.trim().is_empty()))
-        .cloned()
-        .unwrap_or_else(|| json!("free"));
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|plan| !plan.is_empty())
+        .map_or_else(|| json!("free"), |plan| json!(plan));
     if value.get("expires_in").is_some() {
         let seconds = expires(&value["expires_in"])?;
         value["expired"] = json!((Utc::now() + chrono::Duration::seconds(seconds)).to_rfc3339());
@@ -513,14 +517,10 @@ impl OAuthManager {
                 ] {
                     value[field] = value["organization"][path].clone();
                 }
-                let mut devices = Vec::with_capacity(5);
-                for _ in 0..5 {
-                    let mut bytes = [0; 32];
-                    getrandom::fill(&mut bytes)
-                        .map_err(|error| RuntimeError::Storage(error.to_string()))?;
-                    devices.push(format!("{:x}", Sha256::digest(bytes)));
-                }
-                value["device_ids"] = json!(devices);
+                let mut bytes = [0; 32];
+                getrandom::fill(&mut bytes)
+                    .map_err(|error| RuntimeError::Storage(error.to_string()))?;
+                value["claude_device_ids"] = json!([format!("{:x}", Sha256::digest(bytes))]);
                 self.finish_browser_credential(spec, value, proxy, cancel)
                     .await
             }
@@ -533,14 +533,7 @@ impl OAuthManager {
                     })?
                     .trim()
                     .to_owned();
-                let token = if raw.starts_with("eyJ") {
-                    format!("devin-session-token${raw}")
-                } else {
-                    raw.clone()
-                };
-                Ok(
-                    json!({"type":"devin","session_token":token,"raw_token":raw,"base_url":"https://server.codeium.com","last_refresh":Utc::now().to_rfc3339()}),
-                )
+                self.devin_credential(&raw, proxy, cancel).await
             }
             _ => {
                 self.finish_browser_credential(spec, value, proxy, cancel)
@@ -628,6 +621,7 @@ impl OAuthManager {
 
 impl Credentials {
     pub async fn bind_siwc(&self, target: &str, siwc: &Value) -> Result<Arc<CredentialSnapshot>> {
+        let _directory = self.directory_gate.read().await;
         let root = self.directory().canonicalize()?;
         let path = std::path::Path::new(target);
         let path = if path.is_absolute() {
@@ -682,7 +676,7 @@ impl Credentials {
         }
         disk["use_siwc"] = json!(true);
         disk["siwc"] = siwc.clone();
-        self.save_authoritative(name, &disk).await?;
+        self.save_authoritative_locked(name, &disk).await?;
         self.scan()?;
         drop(lock);
         self.snapshot()
@@ -735,6 +729,31 @@ impl Credentials {
                 if plan.is_empty() { "" } else { "-" },
                 plan
             )
+        } else if provider == "devin" {
+            let token = value["session_token"].as_str().unwrap_or_default();
+            let identity = value["user_name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .or_else(|| value["user_id"].as_str().filter(|id| !id.is_empty()));
+            let identifier = identity.map(str::to_owned).unwrap_or_else(|| {
+                format!(
+                    "user-{}",
+                    &format!("{:x}", Sha256::digest(token.as_bytes()))[..16]
+                )
+            });
+            let safe = identifier.len() <= 160
+                && identifier.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@')
+                });
+            let identifier = if safe {
+                identifier
+            } else {
+                format!(
+                    "user-{}",
+                    &format!("{:x}", Sha256::digest(identifier.as_bytes()))[..16]
+                )
+            };
+            format!("devin-{identifier}.json")
         } else {
             let identity = if email.is_empty() {
                 value["login"]

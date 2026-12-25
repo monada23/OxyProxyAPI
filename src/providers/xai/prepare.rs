@@ -3,7 +3,7 @@ use crate::translate::{
     codex,
     common::{
         payload::{self, PayloadInput},
-        summary, thinking,
+        thinking, thinking_fields,
         thinking_pipeline::{self, ThinkingInput},
     },
 };
@@ -58,7 +58,10 @@ impl XaiProvider {
                 .trim()
                 .to_owned()
         };
-        let compaction_trigger = compaction::triggered(&source);
+        let explicit_compact = request.path.ends_with("/responses/compact")
+            || request.metadata.get("alt").and_then(Value::as_str) == Some("responses/compact");
+        let compaction_trigger =
+            request.stream && !explicit_compact && compaction::triggered(&source);
         let original = if request.original_payload.is_empty() {
             request.payload.clone()
         } else {
@@ -68,9 +71,7 @@ impl XaiProvider {
             RequestKind::CountTokens
         } else if compaction_trigger {
             RequestKind::Compact
-        } else if request.path.ends_with("/responses/compact")
-            || request.metadata.get("alt").and_then(Value::as_str) == Some("responses/compact")
-        {
+        } else if explicit_compact {
             RequestKind::Compact
         } else if request.source_format.as_ref() == "openai-image"
             || request.operation.as_ref() == "images"
@@ -309,8 +310,21 @@ impl XaiProvider {
                         cancel.clone(),
                     )
                     .await;
-                body = serde_json::from_slice(&normalized)
+                let normalized_value: Value = serde_json::from_slice(&normalized)
                     .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
+                let updates = |body: &Value| {
+                    body.get("input")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter(|item| {
+                            item.get("type").and_then(Value::as_str) == Some("configuration_update")
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                };
+                updates_changed |= updates(&body) != updates(&normalized_value);
+                body = normalized_value;
             }
         }
         if !body.is_object() {
@@ -366,6 +380,18 @@ impl XaiProvider {
         };
         let mut replay_key = None;
         if is_responses {
+            let summary = crate::providers::request_summary::request_summary(
+                &body,
+                &source,
+                if original == request.payload {
+                    &[]
+                } else {
+                    &original
+                },
+                &request.source_format,
+                "xai",
+                info.as_deref(),
+            );
             thinking_pipeline::apply(
                 &mut body,
                 ThinkingInput {
@@ -375,7 +401,7 @@ impl XaiProvider {
                     provider: "xai",
                     model_info: info.as_deref(),
                     source: Some(&source),
-                    summary: summary::extract(&source, &request.source_format, false),
+                    summary,
                     configuration_updates_changed: updates_changed,
                 },
             )
@@ -612,6 +638,22 @@ impl XaiProvider {
         if websocket {
             body["type"] = json!("response.create");
         }
+        let effort = thinking_fields::extract_for_usage(&body, "xai");
+        let effort = if thinking_fields::has_config(&effort) {
+            match effort.mode {
+                thinking::Mode::None => "none".to_owned(),
+                thinking::Mode::Auto => "auto".to_owned(),
+                thinking::Mode::Level => effort.level.trim().to_ascii_lowercase(),
+                thinking::Mode::Budget => thinking::budget_to_level(effort.budget)
+                    .unwrap_or("")
+                    .to_owned(),
+            }
+        } else {
+            String::new()
+        };
+        request
+            .metadata
+            .insert("reasoning_effort".into(), json!(effort));
         let upstream_model: Arc<str> =
             Arc::from(body.get("model").and_then(Value::as_str).unwrap_or(&model));
         let service_tier: Arc<str> = Arc::from(
@@ -734,10 +776,11 @@ fn websocket_enabled(credential: &CredentialSnapshot) -> bool {
         .get("websockets")
         .and_then(|v| parse_bool(v))
         .or_else(|| {
-            credential
-                .metadata
-                .get("websockets")
-                .and_then(Value::as_bool)
+            credential.metadata.get("websockets").and_then(|value| {
+                value
+                    .as_bool()
+                    .or_else(|| value.as_str().and_then(parse_bool))
+            })
         })
         .unwrap_or(false)
 }

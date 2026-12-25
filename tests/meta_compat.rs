@@ -5,17 +5,26 @@ use http::{HeaderMap, Method, StatusCode};
 use oxyproxy_api::{
     core::{
         CredentialSnapshot, ExecutionObservation, ExecutionRequest, RequestContext, ScopeSnapshot,
+        SelectionRequest,
+        execution::ExecutionTask,
+        usage_publication::{PublishFuture, UsagePublisher},
     },
-    providers::meta::MetaProvider,
+    logging::{Logger, LoggingConfig, RequestInfo},
+    plugin::services::UsageRecord,
+    providers::{ProviderExecutor, meta::MetaProvider},
     registry::catalog::Catalogs,
+    runtime::RuntimeTasks,
+    scheduler::{Scheduler, SchedulerConfig},
     transport::{Transport, TransportConfig},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    io,
     sync::{Arc, Mutex},
 };
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Deserialize)]
@@ -54,6 +63,9 @@ fn context(format: &str) -> Arc<RequestContext> {
         parent_session_id: None,
         execution_session_id: None,
         translation_hooks: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -302,7 +314,7 @@ async fn run(fixture: Fixture) {
             assert!(usage.primary_detail.is_some());
         } else {
             assert!(usage.failed);
-            assert!(!usage.terminal);
+            assert_eq!(usage.terminal, fixture.name == "event_error");
         }
     }
     stop.cancel();
@@ -499,5 +511,410 @@ async fn go_patch_stream_edges() {
             case["name"]
         );
         server.abort();
+    }
+}
+
+struct MetaUsageSink(mpsc::UnboundedSender<UsageRecord>);
+
+impl UsagePublisher for MetaUsageSink {
+    fn publish<'a>(&'a self, record: UsageRecord, _: CancellationToken) -> PublishFuture<'a> {
+        Box::pin(async move { self.0.send(record).unwrap() })
+    }
+}
+
+struct MetaConsumer {
+    _directory: tempfile::TempDir,
+    provider: Arc<ProviderExecutor>,
+    scheduler: Arc<Scheduler>,
+    context: Arc<RequestContext>,
+    tasks: RuntimeTasks,
+    publisher: Arc<MetaUsageSink>,
+    records: mpsc::UnboundedReceiver<UsageRecord>,
+    logger: Logger,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl MetaConsumer {
+    async fn new(router: Router, config: Value) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let directory = tempfile::tempdir().unwrap();
+        let logger = Logger::new(LoggingConfig {
+            request_log: true,
+            commercial_mode: false,
+            error_logs_max_files: 10,
+            logs_max_total_size_mb: 0,
+            directory: directory.path().to_owned(),
+            version: "test".into(),
+        });
+        let mut context = (*context("openai-response")).clone();
+        context.request_capture = logger
+            .begin(RequestInfo::new(
+                context.route.to_string(),
+                "POST".into(),
+                HeaderMap::new(),
+                context.request_id.to_string(),
+            ))
+            .unwrap();
+        let mut auth = (*credential(&base)).clone();
+        auth.status = "active".into();
+        auth.capacity = 1;
+        auth.models = Arc::from([context.requested_model.clone()]);
+        let scheduler = Arc::new(Scheduler::new(SchedulerConfig {
+            disable_cooling: true,
+            transient_error_cooldown: None,
+            ..Default::default()
+        }));
+        scheduler.register(Arc::new(auth)).unwrap();
+        let (sender, records) = mpsc::unbounded_channel();
+        Self {
+            _directory: directory,
+            provider: Arc::new(ProviderExecutor::Meta(MetaProvider::new(
+                Arc::new(Transport::new(TransportConfig::default()).unwrap()),
+                None,
+                Arc::new(config),
+                Arc::new(Catalogs::embedded().unwrap()),
+                None,
+            ))),
+            scheduler,
+            context: Arc::new(context),
+            tasks: RuntimeTasks::default(),
+            publisher: Arc::new(MetaUsageSink(sender)),
+            records,
+            logger,
+            server,
+        }
+    }
+
+    fn selection(&self) -> SelectionRequest {
+        SelectionRequest {
+            provider: "meta".into(),
+            model: self.context.requested_model.clone(),
+            scope: self.context.scope.clone(),
+            ..Default::default()
+        }
+    }
+
+    async fn execute(&self, stream: bool) -> oxyproxy_api::core::ExecutionResponse {
+        let lease = self
+            .scheduler
+            .acquire(&self.selection(), std::time::Instant::now())
+            .unwrap();
+        let payload = Bytes::from(
+            json!({
+                "model":"muse-ember-1.0", "input":"hello", "stream":stream,
+                "reasoning":{"effort":"low"}
+            })
+            .to_string(),
+        );
+        let cancel = CancellationToken::new();
+        let mut prepared = self
+            .provider
+            .prepare(
+                ExecutionRequest {
+                    model: self.context.requested_model.clone(),
+                    payload: payload.clone(),
+                    original_payload: payload,
+                    source_format: "openai-response".into(),
+                    response_format: "openai-response".into(),
+                    stream,
+                    operation: "generate".into(),
+                    method: Method::POST,
+                    path: "/v1/responses".into(),
+                    headers: HeaderMap::new(),
+                    query: vec![],
+                    metadata: BTreeMap::from([("reasoning_effort".into(), json!("stale"))]),
+                    proxy_override: Some("direct".into()),
+                },
+                lease.credential.clone(),
+                self.context.clone(),
+                cancel.clone(),
+            )
+            .await
+            .unwrap();
+        ExecutionTask::start(
+            self.scheduler.clone(),
+            lease,
+            self.context.clone(),
+            &mut prepared,
+        )
+        .await
+        .unwrap()
+        .with_usage_publisher(Some(self.publisher.clone()))
+        .execute(self.provider.clone(), prepared, &self.tasks, cancel)
+        .await
+        .unwrap()
+    }
+}
+
+impl Drop for MetaConsumer {
+    fn drop(&mut self) {
+        self.tasks.cancel.cancel();
+        self.server.abort();
+    }
+}
+
+#[tokio::test]
+async fn terminal_delivery_retains_capacity_and_capture_until_source_eof() {
+    meta_terminal_tail(false).await;
+}
+
+#[tokio::test]
+async fn postterminal_read_error_reaches_consumer_and_usage() {
+    meta_terminal_tail(true).await;
+}
+
+async fn meta_terminal_tail(fail: bool) {
+    let (sender, receiver) = mpsc::unbounded_channel::<Result<Bytes, io::Error>>();
+    let receiver = Arc::new(Mutex::new(Some(receiver)));
+    let router = Router::new().route(
+        "/responses",
+        post(move || {
+            let receiver = receiver.lock().unwrap().take().unwrap();
+            async move {
+                Body::from_stream(futures_util::stream::unfold(
+                    receiver,
+                    |mut receiver| async { receiver.recv().await.map(|item| (item, receiver)) },
+                ))
+            }
+        }),
+    );
+    let mut fixture = MetaConsumer::new(router, json!({})).await;
+    sender
+        .send(Ok(Bytes::from(format!(
+            "data: {}\n\n",
+            json!({
+                "type":"response.completed", "response":{
+                    "id":"tail", "model":"muse-served", "status":"completed", "output":[],
+                    "usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}
+                }
+            })
+        ))))
+        .unwrap();
+    let mut body = fixture.execute(true).await.body.into_data_stream();
+    loop {
+        let chunk = body.next().await.unwrap().unwrap();
+        if String::from_utf8_lossy(&chunk).contains("response.completed") {
+            break;
+        }
+    }
+    assert!(
+        fixture.records.try_recv().is_err(),
+        "usage published before source EOF"
+    );
+    assert!(
+        fixture
+            .scheduler
+            .acquire(&fixture.selection(), std::time::Instant::now())
+            .is_err(),
+        "terminal delivery released the live upstream lease"
+    );
+    let tail = ": captured-after-terminal\n\n";
+    sender
+        .send(Ok(Bytes::from_static(tail.as_bytes())))
+        .unwrap();
+    let tail = body.next().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&tail).contains("captured-after-terminal"));
+    if fail {
+        sender
+            .send(Err(io::Error::other("postterminal read failure")))
+            .unwrap();
+    }
+    drop(sender);
+    let mut failed = false;
+    while let Some(chunk) = body.next().await {
+        failed |= chunk.is_err();
+    }
+    assert_eq!(failed, fail);
+    fixture.tasks.join().await.unwrap();
+    let record = fixture.records.recv().await.unwrap();
+    assert_eq!(record.failed, fail);
+    assert_eq!(record.response_model, "muse-served");
+    assert_eq!(record.detail["input_tokens"], 12);
+    assert!(fixture.records.try_recv().is_err());
+    let lease = fixture
+        .scheduler
+        .acquire(&fixture.selection(), std::time::Instant::now())
+        .unwrap();
+    drop(lease);
+    let log = fixture
+        .logger
+        .finish(fixture.context.request_capture.as_ref().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(log.contains("captured-after-terminal"));
+    if fail {
+        assert!(log.contains("upstream response body read failed"));
+    }
+}
+
+#[tokio::test]
+async fn stream_and_nonstream_usage_publish_final_effort_and_validated_response_model() {
+    for stream in [false, true] {
+        for (reported, terminal_model, expected) in [
+            (json!(" muse-created "), None, "muse-created".to_owned()),
+            (
+                json!("muse-created"),
+                Some(json!(" muse-final ")),
+                "muse-final".to_owned(),
+            ),
+            (
+                json!("x".repeat(128)),
+                Some(json!("é".repeat(65))),
+                "x".repeat(128),
+            ),
+            (json!(false), Some(json!(" ")), String::new()),
+        ] {
+            let mut terminal = json!({"type":"response.completed","response":{
+                "id":"usage", "status":"completed", "output":[],
+                "usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}
+            }});
+            if let Some(model) = terminal_model {
+                terminal["response"]["model"] = model;
+            }
+            let mut wire = [
+                json!({"type":"response.created","response":{"model":reported}}),
+                json!({"type":"response.in_progress","response":{"model":42}}),
+                terminal,
+            ]
+            .into_iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>();
+            if expected == "muse-final" {
+                wire.push_str("data: {\"type\":\"response.created\",\"response\":{\"model\":\"must-not-replace-terminal-model\"}}\n\n");
+            }
+            let (sent, mut outbound) = mpsc::unbounded_channel();
+            let router = Router::new().route(
+                "/responses",
+                post(move |axum::Json(payload): axum::Json<Value>| {
+                    let sent = sent.clone();
+                    let wire = wire.clone();
+                    async move {
+                        sent.send(payload).unwrap();
+                        Body::from(wire)
+                    }
+                }),
+            );
+            let mut fixture = MetaConsumer::new(
+                router,
+                json!({"payload":{"override":[{
+                    "models":[{"name":"*"}], "params":{"reasoning.effort":" HIGH "}
+                }]}}),
+            )
+            .await;
+            let mut body = fixture.execute(stream).await.body.into_data_stream();
+            while let Some(chunk) = body.next().await {
+                chunk.unwrap();
+            }
+            fixture.tasks.join().await.unwrap();
+            assert_eq!(
+                outbound.recv().await.unwrap()["reasoning"]["effort"],
+                " HIGH "
+            );
+            let record = fixture.records.recv().await.unwrap();
+            assert_eq!(record.reasoning_effort, "high");
+            assert_eq!(record.response_model, expected);
+            assert_eq!(record.detail["input_tokens"], 12);
+            assert_eq!(record.detail["output_tokens"], 3);
+            assert_eq!(record.stream, stream);
+            assert!(!record.failed);
+            assert!(fixture.records.try_recv().is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn explicit_meta_rejection_is_replayable_only_before_output() {
+    for (stream, emitted) in [(false, false), (true, false), (true, true)] {
+        let rejection =
+            "data: {\"type\":\"error\",\"error\":{\"code\":401,\"message\":\"expired key\"}}\n\n";
+        let wire = if emitted {
+            format!(
+                "data: {{\"type\":\"response.output_text.delta\",\"delta\":\"already delivered\"}}\n\n{rejection}"
+            )
+        } else {
+            rejection.to_owned()
+        };
+        let router = Router::new().route(
+            "/responses",
+            post(move || {
+                let wire = wire.clone();
+                async move { Body::from(wire) }
+            }),
+        );
+        let fixture = MetaConsumer::new(router, json!({})).await;
+        let auth = fixture
+            .scheduler
+            .acquire(&fixture.selection(), std::time::Instant::now())
+            .unwrap();
+        let mut input: Fixture =
+            serde_json::from_str(include_str!("fixtures/compat/meta/event_error.json")).unwrap();
+        input.stream = stream;
+        let mut prepared = fixture
+            .provider
+            .prepare(
+                request(&input),
+                auth.credential.clone(),
+                fixture.context.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let observation = ExecutionObservation::default();
+        prepared.observation = Some(observation.clone());
+        let result = fixture
+            .provider
+            .execute(
+                prepared,
+                auth.credential.clone(),
+                fixture.context.clone(),
+                CancellationToken::new(),
+            )
+            .await;
+        let error = if stream {
+            let mut body = result.unwrap().body.into_data_stream();
+            let mut failure = None;
+            while let Some(chunk) = body.next().await {
+                if let Err(error) = chunk {
+                    let mut source: &(dyn std::error::Error + 'static) = &error;
+                    loop {
+                        if let Some(error) =
+                            source.downcast_ref::<oxyproxy_api::core::ExecutionError>()
+                        {
+                            failure = Some(error.clone());
+                            break;
+                        }
+                        source = source
+                            .downcast_ref::<io::Error>()
+                            .and_then(io::Error::get_ref)
+                            .map(|error| error as &(dyn std::error::Error + 'static))
+                            .or_else(|| source.source())
+                            .expect("typed Meta rejection");
+                    }
+                    break;
+                }
+            }
+            failure.unwrap()
+        } else {
+            result.err().unwrap()
+        };
+        assert_eq!(error.status, StatusCode::UNAUTHORIZED);
+        assert!(error.accepted);
+        assert_eq!(error.stream_truncated, emitted);
+        assert_eq!(
+            error.replay,
+            if emitted {
+                oxyproxy_api::core::ReplayDisposition::Never
+            } else {
+                oxyproxy_api::core::ReplayDisposition::StructuredRejection
+            }
+        );
+        let usage = observation.take();
+        assert!(usage.accepted);
+        assert!(usage.failed);
+        assert_eq!(usage.terminal, !emitted);
     }
 }

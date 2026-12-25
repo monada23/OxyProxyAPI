@@ -1,4 +1,4 @@
-use super::{Pair, array, encode, error, kind, sanitize_name, text};
+use super::{array, encode, error, kind, sanitize_name, text};
 use crate::{
     core::{ExecutionError, RequestContext},
     registry::ModelInfo,
@@ -110,6 +110,7 @@ pub struct ResponseState {
     output_items: BTreeMap<usize, Value>,
     tools: BTreeMap<String, super::responses_tools::ResponseTool>,
     tool_error: bool,
+    searches: BTreeMap<String, (usize, Option<Value>)>,
     pub(super) native: Option<Box<ResponseState>>,
 }
 impl ResponseState {
@@ -184,6 +185,7 @@ impl ResponseState {
             output_items: BTreeMap::new(),
             tools,
             tool_error: false,
+            searches: BTreeMap::new(),
             native: None,
         }
     }
@@ -254,6 +256,11 @@ impl ResponseState {
                     if let Ok(input) = serde_json::from_str::<Value>(snapshot) { value["input"] = input; }
                 }
             }
+            if kind(&value) == "server_tool_use" {
+                if let Some(snapshot) = block.snapshots.last().or_else(|| (!block.args.is_empty()).then_some(&block.args)) {
+                    if let Ok(input) = serde_json::from_str::<Value>(snapshot) { value["input"] = input; }
+                }
+            }
             value
         }).collect::<Vec<_>>(),"stop_reason":if self.stop_reason.is_empty(){Value::Null}else{json!(self.stop_reason)},"stop_sequence":null,"usage":self.usage})
     }
@@ -261,6 +268,11 @@ impl ResponseState {
         self.native
             .as_ref()
             .map_or_else(|| self.message(), |native| native.collected_message())
+    }
+    pub(crate) fn observed_usage(&self) -> &Value {
+        self.native
+            .as_ref()
+            .map_or(&self.usage, |native| native.observed_usage())
     }
     fn absorb_block(&mut self, event: &Value, payload: &[u8]) {
         let index = event["index"].as_u64().unwrap_or(0) as usize;
@@ -322,9 +334,29 @@ impl ResponseState {
                     }
                     return;
                 }
-                let output_index = self.next_output;
-                self.next_output += 1;
                 let value = event["content_block"].clone();
+                let paired = if kind(&value) == "web_search_tool_result" {
+                    let id = text(&value["tool_use_id"]);
+                    let content = search_results_to_responses(&value["content"]);
+                    if let Some((origin, results)) = self.searches.get_mut(id) {
+                        *results = content;
+                        Some(self.blocks.get(origin).unwrap().output_index)
+                    } else {
+                        self.searches.insert(id.to_owned(), (index, content));
+                        None
+                    }
+                } else {
+                    if kind(&value) == "server_tool_use" && value["name"] == "web_search" {
+                        self.searches
+                            .insert(text(&value["id"]).to_owned(), (index, None));
+                    }
+                    None
+                };
+                let output_index = paired.unwrap_or_else(|| {
+                    let output = self.next_output;
+                    self.next_output += 1;
+                    output
+                });
                 let tool_index = self.next_tool;
                 if kind(&value) == "tool_use" {
                     self.next_tool += 1;
@@ -360,6 +392,18 @@ impl ResponseState {
                         "text_delta" => ("text", text(&delta["text"])),
                         "thinking_delta" => ("thinking", text(&delta["thinking"])),
                         "signature_delta" => ("signature", text(&delta["signature"])),
+                        "citations_delta" => {
+                            if let Some(citation) = delta.get("citation") {
+                                if !block.value["citations"].is_array() {
+                                    block.value["citations"] = json!([]);
+                                }
+                                block.value["citations"]
+                                    .as_array_mut()
+                                    .unwrap()
+                                    .push(citation.clone());
+                            }
+                            return;
+                        }
                         "input_json_delta" => {
                             block.args.push_str(text(&delta["partial_json"]));
                             block.args_emitted = true;
@@ -386,7 +430,9 @@ impl ResponseState {
             "content_block_stop" => {
                 if let Some(block) = self.blocks.get_mut(&index) {
                     block.stopped = true;
-                    if kind(&block.value) == "tool_use" && !block.args.is_empty() {
+                    if matches!(kind(&block.value), "tool_use" | "server_tool_use")
+                        && !block.args.is_empty()
+                    {
                         if let Ok(input) = serde_json::from_str::<Value>(&block.args) {
                             block.value["input"] = input;
                         }
@@ -548,10 +594,51 @@ fn interaction_step(part: &Value) -> Option<Value> {
         _ => None,
     }
 }
+
+fn search_results_to_responses(content: &Value) -> Option<Value> {
+    if content.is_object() {
+        return Some(content.clone());
+    }
+    content.as_array().map(|entries| {
+        json!(
+            entries
+                .iter()
+                .filter(|entry| {
+                    kind(entry) == "web_search_tool_result_error"
+                        || !text(&entry["url"]).trim().is_empty()
+                })
+                .collect::<Vec<_>>()
+        )
+    })
+}
+
+fn search_item(
+    id: &str,
+    query: &Value,
+    results: Option<&Value>,
+    reason: &str,
+    failed: bool,
+) -> Value {
+    let status = if results.is_none() && failed {
+        "incomplete"
+    } else if results.is_none()
+        && (reason.trim().eq_ignore_ascii_case("pause_turn")
+            || reason.trim().eq_ignore_ascii_case("tool_use"))
+    {
+        "in_progress"
+    } else {
+        "completed"
+    };
+    let mut item = json!({"id":format!("ws_{id}"),"type":"web_search_call","status":status,"action":{"type":"search","query":query.as_str().unwrap_or("").trim()}});
+    if let Some(results) = results {
+        item["results"] = results.clone();
+    }
+    item
+}
 fn response_item(part: &Value, id: &str, index: usize, state: &ResponseState) -> Option<Value> {
     match kind(part) {
         "text" => Some(
-            json!({"id":format!("msg_{id}_{index}"),"type":"message","status":"completed","content":[{"type":"output_text","annotations":[],"logprobs":[],"text":part["text"]}],"role":"assistant"}),
+            json!({"id":format!("msg_{id}_{index}"),"type":"message","status":"completed","content":[{"type":"output_text","annotations":part.get("citations").filter(|value|value.is_array()).cloned().unwrap_or_else(||json!([])),"logprobs":[],"text":part["text"]}],"role":"assistant"}),
         ),
         "thinking" => Some(
             json!({"id":format!("rs_{id}_{index}"),"type":"reasoning","status":"completed","encrypted_content":part.get("signature").cloned().unwrap_or(json!("")),"summary":if text(&part["thinking"]).is_empty(){json!([])}else{json!([{"type":"summary_text","text":part["thinking"]}])}}),
@@ -584,9 +671,23 @@ fn response_item(part: &Value, id: &str, index: usize, state: &ResponseState) ->
             }
             Some(item)
         }
-        "server_tool_use" if part["name"] == "web_search" => Some(
-            json!({"id":part["id"],"type":"web_search_call","status":"completed","action":{"type":"search","query":part["input"]["query"]}}),
-        ),
+        "server_tool_use" if part["name"] == "web_search" => Some(search_item(
+            text(&part["id"]),
+            &part["input"]["query"],
+            state
+                .searches
+                .get(text(&part["id"]))
+                .and_then(|(_, results)| results.as_ref()),
+            &state.stop_reason,
+            state.failed,
+        )),
+        "web_search_tool_result" if !text(&part["tool_use_id"]).is_empty() => Some(search_item(
+            text(&part["tool_use_id"]),
+            &Value::Null,
+            search_results_to_responses(&part["content"]).as_ref(),
+            &state.stop_reason,
+            state.failed,
+        )),
         _ => None,
     }
 }
@@ -654,11 +755,47 @@ fn render_message(
             Ok(out)
         }
         "openai-response" => {
-            let items: Vec<Value> = array(&message["content"])
-                .iter()
-                .enumerate()
-                .filter_map(|(i, b)| response_item(b, id, i, state))
-                .collect();
+            let mut items: Vec<Value> = Vec::new();
+            let mut searches: BTreeMap<&str, usize> = BTreeMap::new();
+            for (index, block) in array(&message["content"]).iter().enumerate() {
+                if kind(block) == "web_search_tool_result" {
+                    let tool_id = text(&block["tool_use_id"]);
+                    let results = search_results_to_responses(&block["content"]);
+                    if let Some(output) = searches.get(tool_id).copied() {
+                        if let Some(results) = results {
+                            items[output]["results"] = results;
+                            items[output]["status"] = json!("completed");
+                        }
+                        continue;
+                    }
+                }
+                if let Some(mut item) = response_item(block, id, index, state) {
+                    if item["type"] == "web_search_call" {
+                        let tool_id = if kind(block) == "server_tool_use" {
+                            text(&block["id"])
+                        } else {
+                            text(&block["tool_use_id"])
+                        };
+                        searches.insert(tool_id, items.len());
+                        item = search_item(
+                            tool_id,
+                            &item["action"]["query"],
+                            item.get("results"),
+                            reason,
+                            state.failed,
+                        );
+                    }
+                    items.push(item);
+                }
+            }
+            if response_status(reason) == "incomplete" {
+                if let Some(last) = items
+                    .last_mut()
+                    .filter(|item| item["type"] == "web_search_call")
+                {
+                    last["status"] = json!("incomplete");
+                }
+            }
             let mut out = json!({"id":id,"object":"response","created_at":created,"status":response_status(reason),"background":false,"error":null,"incomplete_details":null,"output":items,"usage":responses_usage(usage),"model":model});
             if response_status(reason) == "incomplete" {
                 out["incomplete_details"] = json!({"reason":if reason.trim().eq_ignore_ascii_case("refusal"){ "content_filter" } else { "max_output_tokens" }});
@@ -1004,11 +1141,27 @@ fn responses_stream(
             let pending: Vec<usize> = state
                 .blocks
                 .iter()
-                .filter(|(_, b)| b.stopped && !state.output_items.contains_key(&b.output_index))
+                .filter(|(index, b)| {
+                    b.stopped
+                        && !state.output_items.contains_key(&b.output_index)
+                        && (kind(&b.value) != "server_tool_use"
+                            || state.searches.get(text(&b.value["id"])).is_some_and(
+                                |(origin, results)| origin == *index && results.is_some(),
+                            ) && event["content_block"]["type"] != "web_search_tool_result")
+                })
                 .map(|(i, _)| *i)
                 .collect();
             for previous in pending {
                 close_response_block(previous, state, &mut out);
+            }
+            if state.blocks.get(&index).is_some_and(|block| {
+                kind(&block.value) == "web_search_tool_result"
+                    && state
+                        .searches
+                        .get(text(&block.value["tool_use_id"]))
+                        .is_some_and(|(origin, _)| *origin != index)
+            }) {
+                return Ok(out);
             }
             if state.tool_error {
                 return Ok(out);
@@ -1034,6 +1187,10 @@ fn responses_stream(
                 return Ok(out);
             };
             item["status"] = json!("in_progress");
+            if item["type"] == "web_search_call" {
+                item["action"]["query"] = json!("");
+                item.as_object_mut().unwrap().remove("results");
+            }
             let item_id = item["id"].clone();
             match kind(&value) {
                 "text" => item["content"] = json!([]),
@@ -1074,6 +1231,9 @@ fn responses_stream(
             let id = item["id"].clone();
             let delta = &event["delta"];
             if kind(delta) == "input_json_delta" {
+                if kind(&block.value) == "server_tool_use" {
+                    return Ok(out);
+                }
                 let name = text(&block.value["name"]);
                 if let Some(tool) = state.tools.get(name) {
                     if tool.kind == "tool_search" || (tool.kind == "custom" && !tool.patch) {
@@ -1216,6 +1376,17 @@ fn emit_patch_fragments(index: usize, state: &mut ResponseState, out: &mut Vec<B
     }
 }
 fn close_response_block(index: usize, state: &mut ResponseState, out: &mut Vec<Bytes>) {
+    if let Some(block) = state.blocks.get(&index) {
+        if state.output_items.contains_key(&block.output_index)
+            || (kind(&block.value) == "web_search_tool_result"
+                && state
+                    .searches
+                    .get(text(&block.value["tool_use_id"]))
+                    .is_some_and(|(origin, _)| *origin != index))
+        {
+            return;
+        }
+    }
     if let Some(block) = state.blocks.get_mut(&index) {
         if kind(&block.value) == "tool_use" {
             if text(&block.value["id"]).is_empty() {
@@ -1232,9 +1403,13 @@ fn close_response_block(index: usize, state: &mut ResponseState, out: &mut Vec<B
         let output_index = block.output_index;
         if let Some(mut item) = response_item(&block.value, &state.id, output_index, state) {
             item["status"] = json!("in_progress");
+            if item["type"] == "web_search_call" {
+                item["action"]["query"] = json!("");
+                item.as_object_mut().unwrap().remove("results");
+            }
             if kind(&item) == "custom_tool_call" {
                 item["input"] = json!("");
-            } else {
+            } else if matches!(kind(&item), "function_call" | "tool_search_call") {
                 item["arguments"] = json!("");
             }
             state.blocks.get_mut(&index).unwrap().added = true;
@@ -1256,6 +1431,12 @@ fn close_response_block(index: usize, state: &mut ResponseState, out: &mut Vec<B
     let Some(mut item) = response_item(&value, &state.id, output_index, state) else {
         return;
     };
+    if state.completed
+        && item["type"] == "web_search_call"
+        && response_status(&state.stop_reason) == "incomplete"
+    {
+        item["status"] = json!("incomplete");
+    }
     let id = item["id"].clone();
     match kind(&value) {
         "text" => {

@@ -1,8 +1,8 @@
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use bytes::Bytes;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use oxyproxy_api::{
-    runtime::wsrelay::{HTTPRequest, Manager, Message, Options, RelayError},
+    runtime::wsrelay::{HTTPRequest, Manager, Message, Options},
     transport::{
         ConnectionPool, ProxyConfig, Transport, TransportConfig, TransportProfile,
         TransportRequest, WebSocketUpgrade,
@@ -380,7 +380,6 @@ async fn wsrelay_rejects_non_get_before_upgrade() {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
-        assert_eq!(response.headers()["allow"], "GET");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 }

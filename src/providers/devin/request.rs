@@ -235,9 +235,12 @@ pub async fn prepare(
         &context,
         &request,
     )?;
-    if let Some(directive) = claude_effort_directive(&request.payload) {
+    if source == "claude"
+        && let Some(directive) = claude_effort_directive(&request.payload)
+    {
         parsed.effort = directive;
     }
+    parsed.system = wire::sanitize_system_prompt(&parsed.system, config);
     parsed.session = normalize_uuid(&parsed.session);
     if parsed.cascade.trim().is_empty() {
         parsed.cascade = parsed.session.clone()
@@ -270,8 +273,15 @@ pub async fn prepare(
         &parsed.session,
         &parsed.cascade,
     );
-    let (wire, final_view) =
-        super::native_payload::finalize(&wire, &native, &request, &credential, config, catalogs)?;
+    let (wire, final_view) = super::native_payload::finalize(
+        &wire,
+        &native,
+        &request,
+        &context.requested_model,
+        &credential,
+        config,
+        catalogs,
+    )?;
     let model_uid = final_view["model"]
         .as_str()
         .unwrap_or(&model_uid)
@@ -339,13 +349,13 @@ fn parse_payload(
     let max = generation
         .and_then(|v| v.get("max_output_tokens"))
         .and_then(Value::as_i64)
-        .or_else(|| value.get("max_tokens").and_then(Value::as_i64))
-        .unwrap_or(128000)
-        .max(1);
+        .filter(|max| *max > 0)
+        .unwrap_or(128000);
     let temperature = generation
         .and_then(|v| v.get("temperature"))
         .and_then(Value::as_f64)
-        .or_else(|| raw.get("temperature").and_then(Value::as_f64));
+        .or_else(|| raw.get("temperature").and_then(Value::as_f64))
+        .or_else(|| value.get("temperature").and_then(Value::as_f64));
     let mut effort = generation
         .and_then(|v| {
             v.get("thinking_level")
@@ -694,7 +704,32 @@ fn parse_tools(value: Option<&Value>, out: &mut Vec<Value>) {
         return;
     };
     for tool in tools {
-        if let Some(decls) = tool
+        if tool.get("type").and_then(Value::as_str) == Some("namespace")
+            && tool
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.trim().eq_ignore_ascii_case("mcp__codex_app"))
+        {
+            if let Some(children) = tool
+                .get("tools")
+                .and_then(Value::as_array)
+                .or_else(|| tool.get("children").and_then(Value::as_array))
+            {
+                out.extend(
+                    children
+                        .iter()
+                        .filter(|child| {
+                            !child
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .is_some_and(|name| {
+                                    name.trim().eq_ignore_ascii_case("automation_update")
+                                })
+                        })
+                        .cloned(),
+                );
+            }
+        } else if let Some(decls) = tool
             .get("function_declarations")
             .or_else(|| tool.get("functionDeclarations"))
             .and_then(Value::as_array)
@@ -758,26 +793,29 @@ fn normalize_uuid(raw: &str) -> String {
 }
 fn claude_effort_directive(payload: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(payload).ok()?;
-    let content = v
-        .get("messages")?
+    if matches!(
+        v.pointer("/thinking/type")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("disabled" | "between_tools")
+    ) {
+        return None;
+    }
+    v.get("messages")?
         .as_array()?
         .iter()
-        .rev()
-        .find(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))?
-        .get("content")?;
-    let text = text_content(content);
-    for line in text.lines().take(8) {
-        let l = line.trim().to_ascii_lowercase();
-        if let Some(rest) = l
-            .strip_prefix("thinking: ")
-            .or_else(|| l.strip_prefix("effort: "))
-        {
-            if ["none", "minimal", "low", "medium", "high", "xhigh", "max"].contains(&rest) {
-                return Some(rest.into());
-            }
-        }
-    }
-    None
+        .filter(|m| {
+            m.get("role")
+                .and_then(Value::as_str)
+                .is_some_and(|r| r.trim().eq_ignore_ascii_case("system"))
+        })
+        .filter_map(|m| m.pointer("/output_config/effort").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|effort| !effort.is_empty())
+        .last()
+        .map(str::to_ascii_lowercase)
 }
 pub(super) fn credentials(
     auth: &CredentialSnapshot,
@@ -886,6 +924,8 @@ fn error(status: StatusCode, message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 
@@ -900,7 +940,9 @@ pub(super) fn retry_after(h: &HeaderMap) -> Option<Duration> {
     (d > 0).then(|| Duration::from_secs(d as u64))
 }
 pub(super) fn parse_reset(v: &str) -> Option<Duration> {
-    let t = chrono::DateTime::parse_from_rfc3339(v).ok()?.timestamp();
+    let t = chrono::DateTime::parse_from_rfc3339(v.trim())
+        .ok()?
+        .timestamp();
     let now = chrono::Utc::now().timestamp();
     let d = t.saturating_sub(now);
     (d > 0 && d <= 8 * 24 * 60 * 60).then(|| Duration::from_secs(d as u64))

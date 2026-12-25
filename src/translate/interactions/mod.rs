@@ -12,6 +12,24 @@ use bytes::Bytes;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+fn antigravity_tool_name(model: &str, name: &str, outbound: bool) -> String {
+    if !model.to_ascii_lowercase().contains("antigravity") {
+        return name.into();
+    }
+    let mut base = name;
+    while let Some(suffix) = base.strip_prefix("external_") {
+        base = suffix;
+    }
+    if !matches!(base, "read_file" | "write_file" | "execute_code") {
+        return name.into();
+    }
+    if outbound {
+        format!("external_{name}")
+    } else {
+        name.strip_prefix("external_").unwrap_or(name).into()
+    }
+}
+
 mod response;
 mod stream;
 pub(crate) use response::devin_openai_signature;
@@ -48,8 +66,8 @@ pub fn translate_request(
     model: &str,
     payload: Bytes,
     stream: bool,
-    context: &RequestContext,
-    info: Option<&ModelInfo>,
+    _context: &RequestContext,
+    _info: Option<&ModelInfo>,
 ) -> Result<TranslatedRequest, ExecutionError> {
     let pair = Pair::from_format(source, INTERACTIONS).ok_or_else(|| {
         gemini::error(format!("unsupported Interactions source format: {source}"))
@@ -65,24 +83,30 @@ pub fn translate_request(
             configuration_updates_changed: false,
         });
     }
+
     let mut out = if pair == Pair::Claude {
         claude_request(&input, model, stream)
     } else {
         let converted = if pair == Pair::Gemini {
             input.clone()
+        } else if pair == Pair::OpenAiResponses {
+            gemini::responses_request(&input, model, false, true)?
         } else {
-            let translated =
-                gemini::translate_request(source, model, payload, stream, context, info)?;
-            serde_json::from_slice(&translated.body).map_err(|e| gemini::error(e.to_string()))?
+            gemini::chat_request(&input, model, false, true)?
         };
         gemini_request(&converted, model, stream)
     };
-    if pair == Pair::OpenAiResponses {
+    if matches!(pair, Pair::OpenAiChat | Pair::OpenAiResponses) {
         if let Some(id) = input
             .get("previous_response_id")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
-            .or_else(|| input.get("previous_interaction_id").and_then(Value::as_str).filter(|id| !id.is_empty()))
+            .or_else(|| {
+                input
+                    .get("previous_interaction_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+            })
         {
             out["previous_interaction_id"] = json!(id);
         }
@@ -90,12 +114,37 @@ pub fn translate_request(
             .get("environment_id")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
-            .or_else(|| input.pointer("/environment/id").and_then(Value::as_str).filter(|id| !id.is_empty()))
+            .or_else(|| {
+                input
+                    .pointer("/environment/id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+            })
         {
             out["environment_id"] = json!(id);
         }
         if let Some(config) = input.get("agent_config") {
             out["agent_config"] = config.clone();
+        }
+    }
+    if matches!(pair, Pair::OpenAiChat | Pair::OpenAiResponses)
+        && model.to_ascii_lowercase().contains("antigravity")
+    {
+        if let Some(tools) = out.get_mut("tools").and_then(Value::as_array_mut) {
+            for tool in tools {
+                if let Some(name) = tool.get("name").and_then(Value::as_str) {
+                    tool["name"] = json!(antigravity_tool_name(model, name, true));
+                }
+            }
+        }
+        if let Some(steps) = out.get_mut("input").and_then(Value::as_array_mut) {
+            for step in steps {
+                if matches!(text(&step["type"]), "function_call" | "function_result") {
+                    if let Some(name) = step.get("name").and_then(Value::as_str) {
+                        step["name"] = json!(antigravity_tool_name(model, name, true));
+                    }
+                }
+            }
         }
     }
     if pair != Pair::Gemini && !stream && input.get("stream").is_none() {
@@ -312,8 +361,14 @@ fn gemini_request(input: &Value, model: &str, stream: bool) -> Value {
                 {
                     thought["signature"] = signature.clone();
                 }
+                if let Some(kind) = part.get("signature_type") {
+                    thought["signature_type"] = kind.clone();
+                }
                 if let Some(text) = part.get("text") {
                     thought["summary"] = json!([{"type":"text","text":text}]);
+                    if model.to_ascii_lowercase().contains("devin") {
+                        thought["content"] = json!([{"type":"text","text":text}]);
+                    }
                 }
                 steps.push(thought);
             } else if let Some(text) = part.get("text") {
@@ -334,6 +389,14 @@ fn gemini_request(input: &Value, model: &str, stream: bool) -> Value {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 content.push(json!({"type":media_type(mime),"mime_type":mime,"uri":file.get("fileUri").or_else(||file.get("file_uri")).cloned().unwrap_or(Value::Null)}));
+            }
+            if model.to_ascii_lowercase().contains("devin")
+                && matches!(
+                    text(&part["type"]),
+                    "input_audio" | "audio" | "file" | "input_file"
+                )
+            {
+                content.push(part.clone());
             }
         }
         flush(&mut steps, role, &mut content);

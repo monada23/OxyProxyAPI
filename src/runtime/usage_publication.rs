@@ -6,8 +6,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     config::Config,
-    core::usage_publication::{PublishFuture, UsagePublisher},
-    plugin::{HostServices, adapters::PluginAdapter, services::UsageRecord},
+    core::usage_publication::{
+        PluginUsageDelivery, PublishFuture, UsagePublisher, UsageReplacementFuture,
+    },
+    plugin::{adapters::PluginAdapter, services::UsageRecord},
 };
 
 use super::redis_output::RedisOutput;
@@ -15,7 +17,7 @@ use super::redis_output::RedisOutput;
 pub struct UsagePublication {
     redis: Arc<RedisOutput>,
     config: Arc<RwLock<Arc<Config>>>,
-    plugins: Arc<RwLock<Arc<[Arc<PluginAdapter>]>>>,
+    delivery: PluginUsageDelivery,
 }
 
 impl UsagePublication {
@@ -27,31 +29,26 @@ impl UsagePublication {
         Self {
             redis,
             config,
-            plugins,
+            delivery: PluginUsageDelivery::new(plugins),
         }
     }
 }
 
 impl UsagePublisher for UsagePublication {
-    fn publish<'a>(&'a self, record: UsageRecord, cancel: CancellationToken) -> PublishFuture<'a> {
+    fn statistics_enabled(&self) -> bool {
+        self.config
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .value
+            .get("usage-statistics-enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+    fn publish<'a>(&'a self, record: UsageRecord, _cancel: CancellationToken) -> PublishFuture<'a> {
         Box::pin(async move {
-            let plugins = self
-                .plugins
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .clone();
-            HostServices::publish_usage(&plugins, &record, cancel).await;
+            self.delivery.publish(&record).await;
 
-            let config = self
-                .config
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .clone();
-            let statistics_enabled = config
-                .value
-                .get("usage-statistics-enabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
+            let statistics_enabled = self.statistics_enabled();
             if !queue_enabled(&record, statistics_enabled) || record.home_selection.is_some() {
                 return;
             }
@@ -60,9 +57,25 @@ impl UsagePublisher for UsagePublication {
             }
         })
     }
+    fn begin_usage_replacement<'a>(
+        &'a self,
+        plugin_id: &'a str,
+        cancel: CancellationToken,
+    ) -> UsageReplacementFuture<'a> {
+        Box::pin(self.delivery.begin(plugin_id, cancel))
+    }
+    fn finish_usage_replacement<'a>(&'a self, plugin_id: &'a str) -> PublishFuture<'a> {
+        Box::pin(self.delivery.finish(plugin_id))
+    }
+    fn clear_usage_replacement(&self, plugin_id: &str) {
+        self.delivery.clear(Some(plugin_id));
+    }
+    fn clear_usage_replacements(&self) {
+        self.delivery.clear(None);
+    }
 }
 
-fn queue_enabled(record: &UsageRecord, statistics_enabled: bool) -> bool {
+pub(crate) fn queue_enabled(record: &UsageRecord, statistics_enabled: bool) -> bool {
     statistics_enabled
         || (!record.selection_id.trim().is_empty() && record.home_selection.is_some())
 }
@@ -137,7 +150,7 @@ pub(crate) fn queue_record(record: &UsageRecord) -> Value {
     }
     let metadata = &record.client_metadata;
     let mut payload = json!({
-        "timestamp": record.requested_at, "latency_ms": record.latency, "ttft_ms": record.ttft,
+        "timestamp": record.requested_at, "latency_ms": record.latency / 1_000_000, "ttft_ms": record.ttft / 1_000_000,
         "source": record.source, "auth_index": record.auth_index,
         "client_ip": metadata.client_ip, "resolved_client_ip": metadata.resolved_client_ip,
         "x_forwarded_for": metadata.x_forwarded_for, "user_agent": metadata.user_agent,
@@ -306,8 +319,6 @@ mod tests {
             let input = &case["record"];
             let mut wire = input.clone();
             wire["Generate"] = input["Generate"].as_bool().unwrap_or(true).into();
-            wire["Latency"] = (input["Latency"].as_i64().unwrap() / 1_000_000).into();
-            wire["TTFT"] = (input["TTFT"].as_i64().unwrap() / 1_000_000).into();
             if wire["ResponseHeaders"].is_null() {
                 wire["ResponseHeaders"] = json!({});
             }

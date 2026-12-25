@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use tokio_util::sync::CancellationToken;
 
 const MANAGEMENT: &str = "/v0/management";
 const RESOURCES: &str = "/v0/resource/plugins";
@@ -42,11 +43,36 @@ struct RegistrationResponse {
     resources: Option<Vec<Declaration>>,
 }
 #[derive(Default)]
-pub(super) struct ManagementRegistration {
+pub(crate) struct ManagementRegistration {
     routes: BTreeMap<String, BTreeSet<String>>,
     resources: BTreeMap<String, (String, String)>,
 }
 impl ManagementRegistration {
+    pub(crate) async fn register(
+        plugin: &Arc<PluginAdapter>,
+        cancellation: CancellationToken,
+    ) -> Option<Self> {
+        if !plugin.is_active() || plugin.registration.capabilities["management_api"] != true {
+            return Some(Self::default());
+        }
+        let registration = plugin
+            .invoke(
+                cancellation,
+                "management.register",
+                json!({
+                    "Plugin":plugin.registration.metadata,
+                    "BasePath":MANAGEMENT,
+                    "ResourceBasePath":format!("{RESOURCES}/{}",plugin.native.id()),
+                }),
+            )
+            .await;
+        if let Err(error) = &registration {
+            plugin.report_failure(error);
+        }
+        let registration = serde_json::from_value(registration.ok()?).ok()?;
+        Some(Self::new(plugin.native.id(), registration))
+    }
+
     fn new(id: &str, registration: RegistrationResponse) -> Self {
         let mut result = Self::default();
         for item in registration.routes.into_iter().flatten() {
@@ -142,51 +168,18 @@ fn resource_path(id: &str, path: &str) -> Option<String> {
 }
 
 impl PluginOperations {
-    pub(super) async fn management_registration(
-        &self,
-        plugin: &Arc<PluginAdapter>,
-    ) -> Arc<ManagementRegistration> {
-        let mut cache = self.native.lock().await;
-        let cached = cache.entry(plugin.native.instance_id()).or_default();
-        if let Some(registration) = &cached.management {
-            return registration.clone();
-        }
-        if !plugin.is_active() || plugin.registration.capabilities["management_api"] != true {
-            return Arc::new(ManagementRegistration::default());
-        }
-        let registration = invoke(
-            plugin,
-            "management.register",
-            json!({
-                "Plugin":plugin.registration.metadata,
-                "BasePath":MANAGEMENT,
-                "ResourceBasePath":format!("{RESOURCES}/{}",plugin.native.id()),
-            }),
-        )
-        .await;
-        let registration = registration
-            .ok()
-            .and_then(|value| serde_json::from_value(value).ok())
-            .map(|value| ManagementRegistration::new(plugin.native.id(), value))
-            .unwrap_or_default();
-        let registration = Arc::new(registration);
-        cached.management = Some(registration.clone());
-        registration
-    }
-
     async fn plugin_http(
         &self,
         request: Request<Body>,
         resource: bool,
     ) -> Result<Response<Body>, Request<Body>> {
-        if self.application.home.is_some() || self.application.current_home().is_some() {
-            return Err(request);
-        }
         let path = percent_decode(request.uri().path());
         if resource {
             if request.method() != Method::GET || !path.starts_with("/v0/resource/plugins/") {
                 return Err(request);
             }
+        } else if self.application.home.is_some() || self.application.current_home().is_some() {
+            return Err(request);
         } else if !path.starts_with("/v0/management/")
             || super::routes::is_builtin_route(&path, request.method().as_str())
             || request
@@ -202,25 +195,19 @@ impl PluginOperations {
                 .cmp(&a.priority)
                 .then_with(|| a.adapter.native.id().cmp(b.adapter.native.id()))
         });
-        {
-            self.native.lock().await.retain(|instance, _| {
-                plugins
-                    .iter()
-                    .any(|plugin| plugin.adapter.native.instance_id() == *instance)
-            });
-        }
         let mut selected = None;
         for plugin in plugins {
-            let registration = self.management_registration(&plugin.adapter).await;
+            let Some(registration) = &plugin.management else {
+                continue;
+            };
             let matches = if resource {
                 registration.resources.contains_key(&path)
             } else {
-                registration
-                    .routes
-                    .get(&path)
-                    .is_some_and(|methods| methods.iter().any(|method| {
-                        method.eq_ignore_ascii_case(request.method().as_str())
-                    }))
+                registration.routes.get(&path).is_some_and(|methods| {
+                    methods
+                        .iter()
+                        .any(|method| method.eq_ignore_ascii_case(request.method().as_str()))
+                })
             };
             if matches {
                 selected = Some(plugin.adapter);
@@ -262,25 +249,7 @@ impl PluginOperations {
         {
             return Ok(Response::new(Body::empty()));
         }
-        let mut headers: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (key, value) in &parts.headers {
-            let name = key
-                .as_str()
-                .split('-')
-                .map(|word| {
-                    let mut word = word.to_owned();
-                    if let Some(first) = word.get_mut(..1) {
-                        first.make_ascii_uppercase();
-                    }
-                    word
-                })
-                .collect::<Vec<_>>()
-                .join("-");
-            headers
-                .entry(name)
-                .or_default()
-                .push(String::from_utf8_lossy(value.as_bytes()).into_owned());
-        }
+        let headers = crate::logging::header_values(&parts.headers);
         let mut query: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for part in parts
             .uri
@@ -356,7 +325,7 @@ struct NativeResponse {
     #[serde(default, rename = "StatusCode", alias = "statuscode")]
     status: Option<u16>,
     #[serde(default, rename = "Headers", alias = "headers")]
-    headers: Option<BTreeMap<String, Vec<String>>>,
+    headers: Option<BTreeMap<String, Option<Vec<String>>>>,
     #[serde(default, rename = "Body", alias = "body")]
     body: Option<String>,
 }
@@ -366,6 +335,9 @@ fn native_response(value: Value, escape: bool) -> Option<Response<Body>> {
     let status = StatusCode::from_u16(status).ok()?;
     let mut headers = HeaderMap::new();
     for (name, values) in response.headers.into_iter().flatten() {
+        let Some(values) = values.filter(|values| !values.is_empty()) else {
+            continue;
+        };
         let name = HeaderName::from_bytes(name.as_bytes()).ok()?;
         for value in values {
             headers.append(

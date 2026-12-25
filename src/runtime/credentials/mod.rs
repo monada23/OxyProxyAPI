@@ -3,12 +3,16 @@ mod management;
 use super::{Result, RuntimeError, atomic_write, private_directory, secure_options};
 use crate::core::CredentialSnapshot;
 pub use journal::{FileJournal, RefreshJournal};
+pub(crate) use management::{
+    LIFECYCLE_ATTRIBUTES, apply_refresh_lifecycle, has_rejected_refresh_grant,
+    preserve_refresh_lifecycle, sanitize_renewal_error, terminal_renewal_code,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -74,6 +78,10 @@ fn populate(auth: &mut CredentialSnapshot, value: &Value, oauth: bool) -> Result
                 .map_err(|_| RuntimeError::Invalid("credential weight out of range".into()))?
         }
     };
+    if value.get("weight").is_some_and(|weight| !weight.is_null()) {
+        auth.attributes
+            .insert("weight".into(), auth.weight.to_string());
+    }
     auth.disabled = value["disabled"].as_bool().unwrap_or(false);
     auth.status = Arc::from(if auth.disabled { "disabled" } else { "active" });
     auth.prefix =
@@ -123,7 +131,10 @@ fn populate(auth: &mut CredentialSnapshot, value: &Value, oauth: bool) -> Result
         ("rebuild-mid-system-message", "rebuild_mid_system_message"),
         ("native-tool-search", "native_tool_search"),
     ] {
-        if let Some(value) = value.get(config_key) {
+        if let Some(value) = value
+            .get(config_key)
+            .or_else(|| value.get(config_key.replace('-', "_")))
+        {
             if !value.is_null() {
                 auth.attributes.insert(
                     attr.into(),
@@ -156,17 +167,23 @@ fn populate(auth: &mut CredentialSnapshot, value: &Value, oauth: bool) -> Result
                 .insert("excluded_models".into(), rules.join(","));
         }
     }
+    if let Some(aliases) = value.get("model_aliases").and_then(Value::as_array) {
+        auth.metadata
+            .insert("model_aliases".into(), Value::Array(aliases.clone()));
+    }
     if let Some(models) = value["models"].as_array() {
-        auth.models = models
-            .iter()
-            .filter_map(|model| {
-                model
-                    .as_str()
-                    .or_else(|| model["alias"].as_str().filter(|alias| !alias.is_empty()))
-                    .or_else(|| model["name"].as_str())
-            })
-            .map(Arc::from)
-            .collect();
+        if !oauth {
+            auth.models = models
+                .iter()
+                .filter_map(|model| {
+                    model
+                        .as_str()
+                        .or_else(|| model["alias"].as_str().filter(|alias| !alias.is_empty()))
+                        .or_else(|| model["name"].as_str())
+                })
+                .map(Arc::from)
+                .collect();
+        }
         auth.metadata
             .insert("models".into(), Value::Array(models.clone()));
     }
@@ -174,13 +191,127 @@ fn populate(auth: &mut CredentialSnapshot, value: &Value, oauth: bool) -> Result
         ("disable-cooling", "disable_cooling"),
         ("request-retry", "request_retry"),
         ("request-scoped-errors", "request_scoped_errors"),
-        ("connection-pool", "connection_pool"),
     ] {
-        if let Some(value) = value.get(key) {
+        if let Some(value) = value.get(key).or_else(|| value.get(key.replace('-', "_"))) {
             auth.metadata.insert(destination.into(), value.clone());
         }
     }
+    if !oauth {
+        auth.proxy_connection_pool = value
+            .get("connection-pool")
+            .filter(|pool| !pool.is_null())
+            .map(|pool| serde_json::from_value(pool.clone()))
+            .transpose()?;
+    }
     Ok(())
+}
+
+pub fn normalize_metadata(value: &mut Value) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    for key in [
+        "api-key",
+        "base-url",
+        "disable-cooling",
+        "excluded-models",
+        "fingerprint-profile",
+        "model-aliases",
+        "openapi-location",
+        "openapi-models",
+        "proxy-url",
+        "request-retry",
+        "request-scoped-errors",
+        "tool-prefix-disabled",
+    ] {
+        if let Some(value) = object.remove(key) {
+            object.entry(key.replace('-', "_")).or_insert(value);
+        }
+    }
+}
+
+/// CPA refresh grants, independent of whether a credential came from a file or plugin.
+pub fn refresh_eligible(auth: &CredentialSnapshot) -> bool {
+    let present = |key: &str| {
+        auth.metadata
+            .get(key)
+            .and_then(Value::as_str)
+            .or_else(|| auth.attributes.get(key).map(String::as_str))
+            .is_some_and(|value| !value.trim().is_empty())
+    };
+    present("refresh_token")
+        || present("refreshToken")
+        || (auth.provider.as_ref() == "codex"
+            && auth.metadata.get("siwc").is_some_and(|siwc| {
+                ["refresh_token", "client_id"].iter().all(|key| {
+                    siwc.get(*key)
+                        .and_then(Value::as_str)
+                        .is_some_and(|value| !value.trim().is_empty())
+                })
+            }))
+        || (auth.provider.as_ref() == "meta" && present("dca_token"))
+        || (auth.provider.as_ref() == "devin"
+            && (present("api_key") || present("session_token") || present("token")))
+}
+
+/// Secret-grant fence: management policy edits do not replace an OAuth grant.
+pub(crate) fn same_grant(left: &CredentialSnapshot, right: &CredentialSnapshot) -> bool {
+    let use_siwc = |auth: &CredentialSnapshot| match auth.metadata.get("use_siwc") {
+        Some(Value::Bool(value)) => Some(*value),
+        Some(Value::Number(value)) => value.as_f64().map(|value| value != 0.0),
+        Some(Value::String(value)) => match value.trim() {
+            "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
+            "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    };
+    left.id == right.id
+        && left.provider == right.provider
+        && left.file_name == right.file_name
+        && use_siwc(left) == use_siwc(right)
+        && [
+            &["access_token", "accessToken"][..],
+            &["refresh_token", "refreshToken"][..],
+            &["id_token", "idToken"][..],
+            &["api_key", "api-key"][..],
+            &["dca_token"][..],
+        ]
+        .iter()
+        .all(|keys| grant_token(left, keys) == grant_token(right, keys))
+        && (left.provider.as_ref() != "devin"
+            || grant_token(left, &["session_token", "token"])
+                == grant_token(right, &["session_token", "token"]))
+        && ["access_token", "refresh_token", "id_token", "client_id"]
+            .iter()
+            .all(|key| {
+                left.metadata
+                    .get("siwc")
+                    .and_then(|value| value.get(*key))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    == right
+                        .metadata
+                        .get("siwc")
+                        .and_then(|value| value.get(*key))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+            })
+}
+
+fn grant_token<'a>(auth: &'a CredentialSnapshot, keys: &[&str]) -> &'a str {
+    keys.iter()
+        .find_map(|key| {
+            auth.attributes
+                .get(*key)
+                .map(String::as_str)
+                .or_else(|| auth.metadata.get(*key).and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or("")
 }
 
 pub fn synthesize_file(
@@ -188,14 +319,43 @@ pub fn synthesize_file(
     path: &Path,
     bytes: &[u8],
 ) -> Result<Option<CredentialSnapshot>> {
-    let value: Value = serde_json::from_slice(bytes)?;
+    let mut value: Value = serde_json::from_slice(bytes)?;
+    normalize_metadata(&mut value);
+    let provider = scalar(&value, "type").to_lowercase();
+    if value.is_object()
+        && (provider.is_empty() || provider == "gemini" || provider == "gemini-cli")
+    {
+        return Ok(None);
+    }
+    synthesize_file_metadata(auth_dir, path, bytes, value, provider).map(Some)
+}
+
+pub(crate) fn synthesize_host_file(
+    auth_dir: &Path,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<CredentialSnapshot> {
+    let mut value: Value = serde_json::from_slice(bytes)?;
+    normalize_metadata(&mut value);
+    let provider = scalar(&value, "type").to_lowercase();
+    let provider = if provider.is_empty() {
+        "unknown".to_owned()
+    } else {
+        provider
+    };
+    synthesize_file_metadata(auth_dir, path, bytes, value, provider)
+}
+
+fn synthesize_file_metadata(
+    auth_dir: &Path,
+    path: &Path,
+    bytes: &[u8],
+    value: Value,
+    provider: String,
+) -> Result<CredentialSnapshot> {
     let object = value
         .as_object()
         .ok_or_else(|| RuntimeError::Invalid("credential must be an object".into()))?;
-    let provider = scalar(&value, "type").to_lowercase();
-    if provider.is_empty() || provider == "gemini" || provider == "gemini-cli" {
-        return Ok(None);
-    }
     let relative = path
         .strip_prefix(auth_dir)
         .unwrap_or(path)
@@ -229,6 +389,29 @@ pub fn synthesize_file(
     auth.attributes
         .insert("source_backend".into(), "file".into());
     populate(&mut auth, &value, true)?;
+    if provider == "devin" {
+        for name in [
+            "user_name",
+            "user_id",
+            "org_id",
+            "email",
+            "plan",
+            "session_token",
+            "api_key",
+            "auth_kind",
+        ] {
+            let content = scalar(&value, name);
+            if !content.trim().is_empty() {
+                auth.attributes.insert(name.into(), content);
+            }
+        }
+        if let Some(label) = value["label"]
+            .as_str()
+            .filter(|label| !label.trim().is_empty())
+        {
+            auth.label = Arc::from(label);
+        }
+    }
     auth.attributes.insert(
         "source_sha256".into(),
         format!("{:x}", Sha256::digest(bytes)),
@@ -237,15 +420,26 @@ pub fn synthesize_file(
         use base64::Engine;
         if let Some(token) = value["id_token"]
             .as_str()
-            .and_then(|token| token.split('.').nth(1))
+            .filter(|token| !token.trim().is_empty())
         {
-            let plan = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(token)
-                .ok()
+            let mut parts = token.split('.');
+            let _ = parts.next();
+            let payload = parts.next();
+            let valid_format = parts.next().is_some() && parts.next().is_none();
+            let plan = payload
+                .filter(|_| valid_format)
+                .and_then(|payload| {
+                    base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .decode(payload)
+                        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload))
+                        .ok()
+                })
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
                 .and_then(|claims| {
                     claims["https://api.openai.com/auth"]["chatgpt_plan_type"]
                         .as_str()
+                        .map(str::trim)
+                        .filter(|plan| !plan.is_empty())
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "free".into());
@@ -253,7 +447,7 @@ pub fn synthesize_file(
         }
     }
     auth.ensure_index();
-    Ok(Some(auth))
+    Ok(auth)
 }
 
 pub fn synthesize_relay(channel_id: &str) -> Option<CredentialSnapshot> {
@@ -394,6 +588,13 @@ pub fn synthesize_config(config: &Value) -> Result<Vec<CredentialSnapshot>> {
                                 pool.extend(
                                     overrides
                                         .iter()
+                                        .filter(|(key, value)| {
+                                            !value.is_null()
+                                                && !(key.as_str() == "idle-conn-timeout"
+                                                    && value
+                                                        .as_str()
+                                                        .is_some_and(|v| v.trim().is_empty()))
+                                        })
                                         .map(|(key, value)| (key.clone(), value.clone())),
                                 );
                             }
@@ -593,33 +794,92 @@ impl CodexRefreshPatch {
     }
 }
 
+pub type HostAuthSave = Arc<
+    dyn Fn(String, Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+        + Send
+        + Sync,
+>;
+
 pub struct Credentials {
-    directory: PathBuf,
+    directory: Arc<RwLock<PathBuf>>,
+    pub(crate) directory_gate: tokio::sync::RwLock<()>,
     files: Mutex<BTreeMap<PathBuf, Arc<CredentialSnapshot>>>,
     refresh_gates: Mutex<HashMap<Arc<str>, Arc<AsyncMutex<()>>>>,
     snapshots: watch::Sender<Arc<[Arc<CredentialSnapshot>]>>,
     authority: Option<Arc<super::backends::Authority>>,
+    host_save: RwLock<Option<HostAuthSave>>,
 }
 impl Credentials {
     pub fn open(directory: PathBuf) -> Result<Self> {
         private_directory(&directory)?;
         let (snapshots, _) = watch::channel(Arc::from([]));
         let store = Self {
-            directory,
+            directory: Arc::new(RwLock::new(directory)),
+            directory_gate: tokio::sync::RwLock::new(()),
             files: Mutex::new(BTreeMap::new()),
             refresh_gates: Mutex::new(HashMap::new()),
             snapshots,
             authority: None,
+            host_save: RwLock::new(None),
         };
         store.scan()?;
         Ok(store)
     }
     pub fn open_with_authority(authority: Arc<super::backends::Authority>) -> Result<Self> {
-        let mut store = Self::open(authority.auth_dir().to_path_buf())?;
+        let mut store = Self::open(authority.auth_dir())?;
+        store.directory = authority.auth_directory();
         store.authority = Some(authority);
         Ok(store)
     }
     pub async fn save_authoritative(&self, name: &str, value: &Value) -> Result<()> {
+        let _directory = self.directory_gate.read().await;
+        self.save_authoritative_locked(name, value).await
+    }
+    pub fn bind_host_save(&self, save: HostAuthSave) {
+        *self
+            .host_save
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = Some(save);
+    }
+    pub async fn save_host_auth(&self, name: &str, value: &Value) -> Result<()> {
+        let name = name.trim();
+        validate_file_name(name)?;
+        if name.contains('/')
+            || !name
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("json"))
+        {
+            return Err(RuntimeError::Invalid("invalid auth file name".into()));
+        }
+        if !value.is_object() {
+            return Err(RuntimeError::Invalid("credential must be an object".into()));
+        }
+        if let Some(weight) = value.get("weight") {
+            let weight = weight
+                .as_i64()
+                .or_else(|| {
+                    weight
+                        .as_str()
+                        .and_then(|weight| weight.trim().parse().ok())
+                })
+                .ok_or_else(|| RuntimeError::Invalid("invalid credential weight".into()))?;
+            if weight > i64::from(crate::scheduler::MAX_WEIGHT) {
+                return Err(RuntimeError::Invalid(
+                    "credential weight out of range".into(),
+                ));
+            }
+        }
+        let save = self
+            .host_save
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        if let Some(save) = save {
+            return save(name.to_owned(), value.clone()).await;
+        }
+        self.save_authoritative(name, value).await
+    }
+    pub(crate) async fn save_authoritative_locked(&self, name: &str, value: &Value) -> Result<()> {
         if let Some(authority) = &self.authority {
             authority.save_auth(name, value).await?;
             self.scan()?;
@@ -629,6 +889,10 @@ impl Credentials {
         }
     }
     pub async fn remove_authoritative(&self, name: &str) -> Result<()> {
+        let _directory = self.directory_gate.read().await;
+        self.remove_authoritative_locked(name).await
+    }
+    async fn remove_authoritative_locked(&self, name: &str) -> Result<()> {
         if let Some(authority) = &self.authority {
             authority.delete_auth(name).await?;
             self.scan()?;
@@ -637,8 +901,52 @@ impl Credentials {
             self.remove(name)
         }
     }
-    pub fn directory(&self) -> &Path {
-        &self.directory
+    pub fn directory(&self) -> PathBuf {
+        self.directory
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+    pub async fn rebind_directory(&self, directory: &str) -> Result<bool> {
+        if self.authority.as_ref().is_some_and(|authority| {
+            !matches!(authority.as_ref(), super::backends::Authority::Local(_))
+        }) {
+            return Ok(false);
+        }
+        let directory = if directory.is_empty() {
+            "~/.cli-proxy-api"
+        } else {
+            directory
+        };
+        let directory = if let Some(rest) = directory.strip_prefix('~') {
+            super::process::environment::home_directory()?
+                .join(rest.trim_start_matches(['/', '\\']).replace('\\', "/"))
+        } else {
+            PathBuf::from(directory)
+        };
+        if self.directory() == directory {
+            return Ok(false);
+        }
+        let _gate = self.directory_gate.write().await;
+        let mut current = self.directory.write().unwrap_or_else(|p| p.into_inner());
+        if *current == directory {
+            return Ok(false);
+        }
+        private_directory(&directory)?;
+        *current = directory;
+        Ok(true)
+    }
+    pub(crate) fn source_path(&self, original: &CredentialSnapshot) -> Result<PathBuf> {
+        validate_file_name(&original.file_name)?;
+        let path = self.directory().join(original.file_name.as_ref());
+        if original
+            .attributes
+            .get("path")
+            .is_some_and(|source| Path::new(source) != path)
+        {
+            return Err(RuntimeError::StaleCredential);
+        }
+        Ok(path)
     }
     pub fn subscribe(&self) -> watch::Receiver<Arc<[Arc<CredentialSnapshot>]>> {
         self.snapshots.subscribe()
@@ -647,11 +955,12 @@ impl Credentials {
         self.snapshots.borrow().clone()
     }
     pub fn scan(&self) -> Result<bool> {
-        let entries = match std::fs::read_dir(&self.directory) {
+        let directory = self.directory.read().unwrap_or_else(|p| p.into_inner());
+        let entries = match std::fs::read_dir(&*directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                private_directory(&self.directory)?;
-                return Ok(false);
+                private_directory(&directory)?;
+                std::fs::read_dir(&*directory)?
             }
             Err(error) => return Err(error.into()),
         };
@@ -675,7 +984,7 @@ impl Credentials {
             let Ok(bytes) = std::fs::read(&path) else {
                 continue;
             };
-            let Ok(auth) = synthesize_file(&self.directory, &path, &bytes) else {
+            let Ok(auth) = synthesize_file(&directory, &path, &bytes) else {
                 continue;
             };
             match auth {
@@ -687,6 +996,12 @@ impl Credentials {
                     }) {
                         continue;
                     }
+                    auth.updated_at = entry
+                        .metadata()
+                        .and_then(|info| info.modified())
+                        .ok()
+                        .map(Into::into);
+                    auth.created_at = previous.and_then(|old| old.created_at).or(auth.updated_at);
                     auth.generation = previous.map_or(1, |auth| auth.generation + 1);
                     auth.credential_version = auth.generation;
                     auth.registration_epoch = previous.map_or(1, |auth| auth.registration_epoch);
@@ -728,9 +1043,11 @@ impl Credentials {
         if !value.is_object() {
             return Err(RuntimeError::Invalid("credential must be an object".into()));
         }
-        let path = self.directory.join(name);
+        let directory = self.directory.read().unwrap_or_else(|p| p.into_inner());
+        let path = directory.join(name);
         let bytes = serde_json::to_vec(value)?;
         atomic_write(&path, &bytes)?;
+        drop(directory);
         self.scan()?;
         Ok(())
     }
@@ -741,17 +1058,20 @@ impl Credentials {
             ));
         }
         validate_file_name(name)?;
-        std::fs::remove_file(self.directory.join(name))?;
+        let directory = self.directory.read().unwrap_or_else(|p| p.into_inner());
+        std::fs::remove_file(directory.join(name))?;
+        drop(directory);
         self.scan()?;
         Ok(())
     }
     pub async fn apply_codex_patch(
         &self,
-        name: &str,
+        original: &CredentialSnapshot,
         patch: &CodexRefreshPatch,
     ) -> Result<Arc<CredentialSnapshot>> {
-        validate_file_name(name)?;
-        let path = self.directory.join(name);
+        let _directory = self.directory_gate.read().await;
+        let name = original.file_name.as_ref();
+        let path = self.source_path(original)?;
         let lock = secure_options()
             .create(true)
             .read(true)
@@ -769,7 +1089,7 @@ impl Credentials {
         }
         let merged = patch.apply(&disk);
         if merged != disk || self.authority.is_some() {
-            self.save_authoritative(name, &merged).await?;
+            self.save_authoritative_locked(name, &merged).await?;
         }
         self.scan()?;
         let result = self
@@ -797,7 +1117,16 @@ impl Credentials {
                 .as_object()
                 .ok_or_else(|| RuntimeError::Invalid("refresh result must be an object".into()))?
                 .clone();
-            Ok((updates, Vec::new()))
+            Ok((
+                updates,
+                Vec::new(),
+                Some(crate::core::CredentialRefreshOutcome {
+                    upstream: true,
+                    outer_renewed: true,
+                    siwc_renewed: true,
+                    ..Default::default()
+                }),
+            ))
         })
         .await
     }
@@ -825,12 +1154,22 @@ impl Credentials {
                 .filter(|key| !candidate.metadata.contains_key(*key))
                 .cloned()
                 .collect();
+            let outcome = candidate.refresh_outcome.clone().or_else(|| {
+                (candidate.metadata != before.metadata).then(|| {
+                    crate::core::CredentialRefreshOutcome {
+                        upstream: true,
+                        outer_renewed: true,
+                        siwc_renewed: true,
+                        ..Default::default()
+                    }
+                })
+            });
             let updates = candidate
                 .metadata
                 .into_iter()
                 .filter(|(key, value)| before.metadata.get(key) != Some(value))
                 .collect();
-            Ok((updates, removed))
+            Ok((updates, removed, outcome))
         })
         .await
     }
@@ -841,9 +1180,17 @@ impl Credentials {
     ) -> Result<Arc<CredentialSnapshot>>
     where
         F: FnOnce(Arc<CredentialSnapshot>) -> Fut,
-        Fut: Future<Output = Result<(serde_json::Map<String, Value>, Vec<String>)>>,
+        Fut: Future<
+            Output = Result<(
+                serde_json::Map<String, Value>,
+                Vec<String>,
+                Option<crate::core::CredentialRefreshOutcome>,
+            )>,
+        >,
     {
-        validate_file_name(&original.file_name)?;
+        let _directory = self.directory_gate.read().await;
+        let path = self.source_path(&original)?;
+        let directory = self.directory();
         let gate = self
             .refresh_gates
             .lock()
@@ -852,7 +1199,6 @@ impl Credentials {
             .or_default()
             .clone();
         let _guard = gate.lock().await;
-        let path = self.directory.join(original.file_name.as_ref());
         let lock_path = path.with_extension("json.lock");
         let lock = secure_options()
             .create(true)
@@ -866,40 +1212,56 @@ impl Credentials {
         .await??;
         let bytes = std::fs::read(&path)?;
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        if original.attributes.get("source_sha256") != Some(&digest) {
+        let disk =
+            synthesize_file(&directory, &path, &bytes)?.ok_or(RuntimeError::StaleCredential)?;
+        if original.attributes.get("source_sha256") != Some(&digest)
+            && !same_grant(&original, &disk)
+        {
             self.scan()?;
-            return self
+            let mut current = self
                 .files
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
                 .get(&path)
                 .cloned()
-                .ok_or(RuntimeError::StaleCredential);
+                .ok_or(RuntimeError::StaleCredential)?;
+            Arc::make_mut(&mut current).refresh_outcome = Some(Default::default());
+            return Ok(current);
         }
-        let (updates, removed) = refresh(original.clone()).await?;
+        let (updates, removed, outcome) = refresh(original.clone()).await?;
         let latest = std::fs::read(&path)?;
-        if Sha256::digest(&latest) != Sha256::digest(&bytes) {
+        let latest_auth =
+            synthesize_file(&directory, &path, &latest)?.ok_or(RuntimeError::StaleCredential)?;
+        if !same_grant(&original, &latest_auth) {
             return Err(RuntimeError::StaleCredential);
         }
         let mut merged: Value = serde_json::from_slice(&latest)?;
+        normalize_metadata(&mut merged);
         let target = merged
             .as_object_mut()
             .ok_or_else(|| RuntimeError::Invalid("credential must be an object".into()))?;
         for key in removed {
-            target.remove(&key);
+            if target.get(&key) == original.metadata.get(&key) {
+                target.remove(&key);
+            }
         }
         for (key, value) in updates {
-            target.insert(key, value);
+            if target.get(&key) == original.metadata.get(&key) {
+                target.insert(key, value);
+            }
         }
-        self.save_authoritative(&original.file_name, &merged)
+        self.save_authoritative_locked(&original.file_name, &merged)
             .await?;
         drop(lock);
         self.scan()?;
-        self.files
+        let mut current = self
+            .files
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .get(&path)
             .cloned()
-            .ok_or(RuntimeError::StaleCredential)
+            .ok_or(RuntimeError::StaleCredential)?;
+        Arc::make_mut(&mut current).refresh_outcome = outcome;
+        Ok(current)
     }
 }

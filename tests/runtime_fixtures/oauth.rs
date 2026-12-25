@@ -47,7 +47,7 @@ async fn oauth_pkce_profiles_expiry_and_cancel() {
 async fn codex_browser_exchange_pkce_and_unknown_fields() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
-    let payload=base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({"email":"fixture@example.invalid","https://api.openai.com/auth":{"chatgpt_account_id":"account","chatgpt_plan_type":"plus"}})).unwrap());
+    let payload=base64::engine::general_purpose::URL_SAFE.encode(serde_json::to_vec(&json!({"email":"fixture@example.invalid","https://api.openai.com/auth":{"chatgpt_account_id":"account","chatgpt_plan_type":" plus "}})).unwrap());
     let id_token = format!("e30.{payload}.signature");
     let seen = Arc::new(Mutex::new(None));
     let captured = seen.clone();
@@ -80,6 +80,83 @@ async fn codex_browser_exchange_pkce_and_unknown_fields() {
             .is_err()
     );
     assert!(seen.lock().unwrap().is_some());
+    stop.cancel();
+    server.await.unwrap();
+}
+#[tokio::test]
+async fn codex_device_exchange_persists_account_and_plan() {
+    use oxyproxy_api::runtime::{
+        credentials::Credentials, oauth::codex_device::CodexDeviceEndpoints,
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let payload = base64::engine::general_purpose::URL_SAFE.encode(serde_json::to_vec(&json!({"email":"device@example.invalid","https://api.openai.com/auth":{"chatgpt_account_id":"device-account","chatgpt_plan_type":" team "}})).unwrap());
+    let id_token = format!("e30.{payload}.signature");
+    let app = axum::Router::new()
+        .route("/usercode", axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+            assert!(body["client_id"].as_str().is_some_and(|id| !id.is_empty()));
+            axum::Json(json!({"device_auth_id":" device-id ","usercode":" DEVICE-CODE ","interval":" 7 "}))
+        }))
+        .route("/poll", axum::routing::post(|axum::Json(body): axum::Json<Value>| async move {
+            assert_eq!(body, json!({"device_auth_id":"device-id","user_code":"DEVICE-CODE"}));
+            axum::Json(json!({"authorization_code":" device-code ","code_verifier":" device-verifier ","code_challenge":" challenge "}))
+        }))
+        .route("/exchange", axum::routing::post(move |body: bytes::Bytes| {
+            let id_token = id_token.clone();
+            async move {
+                let form: BTreeMap<_, _> = url::form_urlencoded::parse(&body).into_owned().collect();
+                assert_eq!(form["grant_type"], "authorization_code");
+                assert_eq!(form["code"], "device-code");
+                assert_eq!(form["code_verifier"], "device-verifier");
+                assert_eq!(form["redirect_uri"], "https://auth.openai.com/deviceauth/callback");
+                axum::Json(json!({"access_token":"device-access","refresh_token":"device-refresh","id_token":id_token,"expires_in":3600}))
+            }
+        }));
+    let stop = CancellationToken::new();
+    let stopped = stop.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(stopped.cancelled_owned())
+            .await
+            .unwrap();
+    });
+    let manager = manager();
+    let device = manager
+        .start_codex_device(
+            Some(&CodexDeviceEndpoints {
+                user_code: format!("{base}/usercode"),
+                poll: format!("{base}/poll"),
+                exchange: format!("{base}/exchange"),
+            }),
+            ProxyConfig::Direct,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(device.user_code, "DEVICE-CODE");
+    assert_eq!(device.interval, 7);
+    let state = device.state.clone();
+    let token = manager
+        .poll_device(device, ProxyConfig::Direct)
+        .await
+        .unwrap();
+    assert_eq!(manager.status(&state).unwrap().status, "ok");
+    let root = tempfile::tempdir().unwrap();
+    let credentials = Credentials::open(root.path().to_owned()).unwrap();
+    let saved = credentials.save_login(token, None).await.unwrap();
+    let stored: Value =
+        serde_json::from_slice(&std::fs::read(root.path().join(saved.file_name.as_ref())).unwrap())
+            .unwrap();
+    assert_eq!(stored["email"], "device@example.invalid");
+    assert_eq!(stored["account_id"], "device-account");
+    assert_eq!(stored["plan_type"], "team");
+    assert_eq!(stored["access_token"], "device-access");
+    assert_eq!(stored["refresh_token"], "device-refresh");
+    assert!(
+        saved
+            .file_name
+            .ends_with("-device@example.invalid-team.json")
+    );
     stop.cancel();
     server.await.unwrap();
 }

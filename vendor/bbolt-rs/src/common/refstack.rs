@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use std::fmt::{Debug, Formatter};
 
 #[derive(Copy, Clone)]
@@ -11,7 +13,7 @@ impl<'a, T> RefStack<'a, T> {
     RefStack::Root(value)
   }
 
-  pub fn push(&self, value: T) -> RefStack<T> {
+  pub fn push(&self, value: T) -> RefStack<'_, T> {
     RefStack::Extend(self, value)
   }
 

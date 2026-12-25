@@ -3,18 +3,19 @@ use super::*;
 pub struct ManagementPlugin {
     pub adapter: Arc<PluginAdapter>,
     pub priority: i64,
+    pub(crate) management: Option<Arc<crate::http::legacy::plugin_http::ManagementRegistration>>,
 }
 
 impl Application {
     pub async fn management_plugins(&self) -> Vec<ManagementPlugin> {
-        self.publication
-            .lock()
-            .await
-            .loaded
+        self.management_plugin_snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|plugin| ManagementPlugin {
                 adapter: plugin.adapter.clone(),
-                priority: plugin.config["priority"].as_i64().unwrap_or(0),
+                priority: plugin.priority,
+                management: plugin.management.clone(),
             })
             .collect()
     }
@@ -28,8 +29,56 @@ impl Application {
             .any(|plugin| plugin.adapter.native.id() == id && !plugin.adapter.native.is_closed())
     }
 
+    pub async fn management_unload_plugin(&self, id: &str) -> bool {
+        let _gate = self.reload_gate.lock().await;
+        if self.home.is_some() || self.current_home().is_some() {
+            return false;
+        }
+        let config = {
+            let mut state = self.publication.lock().await;
+            let mut found = false;
+            for plugin in state.loaded.iter().chain(&state.retired) {
+                if plugin.adapter.native.id() == id {
+                    found = true;
+                    plugin.adapter.native.shutdown();
+                }
+            }
+            if !found {
+                return false;
+            }
+            if let Some(plugin) = state
+                .loaded
+                .iter()
+                .chain(state.retired.iter().filter(|plugin| plugin.needs_recovery))
+                .find(|plugin| plugin.adapter.native.id() == id)
+            {
+                let source = (plugin.path.clone(), plugin.library_digest);
+                state.detached_plugins.insert(id.to_owned(), source);
+            }
+            state
+                .loaded
+                .retain(|plugin| plugin.adapter.native.id() != id);
+            state
+                .retired
+                .retain(|plugin| plugin.adapter.native.id() != id);
+            *self
+                .management_plugin_snapshot
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = state.loaded.clone();
+            state.source_config.clone()
+        };
+        // Rebuild registrations from survivors, never rediscover the file before unlink.
+        if let Some(config) = config {
+            if let Err(error) = self.publish_runtime(config, None, false).await {
+                tracing::warn!(plugin = id, %error, "plugin detach publication failed");
+                return false;
+            }
+        }
+        true
+    }
+
     pub async fn management_save_plugin_config(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         value: Option<&Value>,
         merge: bool,
@@ -72,31 +121,7 @@ impl Application {
         self.management_commit_config(Some(&current.etag), &bytes)
             .await
             .map_err(invalid)?;
-        self.management_close_retired_plugin(id).await;
         Ok(())
-    }
-
-    pub async fn management_close_retired_plugin(&self, id: &str) {
-        let plugins: Vec<_> = self
-            .publication
-            .lock()
-            .await
-            .retired
-            .iter()
-            .filter(|plugin| plugin.adapter.native.id() == id)
-            .map(|plugin| plugin.adapter.clone())
-            .collect();
-        for plugin in plugins {
-            if !plugin.native.is_closed() {
-                let _ = plugin
-                    .invoke(self.stop.child_token(), "plugin.quiesce", json!({}))
-                    .await;
-                let _ = plugin
-                    .invoke(self.stop.child_token(), "plugin.shutdown", json!({}))
-                    .await;
-                plugin.native.shutdown();
-            }
-        }
     }
 
     pub fn management_plugin_host(&self) -> Value {

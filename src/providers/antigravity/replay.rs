@@ -4,8 +4,10 @@ use sha2::{Digest, Sha256};
 
 #[derive(Default)]
 pub(super) struct Replay {
+    pub(super) signatures: Arc<signature::SignatureCache>,
     owners: Mutex<HashMap<[u8; 32], (String, Instant)>>,
     pub index: super::replay_index::Index,
+    pending: Mutex<HashMap<[u8; 32], (Instant, Instant, Turn)>>,
 }
 pub(super) fn scope(credential: &CredentialSnapshot) -> String {
     format!(
@@ -15,6 +17,148 @@ pub(super) fn scope(credential: &CredentialSnapshot) -> String {
         meta(credential, "grant_scope"),
         meta(credential, "refresh_token")
     )
+}
+
+#[derive(Clone)]
+pub(super) struct Turn {
+    state: Arc<PreparedState>,
+    pub accumulator: super::replay_index::Accumulator,
+    tokens: Vec<[u8; 32]>,
+}
+
+fn pending_key(state: &PreparedState, context: &RequestContext, token: &str) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    let owner = if state.home_replay.is_some() {
+        super::replay_home::signature_scope(&state.credential)
+    } else {
+        scope(&state.credential)
+    };
+    for value in [
+        owner.as_str(),
+        context.caller_scope.as_ref(),
+        context.requested_model.as_ref(),
+        token.trim(),
+    ] {
+        hash.update(value.as_bytes());
+        hash.update([0]);
+    }
+    hash.finalize().into()
+}
+
+impl Replay {
+    pub(super) fn with_signatures(signatures: Arc<signature::SignatureCache>) -> Self {
+        Self {
+            signatures,
+            ..Default::default()
+        }
+    }
+    pub fn turn(&self, state: &Arc<PreparedState>, context: &RequestContext) -> Turn {
+        if let Some(token) = state
+            .canonical_body
+            .pointer("/request/continuationToken")
+            .or_else(|| state.canonical_body.pointer("/request/continuation_token"))
+            .or_else(|| state.canonical_body.get("continuationToken"))
+            .and_then(Value::as_str)
+            .filter(|token| !token.trim().is_empty())
+        {
+            let key = pending_key(state, context, token);
+            let now = Instant::now();
+            let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+            pending.retain(|_, (created, _, _)| {
+                now.saturating_duration_since(*created) < Duration::from_secs(1800)
+            });
+            if let Some((_, used, turn)) = pending.get_mut(&key) {
+                *used = now;
+                let mut turn = turn.clone();
+                if !turn.tokens.contains(&key) {
+                    turn.tokens.push(key);
+                }
+                return turn;
+            }
+        }
+        Turn {
+            state: state.clone(),
+            accumulator: Default::default(),
+            tokens: Vec::new(),
+        }
+    }
+
+    pub fn handoff(
+        &self,
+        state: &PreparedState,
+        context: &RequestContext,
+        token: &str,
+        turn: &mut Turn,
+    ) {
+        if turn.accumulator.overflow
+            || turn.state.local_replay.is_none() && turn.state.home_replay.is_none()
+        {
+            return;
+        }
+        let key = pending_key(state, context, token);
+        let now = Instant::now();
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        pending.retain(|_, (created, _, _)| {
+            now.saturating_duration_since(*created) < Duration::from_secs(1800)
+        });
+        if !pending.contains_key(&key) && pending.len() >= 256 {
+            if let Some(oldest) = pending
+                .iter()
+                .min_by_key(|(_, (_, used, _))| *used)
+                .map(|(key, _)| *key)
+            {
+                pending.remove(&oldest);
+            }
+        }
+        if !turn.tokens.contains(&key) {
+            if turn.tokens.len() == 256 {
+                turn.tokens.remove(0);
+            }
+            turn.tokens.push(key);
+        }
+        pending.insert(key, (now, now, turn.clone()));
+    }
+}
+
+impl AntigravityProvider {
+    pub(super) async fn publish_replay(
+        &self,
+        turn: &mut Turn,
+        context: &RequestContext,
+        cancel: &CancellationToken,
+    ) {
+        if turn.accumulator.overflow {
+            return;
+        }
+        let response = turn.accumulator.finish();
+        let committed = if let Some(snapshot) = &turn.state.local_replay {
+            self.replay.index.publish(
+                snapshot,
+                &turn.state.canonical_body,
+                Some(&response),
+                context,
+                Instant::now(),
+            )
+        } else if let (Some(snapshot), Some(home)) = (&turn.state.home_replay, self.home.as_deref())
+        {
+            snapshot
+                .publish(home, &turn.state.canonical_body, &response, context, cancel)
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if committed {
+            let mut pending = self
+                .replay
+                .pending
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            for token in &turn.tokens {
+                pending.remove(token);
+            }
+        }
+    }
 }
 impl Replay {
     async fn owns(
@@ -37,7 +181,7 @@ impl Replay {
                         &key,
                         Some(owner.as_bytes()),
                         owner.as_bytes(),
-                        signature::SIGNATURE_TTL,
+                        self.signatures.ttl(),
                         cancel,
                     )
                     .await
@@ -57,12 +201,54 @@ impl Replay {
         home: Option<&crate::home::HomeClient>,
         cancel: &CancellationToken,
         context: &RequestContext,
+    ) -> Result<Option<super::replay_index::Snapshot>, ExecutionError> {
+        self.scrub_with_mode(body, credential, model, home, cancel, context, false)
+            .await
+    }
+
+    pub async fn scrub_compaction(
+        &self,
+        body: &mut Value,
+        credential: &CredentialSnapshot,
+        model: &str,
+        home: Option<&crate::home::HomeClient>,
+        cancel: &CancellationToken,
+        context: &RequestContext,
     ) -> Result<(), ExecutionError> {
-        let owner = scope(credential);
-        if home.is_none() {
-            self.index
-                .restore(body, credential, context, model, Instant::now());
-        }
+        self.scrub_with_mode(body, credential, model, home, cancel, context, true)
+            .await
+            .map(|_| ())
+    }
+
+    async fn scrub_with_mode(
+        &self,
+        body: &mut Value,
+        credential: &CredentialSnapshot,
+        model: &str,
+        home: Option<&crate::home::HomeClient>,
+        cancel: &CancellationToken,
+        context: &RequestContext,
+        compaction: bool,
+    ) -> Result<Option<super::replay_index::Snapshot>, ExecutionError> {
+        let owner = if home.is_some() {
+            super::replay_home::signature_scope(credential)
+        } else {
+            scope(credential)
+        };
+        let snapshot = if home.is_none() {
+            if compaction {
+                self.index
+                    .restore_compaction(body, credential, context, model, Instant::now());
+                None
+            } else {
+                Some(
+                    self.index
+                        .restore(body, credential, context, model, Instant::now()),
+                )
+            }
+        } else {
+            None
+        };
         for turn in body["request"]["contents"]
             .as_array_mut()
             .into_iter()
@@ -107,25 +293,25 @@ impl Replay {
         }
         normalize_gemini_function_response_roles(body, model);
         repair_gemini_replay(body, model);
-        if home.is_none() {
-            self.index
-                .remember(body, None, credential, context, model, Instant::now());
-        }
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
-        Ok(())
+        Ok(snapshot)
     }
     pub async fn observe(
         &self,
         response: &Value,
         credential: &CredentialSnapshot,
-        model: &str,
+        _model: &str,
         home: Option<&crate::home::HomeClient>,
         cancel: &CancellationToken,
     ) {
         let root = response.get("response").unwrap_or(response);
-        let scope = scope(credential);
+        let scope = if home.is_some() {
+            super::replay_home::signature_scope(credential)
+        } else {
+            scope(credential)
+        };
         let owner = format!("{:x}", Sha256::digest(scope.as_bytes()));
         for candidate in root["candidates"].as_array().into_iter().flatten() {
             for part in candidate["content"]["parts"]
@@ -146,7 +332,7 @@ impl Replay {
                 if let Some(home) = home {
                     let key = format!("cpa:ag:sigown:v1:{:x}", Sha256::digest(raw.as_bytes()));
                     let options = crate::runtime::kv::SetOptions {
-                        px: signature::SIGNATURE_TTL,
+                        px: self.signatures.ttl(),
                         nx: true,
                         ..Default::default()
                     };
@@ -163,11 +349,11 @@ impl Replay {
                             owners.remove(&oldest);
                         }
                     }
-                    let entry = owners.entry(hash).or_insert_with(|| {
-                        (owner.clone(), Instant::now() + signature::SIGNATURE_TTL)
-                    });
+                    let entry = owners
+                        .entry(hash)
+                        .or_insert_with(|| (owner.clone(), Instant::now() + self.signatures.ttl()));
                     if entry.0 == owner {
-                        entry.1 = Instant::now() + signature::SIGNATURE_TTL;
+                        entry.1 = Instant::now() + self.signatures.ttl();
                     }
                 }
             }
@@ -430,6 +616,35 @@ fn repair_gemini_replay(body: &mut Value, model: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn ownership_publication_uses_configured_signature_ttl() {
+        let signatures = Arc::new(signature::SignatureCache::default());
+        let replay = Replay::with_signatures(signatures.clone());
+        let credential = CredentialSnapshot {
+            id: Arc::from("owner"),
+            ..Default::default()
+        };
+        let raw = "opaque-signature";
+        let response = json!({"candidates":[{"content":{"parts":[{"thoughtSignature":raw}]}}]});
+        let hash: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
+        for ttl in [Duration::from_secs(2), Duration::from_secs(30)] {
+            signatures.set_ttl(ttl);
+            let before = Instant::now();
+            replay
+                .observe(
+                    &response,
+                    &credential,
+                    "gemini",
+                    None,
+                    &CancellationToken::new(),
+                )
+                .await;
+            let after = Instant::now();
+            let until = replay.owners.lock().unwrap().get(&hash).unwrap().1;
+            assert!(until >= before + ttl && until <= after + ttl);
+        }
+    }
 
     #[test]
     fn unresolved_provenance_is_paired_without_changing_native_ids() {

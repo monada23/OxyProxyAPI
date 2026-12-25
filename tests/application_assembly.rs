@@ -50,6 +50,9 @@ fn context(model: &str) -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: Arc::from("assembly"),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -165,20 +168,46 @@ async fn compatible_execution_and_reload_publish_real_inventory() {
         app.config.read().unwrap().value["openai-compatibility"][0]["models"][0]["alias"],
         "public-two"
     );
-    // File-backed credentials use the same reload publisher and never erase config identities.
-    app.credentials.as_ref().unwrap().save_authoritative("local.json",&json!({"type":"openai-compatible-loopback","base_url":url,"access_token":"file-key","models":[{"name":"file-native","alias":"file-public"}]})).await.unwrap();
-    app.reload().await.unwrap();
-    assert!(
-        app.registry
-            .available(&ScopeSnapshot::default(), std::time::Instant::now())
-            .iter()
-            .any(|model| model.id.as_ref() == "file-public")
-    );
-    execute(&app, "file-public").await;
-    assert_eq!(requests.lock().unwrap()[2].1["model"], "file-native");
     app.shutdown().await.unwrap();
     cancel.cancel();
     server.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unchanged_retained_secret_reuses_runtime_and_observes_credentials() {
+    let directory = tempfile::tempdir().unwrap();
+    let auth_dir = directory.path().join("auth");
+    let path = directory.path().join("config.yaml");
+    let bytes =
+        b"port: 8317\nremote-management: {secret-key: reload-fixture}\ncopy: reload-fixture\n";
+    std::fs::write(&path, bytes).unwrap();
+    let app = Application::open(
+        Config::parse_yaml(bytes).unwrap(),
+        BackendConfig::Local {
+            auth_dir: auth_dir.clone(),
+            config_path: path.clone(),
+        },
+        ApplicationOptions {
+            watch_interval: Duration::from_secs(3600),
+            log_directory: Some(directory.path().join("logs")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let initial = app.config.read().unwrap().clone();
+    app.reload().await.unwrap();
+    assert_eq!(app.config.read().unwrap().as_ref(), initial.as_ref());
+    std::fs::write(auth_dir.join("fixture.json"), serde_json::to_vec(&json!({"type":"claude", "access_token":"fixture-token", "email":"fixture@example.test"})).unwrap()).unwrap();
+    app.reload().await.unwrap();
+    assert_eq!(app.config.read().unwrap().as_ref(), initial.as_ref());
+    assert!(
+        app.scheduler
+            .credentials()
+            .iter()
+            .any(|auth| auth.provider.as_ref() == "claude")
+    );
+    app.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -291,6 +320,7 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
     use oxyproxy_api::home::resp::Connection;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::mpsc;
+    use tower::ServiceExt;
 
     tokio::time::timeout(Duration::from_secs(30), async {
         let directory = tempfile::tempdir().unwrap();
@@ -326,6 +356,7 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
         let mut settings = HomeConfig::new(listener.local_addr().unwrap().to_string());
         settings.lifecycle_revision = 1;
         settings.cluster_discovery = false;
+        settings.operation_timeout = Duration::from_secs(30);
         let stop = CancellationToken::new();
         let peer_stop = stop.clone();
         let reconnect = CancellationToken::new();
@@ -334,6 +365,9 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
         let (release, mut releases) = mpsc::unbounded_channel::<Value>();
         let (subscribed, mut subscriptions) = mpsc::unbounded_channel();
         let generation = Arc::new(AtomicUsize::new(0));
+        let hold_ping = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hold_next_ping = hold_ping.clone();
+        let (ping_seen, mut blocked_pings) = mpsc::unbounded_channel();
         let peer = tokio::spawn(async move {
             let mut connections = tokio::task::JoinSet::new();
             loop {
@@ -348,6 +382,8 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
                 let subscribed = subscribed.clone();
                 let generation = generation.clone();
                 let base = base.clone();
+                let hold_ping = hold_next_ping.clone();
+                let ping_seen = ping_seen.clone();
                 connections.spawn(async move {
                     let mut connection = Connection::new(socket);
                     loop {
@@ -363,6 +399,11 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
                             .map(|arg| arg.bytes().unwrap().unwrap()).collect();
                         let body = match args[0].as_ref() {
                             b"PING" => {
+                                if hold_ping.swap(false, Ordering::AcqRel) {
+                                    ping_seen.send(()).unwrap();
+                                    let _ = connection.receive().await;
+                                    return;
+                                }
                                 connection.stream.write_all(b"+PONG\r\n").await.unwrap();
                                 continue;
                             }
@@ -379,7 +420,7 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
                                 }
                                 continue;
                             }
-                            b"GET" if args[1] == "config" => Bytes::from_static(b"port: 0\nhome:\n  enabled: true\n"),
+                            b"GET" if args[1] == "config" => Bytes::from_static(b"port: 0\nhome:\n  enabled: true\ncredential-concurrency: {cpa-cancel-bound: 50ms}\n"),
                             b"GET" if args[1] == "plugin-tasks" => {
                                 connection.stream.write_all(b"$-1\r\n").await.unwrap();
                                 continue;
@@ -449,6 +490,15 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
         let mut response = execution.await.unwrap().unwrap();
         assert_eq!(response.status, http::StatusCode::OK);
         assert!(response.body.frame().await.unwrap().is_ok());
+        hold_ping.store(true, Ordering::Release);
+        let blocked_dispatch = tokio::spawn({
+            let request = request.clone();
+            let app = app.clone();
+            async move {
+                app.coordinator.execute(request, context("public"), CancellationToken::new()).await
+            }
+        });
+        blocked_pings.recv().await.unwrap();
         reconnect.cancel();
         assert_eq!(subscriptions.recv().await.unwrap(), 1);
         while ready.borrow().as_ref().is_none_or(|client| Arc::ptr_eq(client, &first)) {
@@ -458,6 +508,7 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
         while app.coordinator.execution_authority(Some(&second)).is_err() {
             tokio::task::yield_now().await;
         }
+        assert!(blocked_dispatch.await.unwrap().is_err());
         sender.send(Ok(Bytes::from_static(b"data: {\"id\":\"home\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"retained\"}}]}\n\n"))).await.unwrap();
         assert!(response.body.frame().await.unwrap().is_ok());
         second.abort_ambiguous();
@@ -469,6 +520,16 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
         while app.coordinator.execution_authority(Some(&recovered)).is_err() {
             tokio::task::yield_now().await;
         }
+        let redis = Arc::new(oxyproxy_api::runtime::redis_output::RedisOutput::new(
+            app.config.clone(),
+            oxyproxy_api::http::legacy::ManagementAuth::new(
+                oxyproxy_api::http::legacy::ManagementAuthConfig::default(),
+            ),
+            oxyproxy_api::runtime::usage_output::UsageOutput::default(),
+        ));
+        let router = oxyproxy_api::runtime::http::router(app.clone(), redis, None, None).await.unwrap();
+        let health = router.oneshot(http::Request::builder().uri("/healthz").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(health.status(), http::StatusCode::OK);
         let settled = usages.recv().await.unwrap();
         assert_eq!(settled["auth_id"], "home-stream");
         assert_eq!(settled["selection_id"], "shutdown-selection");
@@ -519,4 +580,349 @@ async fn home_reconnect_retains_stream_and_shutdown_delivers_final_usage_and_rel
         upstream_stop.cancel();
         upstream.await.unwrap();
     }).await.expect("Home reconnect and final accounting complete within the drain bound");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn home_fatal_pending_bound_retains_admitted_usage_callback_and_queues_release_once() {
+    use oxyproxy_api::home::resp::Connection;
+    use std::{
+        os::fd::AsRawFd,
+        process::Command,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+    use tokio::{net::UnixStream, sync::mpsc};
+    use tower::ServiceExt;
+
+    async fn bulk(stream: &mut tokio::net::TcpStream, bytes: &[u8]) {
+        stream
+            .write_all(format!("${}\r\n", bytes.len()).as_bytes())
+            .await
+            .unwrap();
+        stream.write_all(bytes).await.unwrap();
+        stream.write_all(b"\r\n").await.unwrap();
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let (_, _, extension) = oxyproxy_api::runtime::plugin_store::current_platform();
+    let library = directory
+        .path()
+        .join(format!("admitted-v1.0.0.{extension}"));
+    let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args(if cfg!(target_os = "macos") {
+            &["-dynamiclib", "-fPIC"][..]
+        } else {
+            &["-shared", "-fPIC"][..]
+        })
+        .arg("tests/fixtures/compat/home_plugins/admitted_usage.c")
+        .arg("-o")
+        .arg(&library)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", upstream.local_addr().unwrap());
+    let stop = CancellationToken::new();
+    let upstream_stop = stop.clone();
+    let upstream = tokio::spawn(async move {
+        axum::serve(upstream, Router::new().route("/chat/completions", post(|| async {
+            axum::Json(json!({
+                "id":"admitted", "object":"chat.completion", "model":"public",
+                "choices":[{"index":0,"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}],
+                "usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}
+            }))
+        })))
+        .with_graceful_shutdown(upstream_stop.cancelled_owned()).await.unwrap();
+    });
+    let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let target_address = target.local_addr().unwrap();
+    let target_stop = stop.clone();
+    let target = tokio::spawn(async move {
+        let (socket, _) = tokio::select! {
+            _ = target_stop.cancelled() => return,
+            socket = target.accept() => socket.unwrap(),
+        };
+        let mut connection = Connection::new(socket);
+        let Frame::Array(Some(args)) = connection.receive().await.unwrap() else {
+            panic!("expected target PING")
+        };
+        assert_eq!(args[0].clone().bytes().unwrap().unwrap(), "PING");
+        connection.stream.write_all(b"+PONG\r\n").await.unwrap();
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut settings = HomeConfig::new(listener.local_addr().unwrap().to_string());
+    settings.lifecycle_revision = 1;
+    settings.heartbeat_timeout = Duration::from_secs(60);
+    settings.operation_timeout = Duration::from_secs(30);
+    let remote = serde_json::to_vec(&json!({
+        "port":0, "home":{"enabled":true},
+        "credential-concurrency":{"cpa-cancel-bound":"1s"},
+        "plugins":{"enabled":true,"dir":directory.path(),"configs":{"admitted":{"enabled":true,"store":{"version":"1.0.0"}}}}
+    })).unwrap();
+    let hold_ping = Arc::new(AtomicBool::new(false));
+    let block_ping = hold_ping.clone();
+    let (ping_seen, mut pings) = mpsc::unbounded_channel();
+    let (subscribed, mut subscriptions) = mpsc::unbounded_channel();
+    let (usage, mut usages) = mpsc::unbounded_channel::<Value>();
+    let (release, mut releases) = mpsc::unbounded_channel::<Value>();
+    let peer_stop = stop.clone();
+    let peer = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            let socket = tokio::select! {
+                _ = peer_stop.cancelled() => break,
+                socket = listener.accept() => socket.unwrap().0,
+            };
+            let stop = peer_stop.clone();
+            let remote = remote.clone();
+            let base = base.clone();
+            let block_ping = block_ping.clone();
+            let ping_seen = ping_seen.clone();
+            let subscribed = subscribed.clone();
+            let usage = usage.clone();
+            let release = release.clone();
+            connections.spawn(async move {
+                let mut connection = Connection::new(socket);
+                loop {
+                    let frame = tokio::select! {
+                        _ = stop.cancelled() => return,
+                        frame = connection.receive() => match frame { Ok(frame) => frame, Err(_) => return },
+                    };
+                    let Frame::Array(Some(args)) = frame else { panic!("expected Home command") };
+                    let args: Vec<_> = args.into_iter().map(|arg| arg.bytes().unwrap().unwrap()).collect();
+                    match (args[0].as_ref(), args.get(1).map(Bytes::as_ref)) {
+                        (b"PING", _) => {
+                            if block_ping.swap(false, Ordering::AcqRel) {
+                                ping_seen.send(()).unwrap();
+                                // Keep preflight pending through rebalance's drain, not an ambiguous RPOP.
+                                tokio::select! { _ = stop.cancelled() => {}, _ = connection.receive() => {} }
+                                return;
+                            }
+                            connection.stream.write_all(b"+PONG\r\n").await.unwrap();
+                        }
+                        (b"CLUSTER", Some(b"NODES")) => bulk(&mut connection.stream, b"[]").await,
+                        (b"CLUSTER", Some(b"BALANCE")) => bulk(&mut connection.stream, br#"{"ok":true}"#).await,
+                        (b"GET", Some(b"config")) => bulk(&mut connection.stream, &remote).await,
+                        (b"GET", Some(b"plugin-sync")) => bulk(&mut connection.stream, br#"{"schema_version":1,"expires_at":"2099-01-01T00:00:00Z","items":[]}"#).await,
+                        (b"GET", Some(b"plugin-tasks")) => connection.stream.write_all(b"$-1\r\n").await.unwrap(),
+                        (b"SUBSCRIBE", _) => {
+                            connection.stream.write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n").await.unwrap();
+                            subscribed.send(connection.stream).unwrap();
+                            return;
+                        }
+                        (b"RPOP", _) => bulk(&mut connection.stream, json!({
+                            "model":"public", "auth_index":"admitted-auth", "selection_id":"admitted-selection", "user_api_key":"home-principal",
+                            "concurrency":{"accounted":true,"credential_id":"admitted-auth","model":"public"},
+                            "auth":{"id":"admitted-auth","provider":"openai-compatibility","status":"active","attributes":{"base_url":base,"api_key":"upstream"}}
+                        }).to_string().as_bytes()).await,
+                        (b"LPUSH" | b"RPUSH", Some(queue)) => {
+                            if queue == b"usage" {
+                                usage.send(serde_json::from_slice(&args[2]).unwrap()).unwrap();
+                            } else if queue == b"concurrency-release" {
+                                release.send(serde_json::from_slice(&args[2]).unwrap()).unwrap();
+                            }
+                            connection.stream.write_all(b":1\r\n").await.unwrap();
+                        }
+                        _ => panic!("unexpected Home command {args:?}"),
+                    }
+                }
+            });
+        }
+        while let Some(result) = connections.join_next().await {
+            result.unwrap();
+        }
+    });
+    let node = Config::parse_yaml(
+        serde_json::to_vec(&json!({
+            "port":0,"auth-dir":directory.path().join("no-local-authority"),"home":{"enabled":true}
+        }))
+        .unwrap()
+        .as_slice(),
+    )
+    .unwrap();
+    let app = Application::open(
+        node,
+        BackendConfig::Home,
+        ApplicationOptions {
+            home: Some(settings),
+            local_model: true,
+            log_directory: Some(directory.path().join("logs")),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let mut subscription = subscriptions.recv().await.unwrap();
+    let mut ready = app.home.as_ref().unwrap().subscribe();
+    while ready.borrow().is_none() {
+        ready.changed().await.unwrap();
+    }
+    let client = ready.borrow_and_update().clone().unwrap();
+    while app.coordinator.execution_authority(Some(&client)).is_err() {
+        tokio::task::yield_now().await;
+    }
+    assert!(client.cluster.lock().unwrap().registered);
+    let native = app.plugins.read().unwrap()[0].native.clone();
+    let (gate, native_gate) = std::os::unix::net::UnixStream::pair().unwrap();
+    native
+        .call(
+            CancellationToken::new(),
+            "fixture.gate",
+            &native_gate.as_raw_fd().to_ne_bytes(),
+        )
+        .await
+        .unwrap();
+    drop(native_gate);
+    gate.set_nonblocking(true).unwrap();
+    let mut gate = UnixStream::from_std(gate).unwrap();
+    let probe = native
+        .call(CancellationToken::new(), "fixture.state", b"{}")
+        .await
+        .unwrap();
+    let state = unsafe {
+        std::mem::transmute::<usize, unsafe extern "C" fn(*mut u32)>(usize::from_ne_bytes(
+            probe.try_into().unwrap(),
+        ))
+    };
+    let redis = Arc::new(oxyproxy_api::runtime::redis_output::RedisOutput::new(
+        app.config.clone(),
+        oxyproxy_api::http::legacy::ManagementAuth::new(Default::default()),
+        oxyproxy_api::runtime::usage_output::UsageOutput::default(),
+    ));
+    let router = oxyproxy_api::runtime::http::router(app.clone(), redis, None, None)
+        .await
+        .unwrap();
+    let response = router
+        .clone()
+        .oneshot(
+            http::Request::builder()
+                .method(Method::POST)
+                .uri("/v1/chat/completions")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"model":"public","messages":[{"role":"user","content":"hello"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), http::StatusCode::OK);
+    let completed_body =
+        tokio::spawn(async move { to_bytes(response.into_body(), usize::MAX).await.unwrap() });
+    assert_eq!(gate.read_u8().await.unwrap(), b'E');
+    let final_usage = usages.recv().await.unwrap();
+    assert_eq!(final_usage["selection_id"], "admitted-selection");
+    assert_eq!(final_usage["auth_id"], "admitted-auth");
+    assert_eq!(final_usage["tokens"]["total_tokens"], 5);
+    assert!(app.home.as_ref().unwrap().releases.idle());
+
+    hold_ping.store(true, Ordering::Release);
+    let pending = tokio::spawn({
+        let router = router.clone();
+        async move {
+            router.oneshot(http::Request::builder().method(Method::POST)
+            .uri("/v1/chat/completions").header("content-type", "application/json")
+            .body(axum::body::Body::from(r#"{"model":"public","messages":[{"role":"user","content":"pending"}]}"#)).unwrap()).await.unwrap()
+        }
+    });
+    pings.recv().await.unwrap();
+    let instruction = serde_json::to_vec(&json!({
+        "id":"fatal-pending", "term":1,
+        "target":{"ip":target_address.ip().to_string(),"port":target_address.port()}
+    }))
+    .unwrap();
+    subscription
+        .write_all(b"*3\r\n$7\r\nmessage\r\n$9\r\nrebalance\r\n")
+        .await
+        .unwrap();
+    bulk(&mut subscription, &instruction).await;
+    while ready.borrow().is_some() {
+        ready.changed().await.unwrap();
+    }
+
+    // Only pause after loopback handshakes: advancing the drain must not expire transport I/O.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_millis(500)).await;
+    assert!(
+        !pending.is_finished(),
+        "pending preflight must survive the first half of the Home bound"
+    );
+    let mut counts = [0; 4];
+    unsafe {
+        state(counts.as_mut_ptr());
+    }
+    assert_eq!(counts, [1, 0, 0, 0]);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::resume();
+    assert_eq!(
+        pending.await.unwrap().status(),
+        http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert!(app.home.as_ref().unwrap().current().is_none());
+    let unavailable = router
+        .oneshot(
+            http::Request::builder()
+                .uri("/healthz")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unavailable.status(), http::StatusCode::SERVICE_UNAVAILABLE);
+
+    let shutdown = tokio::spawn({
+        let app = app.clone();
+        async move { app.shutdown().await }
+    });
+    app.tasks.cancel.cancelled().await;
+    assert!(
+        !shutdown.is_finished(),
+        "application must retain the admitted completion owner"
+    );
+    assert!(
+        !completed_body.is_finished(),
+        "HTTP EOF must retain completion ownership too"
+    );
+    unsafe {
+        state(counts.as_mut_ptr());
+    }
+    assert_eq!(counts, [1, 0, 0, 0]);
+    assert!(!native.is_closed());
+    assert!(
+        app.home.as_ref().unwrap().releases.idle(),
+        "no release before usage callback returns"
+    );
+    assert!(releases.try_recv().is_err());
+    gate.write_all(b"R").await.unwrap();
+    let failure = shutdown.await.unwrap().unwrap_err().to_string();
+    let body = completed_body.await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("done"));
+    assert!(failure.contains("timed out"), "{failure}");
+    unsafe {
+        state(counts.as_mut_ptr());
+    }
+    assert_eq!(counts, [1, 1, 0, 1]);
+    assert!(native.is_closed());
+    // Fatal source fencing prevents ACK; completion still queues its owned release exactly once.
+    assert!(!app.home.as_ref().unwrap().releases.idle());
+    assert!(releases.try_recv().is_err());
+    assert!(usages.try_recv().is_err());
+    assert_eq!(app.shutdown().await.unwrap_err().to_string(), failure);
+    native.shutdown();
+    unsafe {
+        state(counts.as_mut_ptr());
+    }
+    assert_eq!(counts, [1, 1, 0, 1]);
+
+    drop(subscription);
+    stop.cancel();
+    peer.await.unwrap();
+    target.await.unwrap();
+    upstream.await.unwrap();
 }

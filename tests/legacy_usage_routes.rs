@@ -23,8 +23,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tower::ServiceExt;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 
 async fn request(
     router: &Router,
@@ -82,17 +82,25 @@ fn assert_usage(entry: &Value) {
     let buckets = entry["recent_requests"].as_array().unwrap();
     assert_eq!(buckets.len(), 20);
     assert_eq!(
-        buckets.iter().map(|bucket| bucket["success"].as_i64().unwrap()).sum::<i64>(),
+        buckets
+            .iter()
+            .map(|bucket| bucket["success"].as_i64().unwrap())
+            .sum::<i64>(),
         0
     );
     assert_eq!(
-        buckets.iter().map(|bucket| bucket["failed"].as_i64().unwrap()).sum::<i64>(),
+        buckets
+            .iter()
+            .map(|bucket| bucket["failed"].as_i64().unwrap())
+            .sum::<i64>(),
         1
     );
     assert!(buckets.iter().all(|bucket| {
         bucket.as_object().is_some_and(|bucket| {
-            bucket.len() == 3 && bucket.contains_key("time")
-                && bucket.contains_key("success") && bucket.contains_key("failed")
+            bucket.len() == 3
+                && bucket.contains_key("time")
+                && bucket.contains_key("success")
+                && bucket.contains_key("failed")
         })
     }));
 }
@@ -106,21 +114,25 @@ async fn runtime_routes_expose_legacy_api_key_usage_and_reset_only_the_selected_
     let observed = seen.clone();
     let upstream = Router::new().route(
         "/v1/chat/completions",
-        post(move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
-            let observed = observed.clone();
-            async move {
-                observed.lock().unwrap().push((
-                    headers["authorization"].to_str().unwrap().to_owned(),
-                    body["model"].as_str().unwrap().to_owned(),
-                ));
-                http::Response::builder()
-                    .status(StatusCode::TOO_MANY_REQUESTS)
-                    .header("content-type", "application/json")
-                    .header("retry-after", "3600")
-                    .body(Body::from(r#"{"error":{"message":"quota exhausted","type":"rate_limit_error"}}"#))
-                    .unwrap()
-            }
-        }),
+        post(
+            move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+                let observed = observed.clone();
+                async move {
+                    observed.lock().unwrap().push((
+                        headers["authorization"].to_str().unwrap().to_owned(),
+                        body["model"].as_str().unwrap().to_owned(),
+                    ));
+                    http::Response::builder()
+                        .status(StatusCode::TOO_MANY_REQUESTS)
+                        .header("content-type", "application/json")
+                        .header("retry-after", "3600")
+                        .body(Body::from(
+                            r#"{"error":{"message":"quota exhausted","type":"rate_limit_error"}}"#,
+                        ))
+                        .unwrap()
+                }
+            },
+        ),
     );
     let stop = CancellationToken::new();
     let stopped = stop.clone();
@@ -175,14 +187,9 @@ async fn runtime_routes_expose_legacy_api_key_usage_and_reset_only_the_selected_
         ManagementAuth::new(Default::default()),
         UsageOutput::default(),
     ));
-    let router = router(
-        app.clone(),
-        redis,
-        None,
-        Some("management-secret".into()),
-    )
-    .await
-    .unwrap();
+    let router = router(app.clone(), redis, None, Some("management-secret".into()))
+        .await
+        .unwrap();
     let router = finish_router(router, app.config.clone(), false);
     let client = "127.0.0.1:33221".parse::<SocketAddr>().unwrap();
 
@@ -210,16 +217,27 @@ async fn runtime_routes_expose_legacy_api_key_usage_and_reset_only_the_selected_
         .scheduler
         .credentials()
         .into_iter()
-        .find(|auth| auth.attributes.get("api_key").is_some_and(|key| key == "upstream-a"))
+        .find(|auth| {
+            auth.attributes
+                .get("api_key")
+                .is_some_and(|key| key == "upstream-a")
+        })
         .unwrap();
     let auth_b = app
         .scheduler
         .credentials()
         .into_iter()
-        .find(|auth| auth.attributes.get("api_key").is_some_and(|key| key == "upstream-b"))
+        .find(|auth| {
+            auth.attributes
+                .get("api_key")
+                .is_some_and(|key| key == "upstream-b")
+        })
         .unwrap();
     assert_ne!(auth_a.id, auth_b.id);
-    assert_eq!(cooldown_ids(&app), BTreeSet::from([auth_a.id.to_string(), auth_b.id.to_string()]));
+    assert_eq!(
+        cooldown_ids(&app),
+        BTreeSet::from([auth_a.id.to_string(), auth_b.id.to_string()])
+    );
     assert_eq!(
         seen.lock().unwrap().as_slice(),
         [
@@ -258,7 +276,12 @@ async fn runtime_routes_expose_legacy_api_key_usage_and_reset_only_the_selected_
 
     for (method, path, body, ip) in [
         ("GET", "/v0/management/api-key-usage", "", "127.0.0.2:33221"),
-        ("POST", "/v0/management/reset-quota", "{}", "127.0.0.3:33221"),
+        (
+            "POST",
+            "/v0/management/reset-quota",
+            "{}",
+            "127.0.0.3:33221",
+        ),
         (
             "GET",
             "/v8/management/observability/usage/api-keys",
@@ -272,15 +295,7 @@ async fn runtime_routes_expose_legacy_api_key_usage_and_reset_only_the_selected_
             "127.0.0.5:33221",
         ),
     ] {
-        let denied = request(
-            &router,
-            method,
-            path,
-            None,
-            body,
-            ip.parse().unwrap(),
-        )
-        .await;
+        let denied = request(&router, method, path, None, body, ip.parse().unwrap()).await;
         assert_eq!(denied.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
     }
 

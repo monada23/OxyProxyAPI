@@ -1,5 +1,7 @@
+#![allow(dead_code)]
+
 use parking_lot::Mutex;
-use std::mem::{forget, ManuallyDrop};
+use std::mem::{ManuallyDrop, forget};
 use std::ops::{Deref, DerefMut};
 use std::pin::Pin;
 use std::sync::Arc;

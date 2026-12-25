@@ -31,26 +31,26 @@
 #[cfg(feature = "logging")]
 use crate::log::{debug, error, trace};
 use crate::{
-    dns_cache::{DnsCache, IpType},
+    Receiver, ResolvedService, ScopedService, TxtProperties,
+    dns_cache::{DnsCache, IpType, admissible_browse_record, admissible_record},
     dns_parser::{
-        escaped_label_wire_len, ip_address_rr_type, max_pkt_absolute, truncate_label_to_wire_len,
-        DnsAddress, DnsEntryExt, DnsIncoming, DnsNSec, DnsOutgoing, DnsPointer, DnsQuestion,
-        DnsRecordBox, DnsRecordExt, DnsSrv, DnsTxt, EscapedLabels, InterfaceId, RRType, ScopedIp,
-        CLASS_CACHE_FLUSH, CLASS_IN, FLAGS_AA, FLAGS_QR_QUERY, FLAGS_QR_RESPONSE, MAX_LABEL_BYTES,
-        MAX_PKT_ABSOLUTE_IPV6, MAX_PKT_DEFAULT,
+        CLASS_CACHE_FLUSH, CLASS_IN, DnsAddress, DnsEntryExt, DnsIncoming, DnsNSec, DnsOutgoing,
+        DnsPointer, DnsQuestion, DnsRecordBox, DnsRecordExt, DnsSrv, DnsTxt, EscapedLabels,
+        FLAGS_AA, FLAGS_QR_QUERY, FLAGS_QR_RESPONSE, InterfaceId, MAX_LABEL_BYTES,
+        MAX_PKT_ABSOLUTE_IPV6, MAX_PKT_DEFAULT, RRType, ScopedIp, escaped_label_wire_len,
+        ip_address_rr_type, max_pkt_absolute, truncate_label_to_wire_len,
     },
-    error::{e_fmt, Error, Result},
+    error::{Error, Result, e_fmt},
     service_info::{
-        is_unicast_link_local, valid_ip_on_intf, DnsRegistry, MyIntf, Probe, ServiceInfo,
-        ServiceStatus, MULTICAST_RATE_LIMIT_MILLIS,
+        DnsRegistry, MULTICAST_RATE_LIMIT_MILLIS, MyIntf, Probe, ServiceInfo, ServiceStatus,
+        is_unicast_link_local, valid_ip_on_intf,
     },
-    Receiver, ResolvedService, TxtProperties,
 };
-use flume::{bounded, Sender, TrySendError};
+use flume::{Sender, TrySendError, bounded};
 use if_addrs::{IfAddr, Interface};
-use mio::{event::Source, net::UdpSocket as MioUdpSocket, Interest, Poll, Registry, Token, Waker};
+use mio::{Interest, Poll, Registry, Token, Waker, event::Source, net::UdpSocket as MioUdpSocket};
+use socket_pktinfo::{PktInfo, PktInfoUdpSocket};
 use socket2::Domain;
-use socket_pktinfo::PktInfoUdpSocket;
 use std::{
     cmp::{self, Reverse},
     collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
@@ -789,6 +789,14 @@ impl ServiceDaemon {
         Ok(resp_r)
     }
 
+    /// Return current interface-isolated results, including original TXT bytes.
+    /// Expired and withdrawn records are excluded at snapshot time.
+    pub fn browse_snapshot(&self, ty_domain: &str) -> Result<Receiver<Vec<ScopedService>>> {
+        let (sender, receiver) = bounded(1);
+        self.send_cmd(Command::BrowseSnapshot(ty_domain.to_owned(), sender))?;
+        Ok(receiver)
+    }
+
     /// Change the max length allowed for a service name.
     ///
     /// As RFC 6763 defines a length max for a service name, a user should not call
@@ -1034,6 +1042,41 @@ fn is_off_link_unicast(dst: &IpAddr, src: &IpAddr, intf_addrs: &HashSet<IfAddr>)
         }
     }
     !intf_addrs.iter().any(|addr| valid_ip_on_intf(src, addr))
+}
+
+/// RFC 6762 §11 allows off-subnet multicast responses, but unicast must be on-link.
+fn valid_response_peer(intf: &MyIntf, src: SocketAddr, dst: IpAddr) -> bool {
+    let canonical = |ip| match ip {
+        IpAddr::V6(ip) => ip
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(ip)),
+        ip => ip,
+    };
+    let src_ip = canonical(src.ip());
+    let dst = canonical(dst);
+    if src.port() != MDNS_PORT
+        || src_ip.is_unspecified()
+        || src_ip.is_multicast()
+        || src_ip.is_loopback()
+        || src_ip.is_ipv4() != dst.is_ipv4()
+    {
+        return false;
+    }
+    if dst.is_multicast() {
+        return dst == IpAddr::V4(GROUP_ADDR_V4) || dst == IpAddr::V6(GROUP_ADDR_V6);
+    }
+    if !intf.addrs.iter().any(|addr| addr.ip() == dst) {
+        return false;
+    }
+    match src_ip {
+        IpAddr::V4(ip) if ip.is_link_local() => return true,
+        IpAddr::V6(ip) if is_unicast_link_local(&ip) => return true,
+        _ => {}
+    }
+    intf.addrs
+        .iter()
+        .any(|addr| valid_ip_on_intf(&src_ip, addr))
 }
 
 /// Creates a new UDP socket to bind to `port` with REUSEPORT option.
@@ -1306,6 +1349,7 @@ struct Zeroconf {
     /// When the run loop goes through a single iteration, it will
     /// set its timeout to the earliest timer in this list.
     timers: BinaryHeap<Reverse<Instant>>,
+    cache_timer: Option<Instant>,
 
     /// Outcome of setting up the IPv4 multicast socket.
     ipv4_socket_state: SocketState,
@@ -1648,6 +1692,7 @@ impl Zeroconf {
             max_packet_sizes: Vec::new(),
             if_selections,
             timers,
+            cache_timer: None,
             ipv4_socket_state,
             ipv6_socket_state,
             join_failures,
@@ -1719,7 +1764,11 @@ impl Zeroconf {
     }
 
     fn push_service(&mut self, ty_domain: &str, event: ServiceEvent) {
-        let Some(sender) = self.service_queriers.get(ty_domain).cloned() else {
+        let Some((ty_domain, sender)) = self
+            .service_queriers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(ty_domain))
+        else {
             return;
         };
         match sender.try_send(event) {
@@ -1729,10 +1778,12 @@ impl Zeroconf {
                     "subscription closed: event channel full for service type {}",
                     ty_domain
                 );
-                self.remove_service_subscription(ty_domain);
+                let ty_domain = ty_domain.clone();
+                self.remove_service_subscription(&ty_domain);
             }
             Err(TrySendError::Disconnected(_)) => {
-                self.remove_service_subscription(ty_domain);
+                let ty_domain = ty_domain.clone();
+                self.remove_service_subscription(&ty_domain);
             }
         }
     }
@@ -1950,28 +2001,7 @@ impl Zeroconf {
 
             // check and evict expired records in our cache
             let now = Instant::now();
-
-            // Notify service listeners about the expired records.
-            let expired_services = self.cache.evict_expired_services(now);
-            if !expired_services.is_empty() {
-                debug!(
-                    "run: send {} service removal to listeners",
-                    expired_services.len()
-                );
-                self.notify_service_removal(expired_services);
-            }
-
-            // Notify hostname listeners about the expired records.
-            let expired_addrs = self.cache.evict_expired_addr(now);
-            for (hostname, addrs) in expired_addrs {
-                self.push_hostname(
-                    &hostname,
-                    HostnameResolutionEvent::AddressesRemoved(hostname.clone(), addrs),
-                );
-                let instances = self.cache.get_instances_on_host(&hostname);
-                let instance_set: HashSet<String> = instances.into_iter().collect();
-                self.resolve_updated_instances(&instance_set);
-            }
+            self.evict_expired_cache(now);
 
             // Send out probing queries.
             self.probing_handler();
@@ -1981,6 +2011,7 @@ impl Zeroconf {
                 self.schedule_ip_check(now);
                 self.check_ip_changes();
             }
+            self.cache_timer = self.cache.next_timer(Instant::now());
         }
     }
 
@@ -2139,7 +2170,12 @@ impl Zeroconf {
     }
 
     fn peek_earliest_timer(&self) -> Option<Instant> {
-        self.timers.peek().map(|Reverse(v)| *v)
+        self.timers
+            .peek()
+            .map(|Reverse(v)| *v)
+            .into_iter()
+            .chain(self.cache_timer)
+            .min()
     }
 
     fn _pop_earliest_timer(&mut self) -> Option<Instant> {
@@ -2986,13 +3022,17 @@ impl Zeroconf {
         if let Some(sock) = self.ipv4_sock.as_ref() {
             match send_dns_outgoing_tracked(&out, intf, &sock.pktinfo, self.port, None, None) {
                 Ok((_, sent)) => report.merge(sent),
-                Err(InternalError::IntfAddrInvalid(addr)) => { invalid_intf_addrs.insert(addr); }
+                Err(InternalError::IntfAddrInvalid(addr)) => {
+                    invalid_intf_addrs.insert(addr);
+                }
             }
         }
         if let Some(sock) = self.ipv6_sock.as_ref() {
             match send_dns_outgoing_tracked(&out, intf, &sock.pktinfo, self.port, None, None) {
                 Ok((_, sent)) => report.merge(sent),
-                Err(InternalError::IntfAddrInvalid(addr)) => { invalid_intf_addrs.insert(addr); }
+                Err(InternalError::IntfAddrInvalid(addr)) => {
+                    invalid_intf_addrs.insert(addr);
+                }
             }
         }
         if !invalid_intf_addrs.is_empty() {
@@ -3005,34 +3045,50 @@ impl Zeroconf {
 
     /// Sends out a list of `questions` (i.e. DNS questions) via multicast.
     fn send_query_vec(&self, questions: &[(&str, RRType)]) {
-        let mut out = DnsOutgoing::new(FLAGS_QR_QUERY);
+        self.send_query_vec_on_link(questions, None);
+    }
+
+    fn query_packets<'a>(
+        &'a self,
+        questions: &'a [(&'a str, RRType)],
+        index: Option<u32>,
+    ) -> impl Iterator<Item = (&'a MyIntf, DnsOutgoing)> + 'a {
         let now = Instant::now();
+        self.my_intfs
+            .values()
+            .filter(move |intf| index.map_or(true, |index| index == intf.index))
+            .map(move |intf| {
+                let mut out = DnsOutgoing::new(FLAGS_QR_QUERY);
+                for (name, qtype) in questions {
+                    out.add_question(name, *qtype);
+                    for record in self.cache.get_known_answers(name, *qtype, now, intf.index) {
+                        let mut record = record.record.clone();
+                        record.get_record_mut().update_ttl(now);
+                        out.add_answer_box(record);
+                    }
+                }
+                (intf, out)
+            })
+    }
 
-        for (name, qtype) in questions {
-            out.add_question(name, *qtype);
-
-            for record in self.cache.get_known_answers(name, *qtype, now) {
-                /* RFC 6762 section 7.1 known-answer suppression. */
-                trace!("add known answer: {:?}", record.record);
-                let mut new_record = record.record.clone();
-                new_record.get_record_mut().update_ttl(now);
-                out.add_answer_box(new_record);
-            }
-        }
-
+    fn send_query_vec_on_link(&self, questions: &[(&str, RRType)], index: Option<u32>) {
         let mut invalid_intf_addrs = HashSet::new();
         let mut report = QuerySendReport::default();
-        for intf in self.my_intfs.values() {
+        for (intf, out) in self.query_packets(questions, index) {
             if let Some(sock) = self.ipv4_sock.as_ref() {
                 match send_dns_outgoing_tracked(&out, intf, &sock.pktinfo, self.port, None, None) {
                     Ok((_, sent)) => report.merge(sent),
-                    Err(InternalError::IntfAddrInvalid(addr)) => { invalid_intf_addrs.insert(addr); }
+                    Err(InternalError::IntfAddrInvalid(addr)) => {
+                        invalid_intf_addrs.insert(addr);
+                    }
                 }
             }
             if let Some(sock) = self.ipv6_sock.as_ref() {
                 match send_dns_outgoing_tracked(&out, intf, &sock.pktinfo, self.port, None, None) {
                     Ok((_, sent)) => report.merge(sent),
-                    Err(InternalError::IntfAddrInvalid(addr)) => { invalid_intf_addrs.insert(addr); }
+                    Err(InternalError::IntfAddrInvalid(addr)) => {
+                        invalid_intf_addrs.insert(addr);
+                    }
                 }
             }
         }
@@ -3044,7 +3100,6 @@ impl Zeroconf {
             report_browse_send_error(&self.service_queriers, questions[0].0, report);
         }
     }
-
 
     /// Reads one UDP datagram from the socket of `intf`.
     ///
@@ -3097,6 +3152,16 @@ impl Zeroconf {
             return true; // We still read something.
         }
 
+        buf.truncate(sz); // reduce potential processing errors
+        self.handle_packet(buf, pktinfo, is_ipv4);
+        true
+    }
+
+    /// Dispatch a received datagram while its interface and destination are available.
+    fn handle_packet(&mut self, buf: Vec<u8>, pktinfo: PktInfo, is_ipv4: bool) {
+        if pktinfo.if_index == 0 || pktinfo.if_index > u64::from(u32::MAX) {
+            return;
+        }
         // Find the interface that received the packet.
         let pkt_if_index = pktinfo.if_index as u32;
         let Some(my_intf) = self.my_intfs.get(&pkt_if_index) else {
@@ -3104,14 +3169,13 @@ impl Zeroconf {
                 "handle_read: no interface found for pktinfo if_index: {}",
                 pktinfo.if_index
             );
-            return true; // We still return true to indicate that we read something.
+            return;
         };
 
         // Drop packets for an IP version that has been disabled on this interface.
         // This is needed because some times the socket layer may still receive packets
         // for an IP version even after we left the multicast group for that IP version.
         // We want to drop such packets to avoid unnecessary processing.
-        let is_ipv4 = event_key == IPV4_SOCK_EVENT_KEY;
         if (is_ipv4 && my_intf.next_ifaddr_v4().is_none())
             || (!is_ipv4 && my_intf.next_ifaddr_v6().is_none())
         {
@@ -3120,13 +3184,12 @@ impl Zeroconf {
                 if is_ipv4 { "IPv4" } else { "IPv6" },
                 my_intf.name
             );
-            return true;
+            return;
         }
 
-        buf.truncate(sz); // reduce potential processing errors
-
+        let sz = buf.len();
         match DnsIncoming::new(buf, my_intf.into()) {
-            Ok(msg) => {
+            Ok(mut msg) => {
                 debug!(
                     "handle_read: {} bytes from {} on if_index {}: {} ({} questions {} answers {} authorities {} additionals)",
                     sz,
@@ -3141,6 +3204,17 @@ impl Zeroconf {
                 if msg.is_query() {
                     self.handle_query(msg, pkt_if_index, pktinfo.addr_src, pktinfo.addr_dst);
                 } else if msg.is_response() {
+                    if !msg.is_valid_mdns_response()
+                        || !valid_response_peer(my_intf, pktinfo.addr_src, pktinfo.addr_dst)
+                    {
+                        debug!(
+                            "handle_read: ignoring response from {} to {} on intf {}",
+                            pktinfo.addr_src, pktinfo.addr_dst, my_intf.name
+                        );
+                        return;
+                    }
+                    // Discovery ingests only response answers and additionals.
+                    msg.authorities_mut().clear();
                     self.handle_response(msg, pkt_if_index);
                 } else {
                     debug!("Invalid message: not query and not response");
@@ -3148,45 +3222,23 @@ impl Zeroconf {
             }
             Err(e) => debug!("Invalid incoming DNS message: {}", e),
         }
-
-        true
     }
 
-    /// Returns true, if sent query. Returns false if SRV already exists.
+    /// Query dependencies still missing on any receiving link.
     fn query_unresolved(&mut self, instance: &str) -> bool {
         if !valid_instance_name(instance) {
             trace!("instance name {} not valid", instance);
             return false;
         }
 
-        if let Some(records) = self.cache.get_srv(instance) {
-            for record in records {
-                if let Some(srv) = record.record.any().downcast_ref::<DnsSrv>() {
-                    if self.cache.get_addr(srv.host()).is_none() {
-                        debug!(
-                            "query_unresolved: SRV record found for instance: {}, host: {}, sending address query",
-                            instance,
-                            srv.host()
-                        );
-                        self.send_query_vec(&[(srv.host(), RRType::A), (srv.host(), RRType::AAAA)]);
-                        return true;
-                    }
-                }
-            }
-        } else {
-            debug!(
-                "query_unresolved: SRV record not found for instance: {}, sending SRV+TXT query",
-                instance
-            );
-            // Query SRV and TXT explicitly rather than RRType::ANY. RFC 6762 §6.5 makes
-            // ANY legal, but SRV+TXT is what Bonjour's DNSServiceResolve and Avahi send,
-            // so it is the path every responder is actually exercised on; it also lets
-            // known-answer suppression apply (`get_known_answers` has no ANY case).
-            self.send_query_vec(&[(instance, RRType::SRV), (instance, RRType::TXT)]);
-            return true;
+        let queries = self.cache.missing_service_queries(instance, Instant::now());
+        if queries.is_empty() {
+            return false;
         }
-
-        false
+        for (index, name, kind) in queries {
+            self.send_query_vec_on_link(&[(name, kind)], Some(index));
+        }
+        true
     }
 
     /// Re-issues follow-up queries (SRV / address) for every instance of
@@ -3207,9 +3259,7 @@ impl Zeroconf {
         }
 
         for instance in instances {
-            if !self.resolved.contains(&instance) {
-                self.query_unresolved(&instance);
-            }
+            self.query_unresolved(&instance);
         }
     }
 
@@ -3331,9 +3381,7 @@ impl Zeroconf {
         if let Some(subtype) = self.cache.get_subtype(fullname) {
             trace!(
                 "ty_domain: {} found subtype {} for instance: {}",
-                ty_domain,
-                subtype,
-                fullname
+                ty_domain, subtype, fullname
             );
             if resolved_service.sub_ty_domain.is_none() {
                 resolved_service.sub_ty_domain = Some(subtype.to_string());
@@ -3439,10 +3487,44 @@ impl Zeroconf {
         }
     }
 
+    fn evict_expired_cache(&mut self, now: Instant) {
+        let expired_services = self.cache.evict_expired_services(now);
+        if !expired_services.is_empty() {
+            debug!(
+                "send {} service removal to listeners",
+                expired_services.len()
+            );
+            self.notify_service_removal(expired_services);
+        }
+        let expired_addrs = self.cache.evict_expired_addr(now);
+        for (hostname, addrs) in expired_addrs {
+            self.push_hostname(
+                &hostname,
+                HostnameResolutionEvent::AddressesRemoved(hostname.clone(), addrs),
+            );
+            let instances = self.cache.get_instances_on_host(&hostname);
+            let instance_set: HashSet<String> = instances.into_iter().collect();
+            self.resolve_updated_instances(&instance_set);
+        }
+    }
+
     /// Deal with incoming response packets.  All answers
     /// are held in the cache, and listeners are notified.
     fn handle_response(&mut self, mut msg: DnsIncoming, if_index: u32) {
         let now = Instant::now();
+        // Conflict ownership is independent of the service types being browsed.
+        self.conflict_handler(&msg, if_index);
+        let admissible = |record: &DnsRecordBox| {
+            if self.service_queriers.is_empty() {
+                admissible_record(record.as_ref())
+            } else {
+                self.service_queriers
+                    .keys()
+                    .any(|browse| admissible_browse_record(record.as_ref(), browse))
+            }
+        };
+        msg.answers_mut().retain(&admissible);
+        msg.additionals_mut().retain(&admissible);
 
         // remove records that are expired.
         let mut removed_ptrs = Vec::new();
@@ -3452,7 +3534,7 @@ impl Zeroconf {
             }
 
             debug!("record is expired, removing it from cache.");
-            if self.cache.remove(record) {
+            if self.cache.remove(record, if_index) {
                 // for PTR records, send event to listeners
                 if let Some(dns_ptr) = record.any().downcast_ref::<DnsPointer>() {
                     removed_ptrs
@@ -3468,9 +3550,6 @@ impl Zeroconf {
             self.push_service(&name, ServiceEvent::ServiceRemoved(name.clone(), alias));
         }
 
-        // check possible conflicts and handle them.
-        self.conflict_handler(&msg, if_index);
-
         // check if the message is for us.
         let mut is_for_us = true; // assume it is for us.
 
@@ -3479,7 +3558,11 @@ impl Zeroconf {
         // If there are no PTR records at all, assume this message is for us.
         for answer in msg.answers() {
             if answer.get_type() == RRType::PTR {
-                if self.service_queriers.contains_key(answer.get_name()) {
+                if self
+                    .service_queriers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case(answer.get_name()))
+                {
                     is_for_us = true;
                     break; // OK to break: at least one PTR for us.
                 } else {
@@ -3514,20 +3597,16 @@ impl Zeroconf {
         // each record immediately as the answers are likely related to each
         // other.
         let mut changes = Vec::new();
-        let mut timers = Vec::new();
         let mut found = Vec::new();
+        self.evict_expired_cache(now);
         let Some(my_intf) = self.my_intfs.get(&if_index) else {
             return;
         };
-        for record in msg.all_records() {
-            match self
-                .cache
-                .add_or_update(my_intf, record, &mut timers, is_for_us)
-            {
+        let records: Vec<_> = msg.all_records().collect();
+        self.cache.prepare_response(&records, if_index, now);
+        for record in records {
+            match self.cache.add_or_update(my_intf, record, is_for_us) {
                 Some((dns_record, true)) => {
-                    timers.push(dns_record.record.get_record().get_expire_time());
-                    timers.push(dns_record.record.get_record().get_refresh_time());
-
                     let ty = dns_record.record.get_type();
                     let name = dns_record.record.get_name();
 
@@ -3537,10 +3616,6 @@ impl Zeroconf {
 
                     // Only process PTR that does not expire soon (i.e. TTL > 1).
                     if ty == RRType::PTR && dns_record.record.get_record().get_ttl() > 1 {
-                        if self.service_queriers.contains_key(name) {
-                            timers.push(dns_record.record.get_record().get_refresh_time());
-                        }
-
                         // send ServiceFound
                         if let Some(dns_ptr) = dns_record.record.any().downcast_ref::<DnsPointer>()
                         {
@@ -3564,10 +3639,6 @@ impl Zeroconf {
                         });
                     }
                 }
-                Some((dns_record, false)) => {
-                    timers.push(dns_record.record.get_record().get_expire_time());
-                    timers.push(dns_record.record.get_record().get_refresh_time());
-                }
                 _ => {}
             }
         }
@@ -3575,10 +3646,7 @@ impl Zeroconf {
             self.push_service(&ty_domain, event);
         }
 
-        // Add timers for the new records.
-        for t in timers {
-            self.add_timer(t);
-        }
+        self.cache_timer = self.cache.next_timer(now);
 
         // Go through remaining changes to see if any hostname resolutions were found or updated.
         for change in changes
@@ -3599,7 +3667,7 @@ impl Zeroconf {
         for update in changes {
             match update.ty {
                 RRType::PTR | RRType::SRV | RRType::TXT => {
-                    updated_instances.insert(update.name);
+                    updated_instances.insert(update.name.to_ascii_lowercase());
                 }
                 RRType::A | RRType::AAAA => {
                     let instances = self.cache.get_instances_on_host(&update.name);
@@ -3829,7 +3897,11 @@ impl Zeroconf {
         let now = Instant::now();
 
         for (ty_domain, records) in self.cache.all_ptr().iter() {
-            if !self.service_queriers.contains_key(ty_domain) {
+            if !self
+                .service_queriers
+                .keys()
+                .any(|query| query.eq_ignore_ascii_case(ty_domain))
+            {
                 // No need to resolve if not in our queries.
                 continue;
             }
@@ -3840,7 +3912,7 @@ impl Zeroconf {
                 };
 
                 let instance = dns_ptr.alias();
-                if !updated_instances.contains(instance) {
+                if !updated_instances.contains(&instance.to_ascii_lowercase()) {
                     continue;
                 }
 
@@ -4239,7 +4311,9 @@ impl Zeroconf {
                     );
                     self.push_service(&ty_domain, event);
                     if self.service_queriers.contains_key(&ty_domain) {
-                        debug!("notify_service_removal: sent ServiceRemoved to listener of {ty_domain}: {instance_name}");
+                        debug!(
+                            "notify_service_removal: sent ServiceRemoved to listener of {ty_domain}: {instance_name}"
+                        );
                     }
                 }
             }
@@ -4295,6 +4369,13 @@ impl Zeroconf {
             Command::Resolve(instance, try_count) => self.exec_command_resolve(instance, try_count),
 
             Command::GetMetrics(resp_s) => self.exec_command_get_metrics(resp_s),
+
+            Command::BrowseSnapshot(ty_domain, sender) => {
+                let services = self.cache.browse_snapshot(&ty_domain, Instant::now());
+                if let Err(error) = sender.send(services) {
+                    debug!("Failed to send browse snapshot: {}", error);
+                }
+            }
 
             Command::GetStatus(resp_s) => {
                 match resp_s.send(DaemonStatus::Running(self.running_state())) {
@@ -4631,7 +4712,7 @@ impl Zeroconf {
         };
 
         debug!("UnregisterResend from {:?}", if_addr);
-        multicast_on_intf(
+        let _ = multicast_on_intf(
             &packet[..],
             &intf.name,
             intf.index,
@@ -5091,6 +5172,9 @@ enum Command {
     /// Browsing for a service type (ty_domain, next_time_delay_in_seconds, channel::sender)
     Browse(String, u32, bool, Sender<ServiceEvent>),
 
+    /// Read the currently valid service records on each receiving interface.
+    BrowseSnapshot(String, Sender<Vec<ScopedService>>),
+
     /// Resolve a hostname to IP addresses.
     ResolveHostname(String, u32, Sender<HostnameResolutionEvent>, Option<u64>), // (hostname, next_time_delay_in_seconds, sender, timeout_in_milliseconds)
 
@@ -5145,6 +5229,7 @@ impl fmt::Display for Command {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Browse(_, _, _, _) => write!(f, "Command Browse"),
+            Self::BrowseSnapshot(_, _) => write!(f, "Command BrowseSnapshot"),
             Self::ResolveHostname(_, _, _, _) => write!(f, "Command ResolveHostname"),
             Self::Exit(_) => write!(f, "Command Exit"),
             Self::GetStatus(_) => write!(f, "Command GetStatus"),
@@ -5457,7 +5542,14 @@ fn send_dns_outgoing_tracked(
 
     let mut report = QuerySendReport::default();
     let packets = send_dns_outgoing_impl(
-        out, if_name, my_intf.index, if_addr, sock, config, unicast_dest, &mut report,
+        out,
+        if_name,
+        my_intf.index,
+        if_addr,
+        sock,
+        config,
+        unicast_dest,
+        &mut report,
     )?;
     Ok((packets, report))
 }
@@ -5541,11 +5633,19 @@ fn send_dns_outgoing_impl(
     for packet in packet_list.iter() {
         match unicast_dest {
             Some(dest) => unicast_on_intf(packet, if_name, dest, sock),
-            None => match multicast_on_intf(packet, if_name, if_index, if_addr, sock, config.port) {
-                Ok(true) => { report.attempts += 1; report.successes += 1; }
-                Ok(false) => {}
-                Err(e) => { report.attempts += 1; report.last_error = Some(Arc::new(e)); }
-            },
+            None => {
+                match multicast_on_intf(packet, if_name, if_index, if_addr, sock, config.port) {
+                    Ok(true) => {
+                        report.attempts += 1;
+                        report.successes += 1;
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        report.attempts += 1;
+                        report.last_error = Some(Arc::new(e));
+                    }
+                }
+            }
         }
     }
     Ok(packet_list)
@@ -5564,15 +5664,11 @@ fn unicast_on_intf(packet: &[u8], if_name: &str, dest: SocketAddr, socket: &PktI
     match socket.send_to(packet, &sock_addr) {
         Ok(sz) => trace!(
             "sent unicast {} bytes on interface {} to {}",
-            sz,
-            if_name,
-            dest
+            sz, if_name, dest
         ),
         Err(e) => trace!(
             "Failed to send unicast to {} via {:?}: {}",
-            dest,
-            if_name,
-            e
+            dest, if_name, e
         ),
     }
 }
@@ -5601,13 +5697,23 @@ fn multicast_on_intf(
     let sock_addr = addr.into();
     match socket.send_to(packet, &sock_addr) {
         Ok(sz) => {
-            trace!("sent out {} bytes on interface {} (idx {}) addr {}", sz, if_name, if_index, if_addr.ip());
+            trace!(
+                "sent out {} bytes on interface {} (idx {}) addr {}",
+                sz,
+                if_name,
+                if_index,
+                if_addr.ip()
+            );
             Ok(true)
         }
         Err(e) => {
             trace!("Failed to send to {} via {:?}: {}", addr, if_name, e);
             let local_addr = socket.local_addr().ok().and_then(|addr| addr.as_socket());
-            Err(QuerySendError { error: e, local_addr, remote_addr: addr })
+            Err(QuerySendError {
+                error: e,
+                local_addr,
+                remote_addr: addr,
+            })
         }
     }
 }
@@ -5820,7 +5926,7 @@ fn name_change(original: &str) -> String {
             // Only process if the closing parenthesis is the last character
             if absolute_end_pos == first_part.len() - 1 {
                 let num_start = paren_pos + 2; // Skip " ("
-                                               // Try to parse the number between parentheses
+                // Try to parse the number between parentheses
                 if let Ok(parsed) = first_part[num_start..absolute_end_pos].parse::<u32>() {
                     base_name = &first_part[..paren_pos];
                     number = parsed + 1;
@@ -6024,32 +6130,40 @@ fn resolve_addr_to_index(if_kind: IfKind, interfaces: &[Interface]) -> IfKind {
 }
 
 #[cfg(test)]
+#[path = "peer_admission_tests.rs"]
+mod peer_admission_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
-        answer_hostname_question, check_domain_suffix, check_instance_label_length,
-        check_service_name_length, hostname_change, ip_address_rr_type, is_off_link_unicast,
-        is_own_address, my_ip_interfaces, name_change, new_multicast_socket,
-        resolve_max_packet_size, send_dns_outgoing_impl, valid_instance_name, valid_ip_on_intf,
-        DaemonEvent, HostnameResolutionEvent, IfKind, MaxPacketSizeSelection, MyIntf, SendConfig,
-        ServiceDaemon, ServiceEvent, ServiceInfo, GROUP_ADDR_V4, GROUP_ADDR_V6,
-        INITIAL_QUERY_DELAY_MAX_MILLIS, INITIAL_QUERY_DELAY_MIN_MILLIS, MAX_PKT_ABSOLUTE_IPV6,
-        MAX_PKT_DEFAULT, MDNS_PORT, MIN_MAX_PACKET_SIZE, RESOLVE_MAX_TRY,
-        SHARED_RESPONSE_DELAY_MAX_MILLIS, SHARED_RESPONSE_DELAY_MIN_MILLIS,
+        DaemonEvent, GROUP_ADDR_V4, GROUP_ADDR_V6, HostnameResolutionEvent,
+        INITIAL_QUERY_DELAY_MAX_MILLIS, INITIAL_QUERY_DELAY_MIN_MILLIS, IfKind,
+        MAX_PKT_ABSOLUTE_IPV6, MAX_PKT_DEFAULT, MDNS_PORT, MIN_MAX_PACKET_SIZE,
+        MaxPacketSizeSelection, MyIntf, QuerySendError, QuerySendReport, RESOLVE_MAX_TRY,
+        SHARED_RESPONSE_DELAY_MAX_MILLIS, SHARED_RESPONSE_DELAY_MIN_MILLIS, SendConfig,
+        ServiceDaemon, ServiceEvent, ServiceInfo, answer_hostname_question, check_domain_suffix,
+        check_instance_label_length, check_service_name_length, hostname_change,
+        ip_address_rr_type, is_off_link_unicast, is_own_address, my_ip_interfaces, name_change,
+        new_multicast_socket, report_browse_send_error, resolve_max_packet_size,
+        send_dns_outgoing_impl, valid_instance_name, valid_ip_on_intf,
     };
     use crate::{
         dns_parser::{
-            escaped_label_wire_len, DnsAddress, DnsEntryExt, DnsIncoming, DnsOutgoing, DnsPointer,
-            DnsRecordBox, DnsRecordExt, DnsSrv, DnsTxt, InterfaceId, RRType, ScopedIp,
-            CLASS_CACHE_FLUSH, CLASS_IN, FLAGS_AA, FLAGS_QR_QUERY, FLAGS_QR_RESPONSE,
-            LEGACY_UNICAST_MAX_TTL,
+            CLASS_CACHE_FLUSH, CLASS_IN, DnsAddress, DnsEntryExt, DnsIncoming, DnsOutgoing,
+            DnsPointer, DnsRecordBox, DnsRecordExt, DnsSrv, DnsTxt, FLAGS_AA, FLAGS_QR_QUERY,
+            FLAGS_QR_RESPONSE, InterfaceId, LEGACY_UNICAST_MAX_TTL, RRType, ScopedIp,
+            escaped_label_wire_len,
         },
         service_daemon::{add_answer_of_service, check_hostname},
         service_info::{DnsRegistry, Probe, ServiceStatus},
     };
+    use flume::bounded;
     use if_addrs::{IfAddr, Ifv4Addr, Ifv6Addr, Interface};
     use std::{
         collections::{HashMap, HashSet},
+        io,
         net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket},
+        sync::Arc,
         thread,
         time::{Duration, Instant, SystemTime},
     };
@@ -6188,9 +6302,11 @@ mod tests {
         for handle in handles {
             let statuses = handle.join().expect("status thread");
             assert_eq!(statuses.len(), 20);
-            assert!(statuses
-                .iter()
-                .all(|s| matches!(s, super::DaemonStatus::Running(_))));
+            assert!(
+                statuses
+                    .iter()
+                    .all(|s| matches!(s, super::DaemonStatus::Running(_)))
+            );
         }
 
         let shutdown = daemon.shutdown().unwrap();
@@ -6550,7 +6666,7 @@ mod tests {
 
     #[test]
     fn test_slept_duration() {
-        use super::{slept_duration, SLEEP_DETECTION_THRESHOLD};
+        use super::{SLEEP_DETECTION_THRESHOLD, slept_duration};
         let secs = Duration::from_secs;
 
         // Both clocks moved together: no sleep.
@@ -6778,20 +6894,28 @@ mod tests {
     fn test_set_max_packet_size_range() {
         let daemon = ServiceDaemon::new().unwrap();
 
-        assert!(daemon
-            .set_max_packet_size(IfKind::All, MIN_MAX_PACKET_SIZE - 1)
-            .is_err());
-        assert!(daemon
-            .set_max_packet_size(IfKind::All, MAX_PKT_ABSOLUTE_IPV6 + 1)
-            .is_err());
+        assert!(
+            daemon
+                .set_max_packet_size(IfKind::All, MIN_MAX_PACKET_SIZE - 1)
+                .is_err()
+        );
+        assert!(
+            daemon
+                .set_max_packet_size(IfKind::All, MAX_PKT_ABSOLUTE_IPV6 + 1)
+                .is_err()
+        );
 
         // Both ends of the range are accepted.
-        assert!(daemon
-            .set_max_packet_size(IfKind::All, MIN_MAX_PACKET_SIZE)
-            .is_ok());
-        assert!(daemon
-            .set_max_packet_size(IfKind::All, MAX_PKT_ABSOLUTE_IPV6)
-            .is_ok());
+        assert!(
+            daemon
+                .set_max_packet_size(IfKind::All, MIN_MAX_PACKET_SIZE)
+                .is_ok()
+        );
+        assert!(
+            daemon
+                .set_max_packet_size(IfKind::All, MAX_PKT_ABSOLUTE_IPV6)
+                .is_ok()
+        );
 
         daemon.shutdown().unwrap();
     }
@@ -7779,6 +7903,7 @@ mod tests {
                     is_ipv4: intf.addr.ip().is_ipv4(),
                 },
                 None,
+                &mut QuerySendReport::default(),
             )
             .unwrap();
         }
@@ -8573,10 +8698,12 @@ mod tests {
         daemon.conflict_handler(&response("rename545.local.", peer), index);
         assert_eq!(current_hostname(&daemon), "rename545-2.local.");
         let registry = &daemon.dns_registry_map[&index];
-        assert!(registry
-            .probing
-            .get("rename545.local.")
-            .map_or(true, |probe| probe.records.is_empty()));
+        assert!(
+            registry
+                .probing
+                .get("rename545.local.")
+                .map_or(true, |probe| probe.records.is_empty())
+        );
         assert!(registry.is_address_probing("rename545-2.local.", &addr_1));
         assert!(registry.is_address_probing("rename545-2.local.", &addr_2));
 
@@ -8585,10 +8712,12 @@ mod tests {
             daemon.my_services[&fullname].get_status(index),
             ServiceStatus::Probing
         );
-        assert!(registry.probing["rename545-2.local."]
-            .waiting_services
-            .iter()
-            .any(|s| s.to_lowercase() == fullname));
+        assert!(
+            registry.probing["rename545-2.local."]
+                .waiting_services
+                .iter()
+                .any(|s| s.to_lowercase() == fullname)
+        );
 
         // Force the state of the issue, where the service stayed announced
         // during the rename, to check the next steps on their own.
@@ -9502,14 +9631,18 @@ mod tests {
                 let reply =
                     query_negative_answer_test_daemon(&mut daemon, index, "negative.local.", &[ty])
                         .unwrap();
-                assert!(reply
-                    .answers()
-                    .iter()
-                    .any(|record| record.get_type() == present));
-                assert!(reply
-                    .answers()
-                    .iter()
-                    .all(|record| record.get_type() != RRType::NSEC));
+                assert!(
+                    reply
+                        .answers()
+                        .iter()
+                        .any(|record| record.get_type() == present)
+                );
+                assert!(
+                    reply
+                        .answers()
+                        .iter()
+                        .all(|record| record.get_type() != RRType::NSEC)
+                );
             }
             let mixed = query_negative_answer_test_daemon(
                 &mut daemon,
@@ -9518,33 +9651,31 @@ mod tests {
                 &[RRType::HTTPS, RRType::AAAA, RRType::A],
             )
             .unwrap();
-            assert!(mixed
-                .answers()
-                .iter()
-                .any(|record| record.get_type() == present));
-            assert!(mixed
-                .answers()
-                .iter()
-                .any(|record| record.get_type() == RRType::NSEC));
-            assert!(query_negative_answer_test_daemon(
-                &mut daemon,
-                index,
-                "unowned.local.",
-                &[absent]
-            )
-            .is_none());
+            assert!(
+                mixed
+                    .answers()
+                    .iter()
+                    .any(|record| record.get_type() == present)
+            );
+            assert!(
+                mixed
+                    .answers()
+                    .iter()
+                    .any(|record| record.get_type() == RRType::NSEC)
+            );
+            assert!(
+                query_negative_answer_test_daemon(&mut daemon, index, "unowned.local.", &[absent])
+                    .is_none()
+            );
             daemon
                 .my_services
                 .get_mut(&fullname)
                 .unwrap()
                 .set_status(index, crate::service_info::ServiceStatus::Probing);
-            assert!(query_negative_answer_test_daemon(
-                &mut daemon,
-                index,
-                "negative.local.",
-                &[absent]
-            )
-            .is_none());
+            assert!(
+                query_negative_answer_test_daemon(&mut daemon, index, "negative.local.", &[absent])
+                    .is_none()
+            );
         }
     }
 
@@ -9568,10 +9699,12 @@ mod tests {
                 query_negative_answer_test_daemon(&mut daemon, index, "negative.local.", &[ty])
                     .unwrap();
             assert!(reply.answers().iter().any(|record| record.get_type() == ty));
-            assert!(reply
-                .answers()
-                .iter()
-                .all(|record| record.get_type() != RRType::NSEC));
+            assert!(
+                reply
+                    .answers()
+                    .iter()
+                    .all(|record| record.get_type() != RRType::NSEC)
+            );
         }
         let reply = query_negative_answer_test_daemon(
             &mut daemon,
@@ -9723,11 +9856,12 @@ mod tests {
             .insert(ty.to_string(), new_sender.clone());
         let retrans_before = zc.retransmissions.len();
         zc.exec_command_browse(true, ty.to_string(), 1, false, old_sender.clone());
-        assert!(zc
-            .service_queriers
-            .get(ty)
-            .unwrap()
-            .same_channel(&new_sender));
+        assert!(
+            zc.service_queriers
+                .get(ty)
+                .unwrap()
+                .same_channel(&new_sender)
+        );
         assert_eq!(new_receiver.len(), 0);
         assert_eq!(zc.retransmissions.len(), retrans_before);
         drop(old_sender);
@@ -10017,22 +10151,24 @@ mod tests {
         let (sender_a, receiver_a) = flume::bounded(10);
         let probe_a = sender_a.clone();
         zc.exec_command_resolve_hostname(false, hostname.to_string(), 1, sender_a, None);
-        assert!(zc
-            .hostname_resolvers
-            .get(hostname)
-            .unwrap()
-            .0
-            .same_channel(&probe_a));
+        assert!(
+            zc.hostname_resolvers
+                .get(hostname)
+                .unwrap()
+                .0
+                .same_channel(&probe_a)
+        );
 
         let (sender_b, receiver_b) = flume::bounded(10);
         let probe_b = sender_b.clone();
         zc.exec_command_resolve_hostname(false, hostname.to_string(), 1, sender_b, None);
-        assert!(zc
-            .hostname_resolvers
-            .get(hostname)
-            .unwrap()
-            .0
-            .same_channel(&probe_b));
+        assert!(
+            zc.hostname_resolvers
+                .get(hostname)
+                .unwrap()
+                .0
+                .same_channel(&probe_b)
+        );
         assert!(!zc.retransmissions.iter().any(|r| matches!(
             &r.command,
             super::Command::ResolveHostname(h, _, s, _) if h == hostname && s.same_channel(&probe_a)
@@ -10045,12 +10181,13 @@ mod tests {
         ));
 
         zc.exec_command_resolve_hostname(true, hostname.to_string(), 1, probe_b.clone(), None);
-        assert!(zc
-            .hostname_resolvers
-            .get(hostname)
-            .unwrap()
-            .0
-            .same_channel(&probe_b));
+        assert!(
+            zc.hostname_resolvers
+                .get(hostname)
+                .unwrap()
+                .0
+                .same_channel(&probe_b)
+        );
         assert!(matches!(
             receiver_b.try_recv(),
             Ok(HostnameResolutionEvent::SearchStarted(_))
@@ -10075,7 +10212,10 @@ mod tests {
                 last_error: Some(failure.clone()),
             },
         );
-        assert!(matches!(receiver.try_recv(), Ok(ServiceEvent::QueryError(_))));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ServiceEvent::QueryError(_))
+        ));
 
         let mut recovered = QuerySendReport {
             attempts: 1,

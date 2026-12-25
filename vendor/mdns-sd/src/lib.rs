@@ -203,13 +203,13 @@ pub use dns_parser::{InterfaceId, RRType, ScopedIp, ScopedIpV4, ScopedIpV6, MAX_
 pub use error::{Error, Result};
 pub use service_daemon::{
     DaemonEvent, DaemonStatus, DnsNameChange, EnabledIntf, HostnameResolutionEvent, IfKind,
-    IfPredicate, Membership, Metrics, QuerySendError, RunningState, ServiceDaemon, ServiceEvent, SocketState,
-    UnregisterStatus, IP_CHECK_INTERVAL_IN_SECS_DEFAULT, MDNS_PORT, SERVICE_NAME_LEN_MAX_DEFAULT,
-    VERIFY_TIMEOUT_DEFAULT,
+    IfPredicate, Membership, Metrics, QuerySendError, RunningState, ServiceDaemon, ServiceEvent,
+    SocketState, UnregisterStatus, IP_CHECK_INTERVAL_IN_SECS_DEFAULT, MDNS_PORT,
+    SERVICE_NAME_LEN_MAX_DEFAULT, VERIFY_TIMEOUT_DEFAULT,
 };
 pub use service_info::{
-    instance_name_unescaped, AsIpAddrs, IntoTxtProperties, ResolvedService, ServiceInfo,
-    TxtProperties, TxtProperty,
+    instance_name_unescaped, AsIpAddrs, IntoTxtProperties, ResolvedService, ScopedService,
+    ServiceInfo, TxtProperties, TxtProperty,
 };
 
 /// A handler to receive messages from [ServiceDaemon]. Re-export from `flume` crate.

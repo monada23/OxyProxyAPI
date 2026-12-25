@@ -1,9 +1,9 @@
 use serde::{
+    Deserializer,
     de::{DeserializeSeed, MapAccess, Visitor},
     ser::{SerializeMap, Serializer},
-    Deserializer,
 };
-use serde_json::{value::RawValue, Value};
+use serde_json::{Value, value::RawValue};
 use std::{collections::HashSet, fmt};
 
 // Match antigravity_agent_envelope.go:227–238,262–336 at Go SHA 1c0d1cd5fea1cb2aeda5a06358bf74ae9277a3cd.
@@ -27,57 +27,58 @@ struct Object {
     depth: u8,
     capacity: usize,
 }
+impl<'de> Visitor<'de> for Object {
+    type Value = Box<RawValue>;
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("JSON object")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
+        let mut output = Vec::with_capacity(self.capacity);
+        let mut serializer = serde_json::Serializer::new(&mut output);
+        let mut object = serializer
+            .serialize_map(None)
+            .map_err(serde::de::Error::custom)?;
+        let mut seen = HashSet::new();
+        while let Some((key, mut raw)) = input.next_entry::<String, Box<RawValue>>()? {
+            if seen.contains(&key) {
+                continue;
+            }
+            if self.depth < 3
+                && matches!(
+                    key.as_str(),
+                    "request"
+                        | "labels"
+                        | "metadata"
+                        | "forkSource"
+                        | "fork_source"
+                        | "aicode"
+                        | "entitlement"
+                        | "toolConfig"
+                        | "tool_config"
+                        | "functionCallingConfig"
+                        | "function_calling_config"
+                        | "generationConfig"
+                        | "generation_config"
+                        | "thinkingConfig"
+                        | "thinking_config"
+                )
+            {
+                raw = deduplicate(raw, self.depth + 1).map_err(serde::de::Error::custom)?;
+            }
+            object
+                .serialize_entry(&key, &raw)
+                .map_err(serde::de::Error::custom)?;
+            seen.insert(key);
+        }
+        object.end().map_err(serde::de::Error::custom)?;
+        let output = String::from_utf8(output).map_err(serde::de::Error::custom)?;
+        RawValue::from_string(output).map_err(serde::de::Error::custom)
+    }
+}
+
 impl<'de> DeserializeSeed<'de> for Object {
     type Value = Box<RawValue>;
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        impl<'de> Visitor<'de> for Object {
-            type Value = Box<RawValue>;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("JSON object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut input: A) -> Result<Self::Value, A::Error> {
-                let mut output = Vec::with_capacity(self.capacity);
-                let mut serializer = serde_json::Serializer::new(&mut output);
-                let mut object = serializer
-                    .serialize_map(None)
-                    .map_err(serde::de::Error::custom)?;
-                let mut seen = HashSet::new();
-                while let Some((key, mut raw)) = input.next_entry::<String, Box<RawValue>>()? {
-                    if seen.contains(&key) {
-                        continue;
-                    }
-                    if self.depth < 3
-                        && matches!(
-                            key.as_str(),
-                            "request"
-                                | "labels"
-                                | "metadata"
-                                | "forkSource"
-                                | "fork_source"
-                                | "aicode"
-                                | "entitlement"
-                                | "toolConfig"
-                                | "tool_config"
-                                | "functionCallingConfig"
-                                | "function_calling_config"
-                                | "generationConfig"
-                                | "generation_config"
-                                | "thinkingConfig"
-                                | "thinking_config"
-                        )
-                    {
-                        raw = deduplicate(raw, self.depth + 1).map_err(serde::de::Error::custom)?;
-                    }
-                    object
-                        .serialize_entry(&key, &raw)
-                        .map_err(serde::de::Error::custom)?;
-                    seen.insert(key);
-                }
-                object.end().map_err(serde::de::Error::custom)?;
-                let output = String::from_utf8(output).map_err(serde::de::Error::custom)?;
-                RawValue::from_string(output).map_err(serde::de::Error::custom)
-            }
-        }
         deserializer.deserialize_map(self)
     }
 }

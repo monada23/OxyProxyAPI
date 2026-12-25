@@ -83,13 +83,17 @@ pub(crate) fn root(config: &Value) -> Result<PathBuf> {
     }
     Ok(PathBuf::from(path))
 }
-pub(crate) fn files(root: &Path, id: &str) -> Result<Vec<(String, PathBuf)>> {
-    if id.is_empty()
-        || matches!(id, "." | "..")
-        || !id
+fn valid_file_id(id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty()
+        && !matches!(id, "." | "..")
+        && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    {
+}
+pub(crate) fn files(root: &Path, id: &str) -> Result<Vec<(String, PathBuf)>> {
+    let id = id.trim();
+    if !valid_file_id(id) {
         return Err(error("invalid plugin id"));
     }
     let (os, arch, ext) = platform();
@@ -114,15 +118,19 @@ pub(crate) fn files(root: &Path, id: &str) -> Result<Vec<(String, PathBuf)>> {
                 continue;
             }
             let stem = path.file_stem().and_then(|v| v.to_str()).unwrap_or("");
-            if stem == id {
-                files.push((String::new(), path));
-            } else if let Some(ver) = stem
-                .strip_prefix(id)
-                .and_then(|tail| tail.strip_prefix("-v"))
-            {
-                if ver.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                    files.push((ver.to_owned(), path));
-                }
+            let (file_id, ver) = stem
+                .rsplit_once("-v")
+                .filter(|(file_id, ver)| {
+                    valid_file_id(file_id)
+                        && ver
+                            .trim()
+                            .as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_digit)
+                })
+                .unwrap_or((stem, ""));
+            if file_id == id {
+                files.push((ver.to_owned(), path));
             }
         }
     }
@@ -346,7 +354,18 @@ pub(crate) fn validate_manifest(manifest: &Value, resolved: bool) -> Result<()> 
                 }
             }
             for artifact in artifacts {
-                pinned_url(text(artifact, "url"), resolved)?;
+                if resolved {
+                    pinned_url(text(artifact, "url"), true)?;
+                } else {
+                    let url = Url::parse(text(artifact, "url"))
+                        .map_err(|_| error("invalid plugin artifact URL"))?;
+                    if !matches!(url.scheme(), "http" | "https")
+                        || url.host_str().is_none()
+                        || sensitive_query(&url)
+                    {
+                        return Err(error("invalid plugin artifact URL"));
+                    }
+                }
                 if text(artifact, "goos").is_empty()
                     || text(artifact, "goarch").is_empty()
                     || text(artifact, "sha256").len() != 64
@@ -662,7 +681,7 @@ pub(crate) fn request_headers(
 
 #[derive(Default)]
 struct GitHubCooldown {
-    retry_at: i64,
+    retry_at: chrono::DateTime<chrono::Utc>,
     failures: u8,
 }
 static GITHUB_COOLDOWNS: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, GitHubCooldown>>> =
@@ -692,7 +711,7 @@ fn github_observe(
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<()> {
-    let now = chrono::Utc::now().timestamp();
+    let now = chrono::Utc::now();
     let value = |name: &str| {
         headers
             .get(name)
@@ -704,29 +723,28 @@ fn github_observe(
     let mut retry = value("retry-after")
         .parse::<i64>()
         .ok()
-        .filter(|seconds| *seconds >= 0)
-        .and_then(|seconds| now.checked_add(seconds))
+        .filter(|seconds| (0..=i64::MAX / 1_000_000_000).contains(seconds))
+        .and_then(|seconds| now.checked_add_signed(chrono::TimeDelta::seconds(seconds)))
         .or_else(|| {
-            chrono::DateTime::parse_from_rfc2822(value("retry-after"))
+            httpdate::parse_http_date(value("retry-after"))
                 .ok()
-                .map(|date| date.timestamp())
-        })
-        .unwrap_or(0);
-    let message: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let message = text(&message, "message").to_ascii_lowercase();
+                .map(chrono::DateTime::from)
+        });
     let limited = status.as_u16() == 429
         || status.as_u16() == 403
-            && (remaining_zero
-                || retry > 0
-                || [
+            && (remaining_zero || retry.is_some() || {
+                let message: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+                let message = text(&message, "message").to_ascii_lowercase();
+                [
                     "secondary rate limit",
                     "api rate limit exceeded",
                     "abuse detection",
                 ]
                 .iter()
-                .any(|value| message.contains(value)));
+                .any(|value| message.contains(value))
+            });
     let mut entries = GITHUB_COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
-    entries.retain(|_, entry| now < entry.retry_at.saturating_add(3600));
+    entries.retain(|_, entry| now - entry.retry_at < chrono::TimeDelta::hours(1));
     if !limited && !remaining_zero {
         if status.is_success() && entries.get(key).is_some_and(|entry| now >= entry.retry_at) {
             entries.remove(key);
@@ -734,24 +752,28 @@ fn github_observe(
         return Ok(());
     }
     if remaining_zero {
-        retry = retry.max(value("x-ratelimit-reset").parse::<i64>().unwrap_or(0));
+        let reset = value("x-ratelimit-reset")
+            .parse::<i64>()
+            .ok()
+            .filter(|seconds| *seconds > 0)
+            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0));
+        retry = retry.max(reset);
+    }
+    let retry = retry.filter(|retry| *retry > now);
+    if retry.is_none() && !limited {
+        return Ok(());
     }
     let entry = entries.entry(key.to_owned()).or_default();
-    if retry <= now {
-        if !limited {
-            return Ok(());
-        }
-        retry = now + ((60i64) << entry.failures).min(3600);
+    let retry = retry.unwrap_or_else(|| {
+        let delay = (60i64 << entry.failures).min(3600);
         entry.failures = (entry.failures + 1).min(6);
-    }
+        now + chrono::TimeDelta::seconds(delay)
+    });
     entry.retry_at = entry.retry_at.max(retry);
     if limited {
-        return Err(error(format!(
-            "GitHub API rate limited; retry after {}",
-            chrono::DateTime::from_timestamp(entry.retry_at, 0)
-                .unwrap_or_default()
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-        )));
+        return Err(RuntimeError::PluginStoreRateLimit {
+            retry_at: entry.retry_at,
+        });
     }
     Ok(())
 }
@@ -765,23 +787,33 @@ pub(crate) async fn download(
     transport: &Transport,
     limit: u64,
     cancel: &CancellationToken,
+    prepared_headers: Option<&HeaderMap>,
 ) -> Result<Vec<u8>> {
     let mut url = Url::parse(raw).map_err(|_| error("invalid plugin download URL"))?;
     for redirects in 0..=10 {
         if expires.is_some_and(|expires| chrono::Utc::now() >= expires) {
             return Err(error("plugin sync response expired"));
         }
-        let mut headers = request_headers(config, &url, kind, auth, expires.is_some())?;
+        let mut headers = if redirects == 0 {
+            match prepared_headers {
+                Some(headers) => headers.clone(),
+                None => request_headers(config, &url, kind, auth, expires.is_some())?,
+            }
+        } else {
+            request_headers(config, &url, kind, auth, expires.is_some())?
+        };
         let authenticated = !headers.is_empty();
         let rate_key = github_identity(config, &url, &headers);
         if let Some(key) = &rate_key {
-            if GITHUB_COOLDOWNS
+            if let Some(entry) = GITHUB_COOLDOWNS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(key)
-                .is_some_and(|entry| chrono::Utc::now().timestamp() < entry.retry_at)
+                .filter(|entry| chrono::Utc::now() < entry.retry_at)
             {
-                return Err(error("GitHub API rate limited"));
+                return Err(RuntimeError::PluginStoreRateLimit {
+                    retry_at: entry.retry_at,
+                });
             }
         }
         if !headers.contains_key("user-agent") {
@@ -859,10 +891,10 @@ pub(crate) async fn download(
                 github_observe(key, status, &response_headers, &data)?;
             }
             return Err(error(if authenticated {
-                format!("plugin package HTTP status {}", status.as_u16())
+                format!("unexpected status {}", status.as_u16())
             } else {
                 format!(
-                    "plugin package HTTP status {}: {}",
+                    "unexpected status {}: {}",
                     status.as_u16(),
                     String::from_utf8_lossy(&data).trim()
                 )
@@ -872,6 +904,31 @@ pub(crate) async fn download(
     }
     unreachable!()
 }
+async fn download_asset(
+    config: &Value,
+    asset: &Value,
+    auth: &[ResolvedAuth],
+    expires: Option<chrono::DateTime<chrono::Utc>>,
+    transport: &Transport,
+    cancel: &CancellationToken,
+) -> Result<Vec<u8>> {
+    let api = text(asset, "url");
+    let browser = text(asset, "browser_download_url");
+    let api_authenticated = Url::parse(api).is_ok_and(|url| {
+        request_headers(config, &url, "artifact", auth, expires.is_some())
+            .is_ok_and(|headers| !headers.is_empty())
+    });
+    let url = if !api.is_empty() && (browser.is_empty() || api_authenticated) {
+        api
+    } else {
+        browser
+    };
+    download(
+        config, url, "artifact", auth, expires, transport, 0, cancel, None,
+    )
+    .await
+}
+
 pub(crate) async fn install(
     config: &Value,
     manifest: &Value,
@@ -882,6 +939,35 @@ pub(crate) async fn install(
     busy: bool,
     cancel: &CancellationToken,
 ) -> Result<(PathBuf, bool, bool)> {
+    install_with_release(
+        config,
+        manifest,
+        auth_value,
+        expires,
+        root,
+        transport,
+        || async { busy },
+        cancel,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn install_with_release<F, Fut>(
+    config: &Value,
+    manifest: &Value,
+    auth_value: &Value,
+    expires: Option<chrono::DateTime<chrono::Utc>>,
+    root: &Path,
+    transport: &Transport,
+    plugin_loaded: F,
+    cancel: &CancellationToken,
+    release: Option<&Value>,
+) -> Result<(PathBuf, bool, bool)>
+where
+    F: Fn() -> Fut + Send + Sync,
+    Fut: std::future::Future<Output = bool> + Send,
+{
     let auth = auths(auth_value)?;
     let (os, arch, ext) = platform();
     let id = text(manifest, "id");
@@ -899,6 +985,7 @@ pub(crate) async fn install(
                 transport,
                 0,
                 cancel,
+                None,
             )
             .await?,
         )?;
@@ -923,6 +1010,7 @@ pub(crate) async fn install(
         if !kind.is_empty() && !kind.eq_ignore_ascii_case("direct") {
             return Err(error("direct install version resolved as non-direct"));
         }
+        plan["type"] = json!("direct");
         let mut resolved = manifest.clone();
         resolved["install"] = plan.clone();
         validate_manifest(&resolved, false)?;
@@ -946,6 +1034,7 @@ pub(crate) async fn install(
             transport,
             artifact["size"].as_u64().unwrap_or(0),
             cancel,
+            None,
         )
         .await?;
         if format!("{:x}", Sha256::digest(&bytes)) != text(artifact, "sha256").to_ascii_lowercase()
@@ -954,35 +1043,42 @@ pub(crate) async fn install(
         }
         bytes
     } else {
-        let repository = Url::parse(text(manifest, "repository")).map_err(error)?;
-        let mut url = Url::parse("https://api.github.com").unwrap();
-        url.path_segments_mut().unwrap().extend(["repos"]);
-        for segment in repository
-            .path_segments()
-            .unwrap()
-            .filter(|v| !v.is_empty())
-        {
-            url.path_segments_mut().unwrap().push(segment);
-        }
-        url.path_segments_mut().unwrap().extend([
-            "releases",
-            "tags",
-            text(manifest, "release_tag"),
-        ]);
-        let release: Value = serde_json::from_slice(
-            &download(
-                config,
-                url.as_str(),
-                "metadata",
-                &auth,
-                expires,
-                transport,
-                0,
-                cancel,
-            )
-            .await?,
-        )?;
-        if version(text(&release, "tag_name"))? != ver {
+        let fetched;
+        let release = if let Some(release) = release {
+            release
+        } else {
+            let repository = Url::parse(text(manifest, "repository")).map_err(error)?;
+            let mut url = Url::parse("https://api.github.com").unwrap();
+            url.path_segments_mut().unwrap().extend(["repos"]);
+            for segment in repository
+                .path_segments()
+                .unwrap()
+                .filter(|v| !v.is_empty())
+            {
+                url.path_segments_mut().unwrap().push(segment);
+            }
+            url.path_segments_mut().unwrap().extend([
+                "releases",
+                "tags",
+                text(manifest, "release_tag"),
+            ]);
+            fetched = serde_json::from_slice::<Value>(
+                &download(
+                    config,
+                    url.as_str(),
+                    "metadata",
+                    &auth,
+                    expires,
+                    transport,
+                    0,
+                    cancel,
+                    None,
+                )
+                .await?,
+            )?;
+            &fetched
+        };
+        if version(text(release, "tag_name"))? != ver {
             return Err(error("release version mismatch"));
         }
         let name = format!("{id}_{ver}_{os}_{arch}.zip");
@@ -996,42 +1092,62 @@ pub(crate) async fn install(
                 .rev()
                 .find(|a| text(a, "name") == target)
                 .ok_or_else(|| error("release asset missing"))?;
-            let api = text(asset, "url");
-            let browser = text(asset, "browser_download_url");
-            let api_authenticated = if api.is_empty() {
-                false
-            } else {
-                let url = Url::parse(api).map_err(|_| error("invalid release asset URL"))?;
-                !request_headers(config, &url, "artifact", &auth, expires.is_some())?.is_empty()
-            };
-            let url = if !api.is_empty() && (browser.is_empty() || api_authenticated) {
-                api
-            } else {
-                browser
-            };
-            downloaded.push(
-                download(
-                    config, url, "artifact", &auth, expires, transport, 0, cancel,
-                )
-                .await?,
-            );
+            downloaded
+                .push(download_asset(config, asset, &auth, expires, transport, cancel).await?);
         }
-        let expected = std::str::from_utf8(&downloaded[1])
+        let mut expected = None;
+        for (index, line) in std::str::from_utf8(&downloaded[1])
             .map_err(error)?
             .lines()
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let hash = fields.next()?;
-                let filename = fields.next()?.trim_start_matches('*');
-                (filename == name).then_some(hash)
-            })
-            .last()
-            .ok_or_else(|| error("archive checksum missing"))?;
+            .enumerate()
+        {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut fields = line.split_whitespace();
+            let hash = fields.next().unwrap();
+            let filename = fields
+                .next()
+                .ok_or_else(|| error(format!("line {}: invalid checksum entry", index + 1)))?;
+            if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(error(format!("line {}: invalid sha256", index + 1)));
+            }
+            if filename.strip_prefix('*').unwrap_or(filename) == name {
+                expected = Some(hash);
+            }
+        }
+        let expected = expected.ok_or_else(|| error("archive checksum missing"))?;
         if format!("{:x}", Sha256::digest(&downloaded[0])) != expected.to_ascii_lowercase() {
             return Err(error("archive checksum mismatch"));
         }
         downloaded.remove(0)
     };
+    install_archive(
+        archive,
+        id,
+        ver,
+        root,
+        (os, arch, ext),
+        plugin_loaded,
+        cancel,
+    )
+    .await
+}
+
+async fn install_archive<F, Fut>(
+    archive: Vec<u8>,
+    id: &str,
+    ver: &str,
+    root: &Path,
+    (os, arch, ext): (&str, &str, &str),
+    plugin_loaded: F,
+    cancel: &CancellationToken,
+) -> Result<(PathBuf, bool, bool)>
+where
+    F: Fn() -> Fut + Send + Sync,
+    Fut: std::future::Future<Output = bool> + Send,
+{
     let mut archive = zip::ZipArchive::new(Cursor::new(archive)).map_err(error)?;
     let target_name = format!("{id}.{ext}");
     let versioned = format!("{id}-v{ver}.{ext}");
@@ -1099,9 +1215,9 @@ pub(crate) async fn install(
     if existing.as_ref() == Some(&bytes) {
         return Ok((path, true, true));
     }
-    if overwritten && cfg!(windows) && busy {
-        return Err(error(
-            "loaded plugin library cannot be overwritten while the server is running",
+    if overwritten && os == "windows" && plugin_loaded().await {
+        return Err(RuntimeError::PluginStoreLoadedLocked(
+            "loaded plugin library cannot be overwritten while the server is running".into(),
         ));
     }
     if cancel.is_cancelled() {
@@ -1172,7 +1288,7 @@ fn legacy_items(config: &Value) -> Result<Vec<Value>> {
     }
     Ok(items)
 }
-fn auth_matches(raw: &str, url: &Url) -> bool {
+pub(crate) fn auth_matches(raw: &str, url: &Url) -> bool {
     let Ok(rule) = Url::parse(raw) else {
         return false;
     };
@@ -1206,7 +1322,11 @@ impl HomePlugins {
         let Some((key, reports)) = self.pending.as_mut() else {
             return Ok(());
         };
+        let node_id = node_id.trim();
         while let Some(report) = reports.front_mut() {
+            if node_id.is_empty() && report["task"] == "plugin-delete" {
+                return Err(error("home node id is empty"));
+            }
             if !node_id.is_empty() {
                 report["node_id"] = json!(node_id);
                 let payload = serde_json::to_vec(report)?;
@@ -1239,6 +1359,119 @@ fn sensitive_query(url: &Url) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn deletion_retains_other_plugin_ids_with_version_separators() {
+        let root = tempfile::tempdir().unwrap();
+        let (os, arch, ext) = platform();
+        let directories = [root.path().to_path_buf(), root.path().join(os).join(arch)];
+        let matching = ["alpha", "alpha-v1", "alpha-v2.0", "alpha-v3+build~meta"];
+        let retained = [
+            "alpha-v1-v2",
+            "alpha-v1-v3+build~meta",
+            "alpha-vnext",
+            "alpha-v",
+            "alpha-V4",
+            "alphabet-v2",
+        ];
+        for directory in &directories {
+            std::fs::create_dir_all(directory).unwrap();
+            for stem in matching.iter().chain(&retained) {
+                std::fs::write(directory.join(format!("{stem}.{ext}")), stem).unwrap();
+            }
+        }
+        let mut versions: Vec<_> = files(root.path(), "alpha-v1")
+            .unwrap()
+            .into_iter()
+            .map(|(version, _)| version)
+            .collect();
+        versions.sort();
+        assert_eq!(versions, ["2", "2", "3+build~meta", "3+build~meta"]);
+        let selected = files(root.path(), " alpha ").unwrap();
+        assert_eq!(selected.len(), matching.len() * directories.len());
+        for (_, path) in selected {
+            std::fs::remove_file(path).unwrap();
+        }
+        for directory in &directories {
+            for stem in matching {
+                assert!(!directory.join(format!("{stem}.{ext}")).exists());
+            }
+            for stem in retained {
+                assert_eq!(
+                    std::fs::read(directory.join(format!("{stem}.{ext}"))).unwrap(),
+                    stem.as_bytes()
+                );
+            }
+        }
+        assert!(files(root.path(), "alpha").unwrap().is_empty());
+        for id in ["_plugin".to_owned(), "p".repeat(129)] {
+            let path = root.path().join(format!("{id}-v1~local.{ext}"));
+            std::fs::write(&path, b"library").unwrap();
+            assert_eq!(files(root.path(), &id).unwrap(), [("1~local".into(), path)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_node_id_retains_delete_status_until_it_can_be_acknowledged() {
+        use crate::home::{
+            HomeConfig,
+            resp::{Connection, Frame},
+        };
+        use tokio::{io::AsyncWriteExt, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let authority = listener.local_addr().unwrap().to_string();
+        let transport = Arc::new(Transport::new(Default::default()).unwrap());
+        let client = HomeClient::new(HomeConfig::new(authority), transport);
+        let cancel = CancellationToken::new();
+        let key = json!({"revision":2});
+        let previous_key = json!({"revision":1});
+        let mut sync = HomePlugins {
+            synced: Some(previous_key.clone()),
+            ..Default::default()
+        };
+        sync.finalize(&client, "", &cancel).await.unwrap();
+        assert_eq!(sync.synced, Some(previous_key.clone()));
+        let mut install_report = report("plugin-sync", "install");
+        finish(&mut install_report, None);
+        sync.pending = Some((key.clone(), [install_report].into()));
+        sync.finalize(&client, "", &cancel).await.unwrap();
+        assert!(sync.pending.is_none());
+        assert_eq!(sync.synced, Some(key.clone()));
+        sync.synced = Some(previous_key.clone());
+        let mut deletion = report("plugin-delete", "delete");
+        deletion["task_id"] = json!(7);
+        deletion["plugins"] = json!([{"id":"alpha","install_status":"deleted"}]);
+        finish(&mut deletion, None);
+        sync.pending = Some((key.clone(), [deletion.clone()].into()));
+        for node_id in ["", " \t "] {
+            let err = sync.finalize(&client, node_id, &cancel).await.unwrap_err();
+            assert_eq!(err.to_string(), "home node id is empty");
+            assert_eq!(sync.synced, Some(previous_key.clone()));
+            assert_eq!(sync.pending.as_ref().unwrap().0, key);
+            assert_eq!(sync.pending.as_ref().unwrap().1, [deletion.clone()]);
+        }
+        let peer = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut connection = Connection::new(socket);
+            let Frame::Array(Some(args)) = connection.receive().await.unwrap() else {
+                panic!()
+            };
+            let args: Vec<_> = args
+                .into_iter()
+                .map(|arg| arg.bytes().unwrap().unwrap())
+                .collect();
+            assert_eq!(args[0], "RPUSH");
+            assert_eq!(args[1], "plugin-status");
+            let payload: Value = serde_json::from_slice(&args[2]).unwrap();
+            connection.stream.write_all(b":1\r\n").await.unwrap();
+            payload
+        });
+        sync.finalize(&client, " node-a ", &cancel).await.unwrap();
+        assert!(sync.pending.is_none());
+        assert_eq!(sync.synced, Some(key));
+        deletion["node_id"] = json!("node-a");
+        assert_eq!(peer.await.unwrap(), deletion);
+    }
+
+    #[test]
     fn normalized_store_auth_fields_match_yaml_aliases() {
         let url = Url::parse("http://catalog.example/registry").unwrap();
         for rule in [
@@ -1252,6 +1485,87 @@ mod tests {
                     .is_empty()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn windows_overwrite_checks_live_loaded_state_after_identical_bytes() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("fixture.dll", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"new-library").unwrap();
+        let archive = writer.finish().unwrap().into_inner();
+        let loaded = AtomicBool::new(false);
+        let calls = AtomicUsize::new(0);
+        let plugin_loaded = || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            loaded.load(Ordering::SeqCst)
+        };
+        let cancel = CancellationToken::new();
+        let (path, skipped, overwritten) = install_archive(
+            archive.clone(),
+            "fixture",
+            "1.0",
+            directory.path(),
+            ("windows", "amd64", "dll"),
+            &plugin_loaded,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert!(!skipped && !overwritten);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        loaded.store(true, Ordering::SeqCst);
+        let (_, skipped, overwritten) = install_archive(
+            archive.clone(),
+            "fixture",
+            "1.0",
+            directory.path(),
+            ("windows", "amd64", "dll"),
+            &plugin_loaded,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert!(skipped && overwritten);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        std::fs::write(&path, b"old-library").unwrap();
+        let failure = install_archive(
+            archive.clone(),
+            "fixture",
+            "1.0",
+            directory.path(),
+            ("windows", "amd64", "dll"),
+            &plugin_loaded,
+            &cancel,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(failure, RuntimeError::PluginStoreLoadedLocked(_)));
+        assert_eq!(std::fs::read(&path).unwrap(), b"old-library");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        loaded.store(false, Ordering::SeqCst);
+        let (_, skipped, overwritten) = install_archive(
+            archive,
+            "fixture",
+            "1.0",
+            directory.path(),
+            ("windows", "amd64", "dll"),
+            &plugin_loaded,
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert!(!skipped && overwritten);
+        assert_eq!(std::fs::read(path).unwrap(), b"new-library");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -1275,18 +1589,33 @@ mod tests {
         let hash = format!("{:x}", Sha256::digest(&bytes));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let registry = json!({"schema_version":2,"plugins":[{"id":"fixture","version":"2.0","install":{"type":"direct","artifacts":[]},"versions":[{"version":"1.0","install":{"type":"direct","artifacts":[{"goos":os,"goarch":arch,"url":format!("{base}/artifact"),"sha256":hash,"size":bytes.len()}]}}]}]});
+        let artifact = json!({"goos":os,"goarch":arch,"url":format!("{base}/artifact"),"sha256":hash,"size":bytes.len()});
+        let mut queried_artifact = artifact.clone();
+        queried_artifact["url"] = json!(format!("{base}/artifact?download=1"));
+        let registry = json!({"schema_version":2,"plugins":[{"id":"fixture","version":"2.0","install":{"type":"direct","artifacts":[]},"versions":[
+            {"version":"1.0","install":{"type":"direct","artifacts":[artifact.clone()]}},
+            {"version":"0.9","install":{"artifacts":[artifact]}},
+            {"version":"0.8","install":{"type":"direct","artifacts":[queried_artifact]}}
+        ]}]});
         let server = tokio::spawn(async move {
-            for _ in 0..2 {
+            for path in [
+                "/registry",
+                "/artifact",
+                "/registry",
+                "/artifact",
+                "/registry",
+                "/artifact?download=1",
+            ] {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut input = Vec::new();
                 while !input.windows(4).any(|v| v == b"\r\n\r\n") {
                     socket.read_buf(&mut input).await.unwrap();
                 }
+                assert!(input.starts_with(format!("GET {path} ").as_bytes()));
                 let body = if input.starts_with(b"GET /registry ") {
                     serde_json::to_vec(&registry).unwrap()
                 } else {
-                    assert!(input.starts_with(b"GET /artifact "));
+                    assert!(path.starts_with("/artifact"));
                     bytes.clone()
                 };
                 socket
@@ -1302,23 +1631,26 @@ mod tests {
                 socket.write_all(&body).await.unwrap();
             }
         });
-        let config = json!({"proxy-url":"direct","plugins":{"configs":{"fixture":{"enabled":true,"store":{"schema-version":2,"version":"v1.0","source-url":format!("{base}/registry"),"install":{"type":"direct"}}}},"store-auth":[{"match":base,"type":"none","allow-insecure":true}]}});
-        let items = legacy_items(&config).unwrap();
+        let mut config = json!({"proxy-url":"direct","plugins":{"configs":{"fixture":{"enabled":true,"store":{"schema-version":2,"version":"v1.0","source-url":format!("{base}/registry"),"install":{"type":"direct"}}}},"store-auth":[{"match":base,"type":"none","allow-insecure":true}]}});
         let transport = Transport::new(Default::default()).unwrap();
-        let (path, skipped, overwritten) = install(
-            &config,
-            &items[0]["manifest"],
-            &Value::Null,
-            None,
-            directory.path(),
-            &transport,
-            false,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-        assert!(!skipped && !overwritten);
-        assert_eq!(std::fs::read(path).unwrap(), b"package-library");
+        for version in ["v1.0", "v0.9", "v0.8"] {
+            config["plugins"]["configs"]["fixture"]["store"]["version"] = json!(version);
+            let items = legacy_items(&config).unwrap();
+            let (path, skipped, overwritten) = install(
+                &config,
+                &items[0]["manifest"],
+                &Value::Null,
+                None,
+                directory.path(),
+                &transport,
+                false,
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+            assert!(!skipped && !overwritten);
+            assert_eq!(std::fs::read(path).unwrap(), b"package-library");
+        }
         server.await.unwrap();
         let auth=auths(&json!([{"match":"https://api.github.com/repos/acme/","type":" HEADER ","apply_to":[" Artifact "],"header_name":"x-fixture","header_value":STANDARD.encode(b"resolved")}])).unwrap();
         let url = Url::parse("https://api.github.com/repos/acme/repo/releases/assets/1").unwrap();
@@ -1341,6 +1673,92 @@ mod tests {
         let manifest = json!({"id":"fixture","version":"v1.0","release_tag":"v1.0","repository":"https://github.com/acme/repo"});
         validate_manifest(&manifest, true).unwrap();
     }
+    #[test]
+    fn ordinary_direct_artifacts_allow_queries_but_pinned_manifests_remain_strict() {
+        let mut manifest = json!({"id":"fixture","version":"1.0","schema_version":2,"install":{"type":"direct","artifacts":[{"goos":"linux","goarch":"amd64","url":"https://example.com/artifact?download=1","sha256":"a".repeat(64),"size":1}]}});
+        validate_manifest(&manifest, false).unwrap();
+        assert!(validate_manifest(&manifest, true).is_err());
+        manifest["install"]["artifacts"][0]["url"] = json!("https://example.com/artifact");
+        validate_manifest(&manifest, true).unwrap();
+        for key in [
+            "token",
+            "access_token",
+            "access_key",
+            "secret",
+            "secret_key",
+            "api_key",
+        ] {
+            manifest["install"]["artifacts"][0]["url"] =
+                json!(format!("https://example.com/artifact?{key}=secret"));
+            assert!(validate_manifest(&manifest, false).is_err());
+            assert!(validate_manifest(&manifest, true).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn release_asset_missing_api_credential_falls_back_without_bypassing_selected_auth() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let missing_env = format!("OXY_MISSING_PLUGIN_TOKEN_{}", uuid::Uuid::new_v4().simple());
+        assert!(std::env::var_os(&missing_env).is_none());
+        let mut config = json!({"proxy-url":"direct","plugins":{"store-auth":[
+            {"match":format!("{base}/api"),"type":"bearer","token-env":missing_env,"allow-insecure":true},
+            {"match":format!("{base}/public"),"type":"none","allow-insecure":true}
+        ]}});
+        let mut asset = json!({"url":format!("{base}/api/asset"),"browser_download_url":format!("{base}/public/asset")});
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut input = Vec::new();
+            while !input.windows(4).any(|v| v == b"\r\n\r\n") {
+                assert_ne!(socket.read_buf(&mut input).await.unwrap(), 0);
+            }
+            assert!(input.starts_with(b"GET /public/asset "));
+            assert!(
+                !String::from_utf8(input)
+                    .unwrap()
+                    .to_ascii_lowercase()
+                    .contains("authorization:")
+            );
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\npackage",
+                )
+                .await
+                .unwrap();
+        });
+        let transport = Transport::new(Default::default()).unwrap();
+        let cancel = CancellationToken::new();
+        assert_eq!(
+            download_asset(&config, &asset, &[], None, &transport, &cancel)
+                .await
+                .unwrap(),
+            b"package"
+        );
+        server.await.unwrap();
+
+        asset["browser_download_url"] = json!("");
+        let err = download_asset(&config, &asset, &[], None, &transport, &cancel)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("missing token-env"));
+        asset["browser_download_url"] = json!(format!("{base}/public/asset"));
+        config["plugins"]["store-auth"][1]["type"] = json!("bearer");
+        config["plugins"]["store-auth"][1]["token-env"] = json!(missing_env);
+        let err = download_asset(&config, &asset, &[], None, &transport, &cancel)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("missing token-env"));
+        asset["browser_download_url"] = json!(format!("{base}/public/asset?token=secret"));
+        let err = download_asset(&config, &asset, &[], None, &transport, &cancel)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("sensitive query"));
+    }
+
     #[test]
     fn github_cooldown_preserves_later_rejection_across_success() {
         let key = uuid::Uuid::new_v4().to_string();

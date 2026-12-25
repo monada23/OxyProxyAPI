@@ -6,14 +6,108 @@ use std::sync::{
 };
 use tokio_util::sync::CancellationToken;
 
+impl PluginRegistration {
+    fn validate(&self) -> Result<(), PluginError> {
+        let metadata_valid = ["Name", "Version", "Author", "GitHubRepository"]
+            .into_iter()
+            .all(|field| {
+                self.metadata
+                    .as_object()
+                    .and_then(|metadata| {
+                        metadata
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case(field))
+                    })
+                    .and_then(|(_, value)| value.as_str())
+                    .is_some_and(|value| !value.trim().is_empty())
+            });
+        let has_capability = self.capabilities.as_object().is_some_and(|capabilities| {
+            capabilities.iter().any(|(name, value)| {
+                value == true
+                    && matches!(
+                        name.as_str(),
+                        "model_registrar"
+                            | "model_provider"
+                            | "auth_provider"
+                            | "frontend_auth_provider"
+                            | "scheduler"
+                            | "scheduler_continuity"
+                            | "model_router"
+                            | "executor"
+                            | "request_translator"
+                            | "request_normalizer"
+                            | "request_interceptor"
+                            | "request_body_patcher_before"
+                            | "request_body_patcher_after"
+                            | "request_interceptor_patch_body_before"
+                            | "request_interceptor_patch_body_after"
+                            | "request_lifecycle_plugin"
+                            | "response_translator"
+                            | "response_before_translator"
+                            | "response_after_translator"
+                            | "response_interceptor"
+                            | "response_stream_interceptor"
+                            | "websocket_response_observer"
+                            | "thinking_applier"
+                            | "usage_plugin"
+                            | "command_line_plugin"
+                            | "management_api"
+                            | "quota_provider"
+                    )
+            })
+        });
+        if !metadata_valid || !has_capability {
+            return Err(PluginError::Call(
+                "invalid plugin metadata or no capabilities".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub struct PluginAdapter {
     pub native: NativePlugin,
     pub registration: PluginRegistration,
-    fused: AtomicBool,
+    fused: Arc<AtomicBool>,
+    available: AtomicBool,
+    config_digest: Option<String>,
+    pub(crate) thinking_identifier: Option<Arc<str>>,
+    pub(crate) frontend_auth_identifier: Option<Arc<str>>,
+    pub(crate) priority: i64,
 }
 impl PluginAdapter {
     pub fn is_active(&self) -> bool {
         !self.fused.load(Ordering::Acquire) && !self.native.is_closed()
+    }
+    pub(crate) fn is_available(&self) -> bool {
+        self.available.load(Ordering::Acquire) && self.is_active()
+    }
+    pub(crate) fn set_available(&self, available: bool) {
+        self.available.store(available, Ordering::Release);
+    }
+
+    pub(crate) fn with_priority(mut self: Arc<Self>, priority: i64) -> Arc<Self> {
+        if self.priority == priority {
+            return self;
+        }
+        if let Some(adapter) = Arc::get_mut(&mut self) {
+            adapter.priority = priority;
+            return self;
+        }
+        Arc::new(Self {
+            native: self.native.clone(),
+            registration: self.registration.clone(),
+            fused: self.fused.clone(),
+            available: AtomicBool::new(self.available.load(Ordering::Acquire)),
+            config_digest: self.config_digest.clone(),
+            thinking_identifier: self.thinking_identifier.clone(),
+            frontend_auth_identifier: self.frontend_auth_identifier.clone(),
+            priority,
+        })
+    }
+
+    pub(crate) fn home_local_config_matches(&self, digest: &str) -> bool {
+        self.config_digest.as_deref() == Some(digest)
     }
     pub(crate) fn report_failure(&self, error: &PluginError) {
         if matches!(error, PluginError::CallbackPanic) {
@@ -27,12 +121,102 @@ impl PluginAdapter {
         cancellation: CancellationToken,
         yaml: &[u8],
     ) -> Result<Arc<Self>, PluginError> {
-        let registration = native.register(cancellation, yaml).await?;
+        let registration = native.register(cancellation.clone(), yaml).await?;
+        registration.validate()?;
+        let thinking_identifier =
+            super::thinking::identifier(&native, &registration, cancellation.clone()).await;
+        let frontend_auth_identifier =
+            Self::frontend_auth_identifier(&native, &registration, cancellation).await;
         Ok(Arc::new(Self {
             native,
             registration,
-            fused: AtomicBool::new(false),
+            fused: Arc::new(AtomicBool::new(false)),
+            available: AtomicBool::new(true),
+            config_digest: super::config_digest::digest(yaml).ok(),
+            thinking_identifier,
+            frontend_auth_identifier,
+            priority: serde_saphyr::from_str::<Value>(
+                std::str::from_utf8(yaml).unwrap_or_default(),
+            )
+            .ok()
+            .and_then(|value| value.get("priority").and_then(Value::as_i64))
+            .unwrap_or_default(),
         }))
+    }
+
+    pub(crate) async fn frontend_auth_identifier(
+        native: &NativePlugin,
+        registration: &PluginRegistration,
+        cancel: CancellationToken,
+    ) -> Option<Arc<str>> {
+        if registration.capabilities["frontend_auth_provider"] != true
+            || native.id().trim().is_empty()
+        {
+            return None;
+        }
+        let result = native
+            .rpc::<Value>(cancel, "frontend_auth.identifier", &json!({}))
+            .await
+            .ok()?;
+        let identifier = result.get("identifier")?.as_str()?.trim();
+        if identifier.is_empty() {
+            return None;
+        }
+        Some(Arc::from(format!(
+            "plugin:{}:{identifier}",
+            native.id().trim()
+        )))
+    }
+
+    pub(crate) async fn reconfigure(
+        &self,
+        cancel: CancellationToken,
+        yaml: &[u8],
+    ) -> (Result<Arc<Self>, PluginError>, bool) {
+        if !self.is_active() {
+            return (Err(PluginError::Closed), false);
+        }
+        let (registration, accepted) = self
+            .native
+            .lifecycle_registration(cancel.clone(), "plugin.reconfigure", yaml)
+            .await;
+        let result = registration.and_then(|registration| {
+            registration.validate()?;
+            Ok(Self {
+                native: self.native.clone(),
+                registration,
+                fused: self.fused.clone(),
+                available: AtomicBool::new(true),
+                config_digest: super::config_digest::digest(yaml).ok(),
+                thinking_identifier: None,
+                frontend_auth_identifier: None,
+                priority: serde_saphyr::from_str::<Value>(
+                    std::str::from_utf8(yaml).unwrap_or_default(),
+                )
+                .ok()
+                .and_then(|value| value.get("priority").and_then(Value::as_i64))
+                .unwrap_or_default(),
+            })
+        });
+        let result = match result {
+            Ok(mut adapter) => {
+                adapter.thinking_identifier = super::thinking::identifier(
+                    &adapter.native,
+                    &adapter.registration,
+                    cancel.clone(),
+                )
+                .await;
+                adapter.frontend_auth_identifier =
+                    Self::frontend_auth_identifier(&adapter.native, &adapter.registration, cancel)
+                        .await;
+                Ok(Arc::new(adapter))
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = &result {
+            self.report_failure(error);
+        }
+        (result, accepted)
     }
 
     /// Calls the native capability with the source RPC request shape. Open JSON
@@ -43,7 +227,18 @@ impl PluginAdapter {
         method: &str,
         request: Value,
     ) -> Result<Value, PluginError> {
-        self.invoke_inner(cancel, method, request, None).await
+        self.invoke_inner(cancel, method, request, None, None).await
+    }
+
+    pub(crate) async fn invoke_with_proxy(
+        &self,
+        cancel: CancellationToken,
+        method: &str,
+        request: Value,
+        proxy: &str,
+    ) -> Result<Value, PluginError> {
+        self.invoke_inner(cancel, method, request, None, Some(proxy))
+            .await
     }
 
     pub async fn invoke_with_context(
@@ -53,16 +248,17 @@ impl PluginAdapter {
         request: Value,
         context: Arc<crate::core::RequestContext>,
     ) -> Result<Value, PluginError> {
-        self.invoke_inner(cancel, method, request, Some(context))
+        self.invoke_inner(cancel, method, request, Some(context), None)
             .await
     }
 
-    async fn invoke_inner(
+    pub(crate) async fn invoke_inner(
         &self,
         cancel: CancellationToken,
         method: &str,
         mut request: Value,
         context: Option<Arc<crate::core::RequestContext>>,
+        proxy: Option<&str>,
     ) -> Result<Value, PluginError> {
         if !self.is_active() {
             return Err(PluginError::Closed);
@@ -151,12 +347,19 @@ impl PluginAdapter {
                 object.insert("HistoryChunks".into(), Value::Null);
             }
         }
-        if method == "websocket.response_event" && schema < 4 {
-            return Err(PluginError::Call(
-                "WebSocket observer requires schema 4".into(),
-            ));
-        }
         let scope = self.native.open_callback(cancel.clone())?;
+        let proxy = proxy.or_else(|| {
+            if matches!(method, "auth.login.start" | "auth.login.poll") {
+                object
+                    .get("Host")
+                    .and_then(|host| host["ProxyURL"].as_str())
+            } else {
+                None
+            }
+        });
+        if let Some(proxy) = proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
+            scope.bind_http_proxy(Arc::from(proxy))?;
+        }
         if let Some(context) = context {
             scope.bind_request(context)?;
         }
@@ -224,7 +427,8 @@ impl PluginAdapter {
         cancel: CancellationToken,
         request: Value,
     ) -> Result<super::stream::PluginStream, PluginError> {
-        bridge.execute_stream(&self.native, cancel, request).await
+        self.execute_stream_scoped(bridge, cancel, request, None, None)
+            .await
     }
 
     pub async fn execute_stream_with_context(
@@ -233,6 +437,18 @@ impl PluginAdapter {
         cancel: CancellationToken,
         request: Value,
         context: Arc<crate::core::RequestContext>,
+    ) -> Result<super::stream::PluginStream, PluginError> {
+        self.execute_stream_scoped(bridge, cancel, request, Some(context), None)
+            .await
+    }
+
+    pub(crate) async fn execute_stream_scoped(
+        &self,
+        bridge: &Arc<super::stream::StreamBridge>,
+        cancel: CancellationToken,
+        request: Value,
+        context: Option<Arc<crate::core::RequestContext>>,
+        proxy: Option<&str>,
     ) -> Result<super::stream::PluginStream, PluginError> {
         if !self.is_active() {
             return Err(PluginError::Closed);
@@ -247,7 +463,7 @@ impl PluginAdapter {
             return Err(PluginError::Call("plugin does not declare executor".into()));
         }
         bridge
-            .execute_stream_with_context(&self.native, cancel, request, context)
+            .execute_stream_scoped(&self.native, cancel, request, context, proxy)
             .await
     }
 

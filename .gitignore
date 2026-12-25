@@ -5,3 +5,5 @@
 .env
 .env.*
 !.env.example
+auth/
+logs/

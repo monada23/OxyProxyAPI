@@ -378,7 +378,7 @@ async fn image_request(
             .filter(|p| p.filename.is_some() && p.name == if bracket { "image[]" } else { "image" })
             .map(image_data_url),
     );
-    if edit && refs.is_empty() {
+    if edit && refs.is_empty() && (xai_image(&model) || !parts.is_empty()) {
         return invalid(state, &public, "image is required").await;
     }
     let stream = value.get("stream").is_some_and(|v| {
@@ -1054,23 +1054,27 @@ async fn openai_video_retrieve(
 ) -> Response {
     video_status(state, id, request, true).await
 }
-fn poll_request(id: &str, binding: Option<&VideoBinding>) -> ControlHttpRequest {
-    let path = format!(
-        "/videos/{}",
-        url::form_urlencoded::byte_serialize(id.as_bytes())
-            .collect::<String>()
-            .replace('+', "%20")
+fn poll_request(
+    public: &PublicRequest,
+    id: &str,
+    model: Arc<str>,
+    binding: Option<&VideoBinding>,
+) -> ExecutionRequest {
+    let mut request = public.execution(
+        model,
+        Bytes::from(json!({"request_id": id}).to_string()),
+        "openai-video",
+        "openai",
+        false,
+        "video",
     );
-    ControlHttpRequest {
-        method: Method::GET,
-        target: ControlHttpTarget::XaiRelative { path: path.into() },
-        headers: HeaderMap::new(),
-        body: Bytes::new(),
-        proxy_override: None,
-        pinned_credential: binding.map(|b| b.credential.clone()),
-        authorization: ControlAuthorization::Credential,
-        projection: None,
+    request.original_payload = Bytes::new();
+    if let Some(binding) = binding {
+        request
+            .metadata
+            .insert("auth_id".into(), json!(binding.credential));
     }
+    request
 }
 async fn video_status(
     state: Arc<MediaState>,
@@ -1100,10 +1104,10 @@ async fn video_status(
         .as_ref()
         .map(|b| b.model.clone())
         .unwrap_or_else(|| VIDEO.into());
-    let mut poll = poll_request(&id, binding.as_ref());
+    let poll = poll_request(&public, &id, model.clone(), binding.as_ref());
     let owner = state.clone();
     let response_model = model.clone();
-    poll.projection = Some(ResponseTransform::Captured(Arc::new(move |response| {
+    let projection = ResponseTransform::Captured(Arc::new(move |response| {
         let owner = owner.clone();
         let id = id.clone();
         let model = response_model.clone();
@@ -1123,20 +1127,8 @@ async fn video_status(
             );
             Ok(response)
         })
-    })));
-    match state
-        .coordinator
-        .control_http_request(
-            poll,
-            public.context(model, public.path.clone(), "openai-video", "openai-video"),
-            CancellationToken::new(),
-            public.authority.clone(),
-        )
-        .await
-    {
-        Ok(response) => to_http(response, None),
-        Err(error) => super::errors::execution_error(&error, "openai"),
-    }
+    }));
+    execute(&state, &public, poll, &model, Some(projection), false, None).await
 }
 async fn openai_video_content(
     State(state): State<Arc<MediaState>>,
@@ -1181,23 +1173,26 @@ async fn openai_video_content(
     context.request_capture = None;
     let response = match state
         .coordinator
-        .control_http_request(
-            poll_request(id, binding.as_ref()),
+        .execute_with_response_transform(
+            poll_request(&public, id, model.clone(), binding.as_ref()),
             Arc::new(context),
             CancellationToken::new(),
-            public.authority.clone(),
+            ResponseTransform::Captured(Arc::new(|response| {
+                Box::pin(async move {
+                    if response.status.is_success() {
+                        Ok(response)
+                    } else {
+                        status_error(response).await
+                    }
+                })
+            })),
+            Some(public.authority.clone()),
         )
         .await
     {
         Ok(v) => v,
         Err(e) => return super::errors::execution_error(&e, "openai"),
     };
-    if !response.status.is_success() {
-        return match status_error(response).await {
-            Err(e) => super::errors::execution_error(&e, "openai"),
-            Ok(v) => to_http(v, None),
-        };
-    }
     state.bind(id, &model, &response);
     let selected = response
         .metadata
@@ -1254,10 +1249,24 @@ async fn openai_video_content(
             Ok(response)
         })
     }));
+    let mut headers = HeaderMap::new();
+    if public.home.is_some() {
+        let authorization =
+            match HeaderValue::from_str(&format!("Bearer {}", public.access.principal)) {
+                Ok(value) => value,
+                Err(_) => {
+                    return super::errors::execution_error(
+                        &transform_error("Invalid Home access credential"),
+                        "openai",
+                    );
+                }
+            };
+        headers.insert(header::AUTHORIZATION, authorization);
+    }
     let download = ControlHttpRequest {
         method: Method::GET,
         target: ControlHttpTarget::Absolute(url),
-        headers: HeaderMap::new(),
+        headers,
         body: Bytes::new(),
         proxy_override: None,
         pinned_credential: selected,
@@ -1468,13 +1477,15 @@ async fn execute(
     sse: bool,
     content_type: Option<&str>,
 ) -> Response {
+    let config = state
+        .config
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let interval = if execution.operation.as_ref() == "audio" {
         0
     } else {
-        state
-            .config
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
+        config
             .get(if sse {
                 "streaming.keepalive-seconds"
             } else {
@@ -1483,6 +1494,12 @@ async fn execute(
             .and_then(Value::as_u64)
             .unwrap_or(0)
     };
+    let before_first_token = execution.operation.as_ref() != "audio"
+        && (!sse
+            || config
+                .get("streaming.send-keepalive-before-ft")
+                .and_then(Value::as_bool)
+                == Some(true));
     let context = public.context(
         requested,
         public.path.clone(),
@@ -1501,7 +1518,7 @@ async fn execute(
     );
     let presentation = ResponsePresentation {
         interval: Duration::from_secs(interval),
-        before_first_token: false,
+        before_first_token,
         heartbeat: Bytes::from_static(if sse { b": keep-alive\n\n" } else { b"\n" }),
         headers,
         error_response: media_error_response,
@@ -1603,5 +1620,7 @@ fn transform_error(message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: true,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }

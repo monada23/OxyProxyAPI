@@ -1,5 +1,6 @@
 use bytes::{Bytes, BytesMut};
 use oxyproxy_api::{
+    core::ProxyConnectionPoolOverride,
     home::{
         DispatchRequest, force_home_runtime_config,
         resp::{Connection, Frame, decode, encode_command},
@@ -49,6 +50,53 @@ fn stable_ids_and_compatible_provider_identity() {
     let provider_pool = synthesize_config(&nullable).unwrap();
     assert_eq!(inherited[0].id, provider_pool[0].id);
     assert_eq!(inherited[0].auth_index, provider_pool[0].auth_index);
+    nullable["openai-compatibility"][0]["connection-pool"] =
+        json!({"enabled": true, "idle-conn-timeout": "300s", "max-idle-conns-per-host": 8});
+    for timeout in [serde_json::Value::Null, json!("   ")] {
+        nullable["openai-compatibility"][0]["api-key-entries"][0]["connection-pool"] =
+            json!({"enabled": null, "idle-conn-timeout": timeout, "max-idle-conns-per-host": 4});
+        let auth = synthesize_config(&nullable).unwrap();
+        assert_eq!(
+            auth[0].proxy_connection_pool,
+            Some(ProxyConnectionPoolOverride {
+                enabled: Some(true),
+                idle_conn_timeout: "300s".into(),
+                max_idle_conns_per_host: Some(4),
+            })
+        );
+    }
+}
+
+#[test]
+fn yaml_pool_blocks_synthesize_canonical_auth_overrides() {
+    for (block, expected) in [
+        ("", None),
+        ("  connection-pool: null\n", None),
+        (
+            "  connection-pool: {}\n",
+            Some(ProxyConnectionPoolOverride::default()),
+        ),
+        (
+            "  connection-pool: {enabled: false, idle-conn-timeout: ' 5m ', max-idle-conns-per-host: 0}\n",
+            Some(ProxyConnectionPoolOverride {
+                enabled: Some(false),
+                idle_conn_timeout: " 5m ".into(),
+                max_idle_conns_per_host: Some(0),
+            }),
+        ),
+    ] {
+        let yaml =
+            format!("codex-api-key:\n- api-key: key\n  base-url: http://127.0.0.1:1\n{block}");
+        let config = oxyproxy_api::config::Config::parse_yaml(yaml.as_bytes()).unwrap();
+        let auth = synthesize_config(&config.value).unwrap();
+        assert_eq!(auth.len(), 1);
+        assert_eq!(auth[0].proxy_connection_pool, expected);
+        let wire = serde_json::to_value(&auth[0]).unwrap();
+        assert_eq!(
+            wire.get("proxy_connection_pool").is_some(),
+            expected.is_some()
+        );
+    }
 }
 
 #[test]
@@ -131,7 +179,8 @@ async fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
     disk["siwc"]["access_token"] = json!("concurrent-login");
     disk["siwc"]["refresh_token"] = json!("concurrent-refresh");
     store.save("codex.json", &disk).unwrap();
-    let result = store.apply_codex_patch("codex.json", &patch).await.unwrap();
+    let original = store.snapshot()[0].clone();
+    let result = store.apply_codex_patch(&original, &patch).await.unwrap();
     assert_eq!(result.metadata["access_token"], "outer-new");
     assert_eq!(result.metadata["siwc"], disk["siwc"]);
     assert_eq!(result.metadata["custom"], before["custom"]);
@@ -140,7 +189,7 @@ async fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
     let version = result.generation;
     assert_eq!(
         store
-            .apply_codex_patch("codex.json", &patch)
+            .apply_codex_patch(&original, &patch)
             .await
             .unwrap()
             .generation,
@@ -151,7 +200,7 @@ async fn codex_refresh_patch_preserves_concurrent_partition_and_admin_edits() {
     assert_eq!(nested["siwc"]["extra"], "keep");
     assert_eq!(nested["access_token"], "outer-old");
     store.remove("codex.json").unwrap();
-    assert!(store.apply_codex_patch("codex.json", &patch).await.is_err());
+    assert!(store.apply_codex_patch(&original, &patch).await.is_err());
     assert!(!root.path().join("codex.json").exists());
 }
 #[tokio::test]
@@ -241,6 +290,10 @@ fn bolt_expiry_cas_and_atomic_mset() {
         store.mget(&["x", "y"]).unwrap(),
         vec![Some(b"3".to_vec()), Some(b"2".to_vec())]
     );
+    assert_eq!(
+        store.mget(&["x", " ", " y ", ""]).unwrap(),
+        vec![Some(b"3".to_vec()), None, Some(b"2".to_vec()), None]
+    );
     store.close();
 }
 #[test]
@@ -261,11 +314,8 @@ fn real_go_bbolt_bidirectional() {
     run("seed");
     let clock = Arc::new(AtomicI64::new(2_499_999_999));
     let now = clock.clone();
-    let store = BoltStore::open_with_clock(
-        &path,
-        Arc::new(move || now.load(Ordering::Relaxed)),
-    )
-    .unwrap();
+    let store =
+        BoltStore::open_with_clock(&path, Arc::new(move || now.load(Ordering::Relaxed))).unwrap();
     assert_eq!(store.get("go-key").unwrap(), Some(b"go-value".to_vec()));
     assert!(
         store
@@ -290,7 +340,10 @@ fn real_go_bbolt_bidirectional() {
             )
             .unwrap()
     );
-    assert_eq!(store.get("go-ttl").unwrap(), Some(b"rust-replaced".to_vec()));
+    assert_eq!(
+        store.get("go-ttl").unwrap(),
+        Some(b"rust-replaced".to_vec())
+    );
     assert!(
         store
             .set(
@@ -307,14 +360,17 @@ fn real_go_bbolt_bidirectional() {
     run("verify");
     clock.store(5_499_999_999, Ordering::Relaxed);
     let now = clock.clone();
-    let store = BoltStore::open_with_clock(
-        &path,
-        Arc::new(move || now.load(Ordering::Relaxed)),
-    )
-    .unwrap();
-    assert_eq!(store.get("rust-ttl").unwrap(), Some(b"go-replaced".to_vec()));
+    let store =
+        BoltStore::open_with_clock(&path, Arc::new(move || now.load(Ordering::Relaxed))).unwrap();
+    assert_eq!(
+        store.get("rust-ttl").unwrap(),
+        Some(b"go-replaced".to_vec())
+    );
     assert_eq!(store.get("go-key").unwrap(), Some(b"rust-value".to_vec()));
-    assert_eq!(store.get("rust-key").unwrap(), Some(b"rust-created".to_vec()));
+    assert_eq!(
+        store.get("rust-key").unwrap(),
+        Some(b"rust-created".to_vec())
+    );
     store.close();
 }
 #[test]

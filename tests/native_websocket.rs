@@ -60,6 +60,9 @@ fn context(session: &str) -> Arc<RequestContext> {
         translation_hooks: None,
         caller_scope: "client".into(),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     })
 }
@@ -386,7 +389,7 @@ async fn merged_steers_and_required_input_keep_successor_ownership_and_parent_se
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let coordinator = coordinator(format!("http://{}", listener.local_addr().unwrap()));
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let _server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let session = Uuid::new_v4().to_string();
         let context = context(&session);
         let response = coordinator
@@ -430,8 +433,48 @@ async fn downstream_event(socket: &mut wreq::ws::WebSocket) -> Value {
     .unwrap()
 }
 
+fn compile_native_observer(directory: &std::path::Path) -> std::path::PathBuf {
+    let library = directory.join(format!("scheduler.{}", std::env::consts::DLL_EXTENSION));
+    let mut compiler = std::process::Command::new(std::env::var_os("CC").unwrap_or_else(|| {
+        if cfg!(target_env = "msvc") {
+            "cl".into()
+        } else {
+            "cc".into()
+        }
+    }));
+    compiler.current_dir(directory);
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugin/scheduler.c");
+    if cfg!(target_env = "msvc") {
+        compiler
+            .args(["/nologo", "/LD"])
+            .arg(&source)
+            .arg(format!("/Fe{}", library.display()));
+    } else {
+        compiler
+            .args(if cfg!(target_os = "macos") {
+                &["-dynamiclib", "-fPIC", "-pthread"][..]
+            } else if cfg!(windows) {
+                &["-shared"][..]
+            } else {
+                &["-shared", "-fPIC", "-pthread"][..]
+            })
+            .arg(&source)
+            .arg("-o")
+            .arg(&library);
+    }
+    let output = compiler.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    library
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use oxyproxy_api::{
         http::public::{responses::http::routes, state::PublicState},
         logging::{Logger, LoggingConfig},
@@ -442,6 +485,8 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
             WebSocketUpgrade as Upgrade,
         },
     };
+    const CREATED: &str = r#"{"type" : "response.created", "response":{"id":"replacement"}}"#;
+    const COMPLETED: &str = r#"{"type" : "response.done", "response":{"id":"replacement","status":"completed","output":[],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}"#;
     for retained in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let seen = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
@@ -466,8 +511,9 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
                     send(&mut socket, json!({"type":"error","status":429,"error":{"type":"insufficient_quota","message":"credential quota reached"}})).await;
                 } else {
                     assert_eq!(auth, "Bearer second-secret");
-                    send(&mut socket, json!({"type":"response.created","response":{"id":"replacement"}})).await;
-                    send(&mut socket, terminal("replacement", "response.completed")).await;
+                    socket.send(Message::Ping(Bytes::from_static(b"observer-fixture"))).await.unwrap();
+                    socket.send(Message::Text(format!("\n{CREATED}\t").into())).await.unwrap();
+                    socket.send(Message::Text(format!("\n{COMPLETED}\t").into())).await.unwrap();
                 }
                 while let Some(Ok(message)) = socket.recv().await {
                     if matches!(message, Message::Close(_)) { break; }
@@ -485,6 +531,7 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
         });
         let mut second = (*coordinator.scheduler.credential("native").unwrap()).clone();
         second.id = "second".into();
+        second.label = "Replacement fixture".into();
         second.registration_epoch = 0;
         second.credential_version = 0;
         second
@@ -502,44 +549,7 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
         let server = tokio::spawn(async move {
             axum::serve(listener, upstream).await.unwrap();
         });
-        let library = directory
-            .path()
-            .join(format!("scheduler.{}", std::env::consts::DLL_EXTENSION));
-        let mut compiler =
-            std::process::Command::new(std::env::var_os("CC").unwrap_or_else(|| {
-                if cfg!(target_env = "msvc") {
-                    "cl".into()
-                } else {
-                    "cc".into()
-                }
-            }));
-        compiler.current_dir(directory.path());
-        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/plugin/scheduler.c");
-        if cfg!(target_env = "msvc") {
-            compiler
-                .args(["/nologo", "/LD"])
-                .arg(&source)
-                .arg(format!("/Fe{}", library.display()));
-        } else {
-            compiler
-                .args(if cfg!(target_os = "macos") {
-                    &["-dynamiclib", "-fPIC", "-pthread"][..]
-                } else if cfg!(windows) {
-                    &["-shared"][..]
-                } else {
-                    &["-shared", "-fPIC", "-pthread"][..]
-                })
-                .arg(&source)
-                .arg("-o")
-                .arg(&library);
-        }
-        let output = compiler.output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let library = compile_native_observer(directory.path());
         let (observed_tx, mut observations) = tokio::sync::mpsc::unbounded_channel();
         let (release, gate) = std::sync::mpsc::channel();
         let gate = Arc::new(Mutex::new(Some(gate)));
@@ -551,6 +561,11 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
             Arc::new(move |context, method, bytes| {
                 assert_eq!(method, "host.log");
                 let value: Value = serde_json::from_slice(bytes).unwrap();
+                if value.get("Payload").is_some() {
+                    let request = context.request_context.as_ref().unwrap();
+                    assert_eq!(value["TraceID"], request.trace_id.as_ref());
+                    assert!(!context.cancellation.is_cancelled());
+                }
                 let request_id = context
                     .request_context
                     .as_ref()
@@ -573,7 +588,7 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
         for (method, result) in [
             (
                 "fixture.registration",
-                json!({"schema_version":11,"metadata":{"name":"ws-continuity","version":"fixture"},"capabilities":{"scheduler":true,"scheduler_continuity":true}}),
+                json!({"schema_version":11,"metadata":{"name":"ws-continuity","version":"fixture","author":"fixture","GitHubRepository":"https://github.com/example/fixture"},"capabilities":{"scheduler":true,"scheduler_continuity":true,"websocket_response_observer":true}}),
             ),
             (
                 "fixture.pick",
@@ -709,6 +724,48 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
             }
         );
         let observed = observed.lock().unwrap();
+        let events: Vec<_> = observed
+            .iter()
+            .filter(|(value, _)| value.get("Payload").is_some())
+            .collect();
+        assert_eq!(events.len(), if retained { 7 } else { 3 });
+        for (value, request_id) in &events {
+            assert_eq!(value["RequestID"], request_id.unwrap().to_string());
+            assert_eq!(value["Metadata"]["request_id"], value["RequestID"]);
+            assert_eq!(value["SourceFormat"], "openai-response");
+            assert_eq!(value["Model"], "gpt-5.4");
+            assert_eq!(value["RequestedModel"], "gpt-5.4");
+            assert_eq!(value["Provider"], "codex");
+            assert_eq!(
+                value["AuthLabel"],
+                if value["AuthID"] == "second" {
+                    "Replacement fixture"
+                } else {
+                    ""
+                }
+            );
+            assert_eq!(value["AuthType"], "api_key");
+            let payload = STANDARD.decode(value["Payload"].as_str().unwrap()).unwrap();
+            let upstream: Value = serde_json::from_slice(&payload).unwrap();
+            assert_eq!(value["EventType"], upstream["type"]);
+        }
+        let offset = events.len() - 3;
+        assert_eq!(events[offset].0["EventType"], "error");
+        assert_eq!(events[offset].0["AuthID"], "native");
+        for (index, payload) in [CREATED, COMPLETED].into_iter().enumerate() {
+            let event = &events[offset + index + 1].0;
+            assert_eq!(event["AuthID"], "second");
+            assert_eq!(
+                STANDARD.decode(event["Payload"].as_str().unwrap()).unwrap(),
+                payload.as_bytes()
+            );
+        }
+        if retained {
+            for (value, _) in &events[..offset] {
+                assert_eq!(value["RequestID"], events[0].0["RequestID"]);
+                assert_eq!(value["AuthID"], "native");
+            }
+        }
         let gates: Vec<_> = observed
             .iter()
             .filter(|(value, _)| value.get("phase").is_some())
@@ -718,8 +775,300 @@ async fn public_native_turns_wait_then_fail_over_after_credential_quota() {
         for (_, context) in gates {
             assert_eq!(*context, Some(request_id));
         }
+        drop(events);
         drop(observed);
         frontend.abort();
         server.abort();
+    }
+}
+
+async fn downstream_completed(socket: &mut wreq::ws::WebSocket) -> Value {
+    loop {
+        let event = downstream_event(socket).await;
+        assert_ne!(event["type"], "error", "{event}");
+        if event["type"] == "response.completed" {
+            return event["response"].clone();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_xai_native_resets_and_compaction_boundaries_preserve_continuations() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use oxyproxy_api::{
+        http::public::{responses::http::routes, state::PublicState},
+        logging::{Logger, LoggingConfig},
+        plugin::{NativePlugin, adapters::PluginAdapter},
+        providers::xai::XaiProvider,
+        transport::{
+            ConnectionPool, ProxyConfig, TransportProfile, TransportRequest,
+            WebSocketUpgrade as Upgrade,
+        },
+    };
+    for native in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let ws_sent = sent.clone();
+        let http_sent = sent.clone();
+        let fixture: Value =
+            serde_json::from_str(include_str!("fixtures/compat/xai/warmup_compaction.json"))
+                .unwrap();
+        let signature = fixture["signature"].clone();
+        let upstream = Router::new()
+            .route("/responses", get(move |ws: WebSocketUpgrade| {
+                let sent = ws_sent.clone();
+                async move { ws.on_upgrade(move |mut socket| async move {
+                    let mut index = 0;
+                    while let Some(Ok(Message::Text(text))) = socket.recv().await {
+                        sent.send(("websocket", serde_json::from_str::<Value>(&text).unwrap())).unwrap();
+                        let id = format!("turn-{index}");
+                        let created = json!({"type":"response.created","response":{"id":id,"model":"grok-4.6"}});
+                        socket.send(Message::Text(format!("\u{2003}{created}\n").into())).await.unwrap();
+                        send(&mut socket, terminal(&id, "response.completed")).await;
+                        index += 1;
+                    }
+                }) }
+            }).post(move |body: Bytes| {
+                let sent = http_sent.clone();
+                async move {
+                    sent.send(("http", serde_json::from_slice::<Value>(&body).unwrap())).unwrap();
+                    let completed = terminal("http-turn", "response.completed");
+                    axum::response::Response::builder().header("content-type", "text/event-stream")
+                        .body(axum::body::Body::from(format!("data: {completed}\n\n"))).unwrap()
+                }
+            }))
+            .route("/responses/compact", axum::routing::post(move |body: Bytes| {
+                let sent = sent.clone();
+                let signature = signature.clone();
+                async move {
+                    sent.send(("compact", serde_json::from_slice::<Value>(&body).unwrap())).unwrap();
+                    axum::Json(json!({"id":"cmp_boundary","output":[{"type":"compaction","encrypted_content":signature}],"usage":{"input_tokens":3,"output_tokens":1}}))
+                }
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let coordinator = Arc::new(coordinator(format!(
+            "http://{}",
+            listener.local_addr().unwrap()
+        )));
+        let upstream = tokio::spawn(async move {
+            axum::serve(listener, upstream).await.unwrap();
+        });
+        let mut credential = (*coordinator.scheduler.credential("native").unwrap()).clone();
+        credential.provider = "xai".into();
+        credential.models = Arc::from([Arc::from("grok-4.6")]);
+        credential
+            .attributes
+            .insert("websockets".into(), native.to_string());
+        coordinator
+            .scheduler
+            .register(Arc::new(credential))
+            .unwrap();
+        coordinator.registry.register(
+            "native".into(),
+            "xai".into(),
+            Arc::from([Arc::new(ModelInfo {
+                id: "grok-4.6".into(),
+                ..Default::default()
+            })]),
+        );
+        coordinator.register_executor(
+            "xai".into(),
+            Arc::new(ProviderExecutor::Xai(Arc::new(XaiProvider::new(
+                Arc::new(Transport::new(Default::default()).unwrap()),
+                Arc::new(json!({})),
+                Arc::new(Catalogs::embedded().unwrap()),
+                None,
+            )))),
+        );
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let plugins: Arc<[Arc<PluginAdapter>]> = if native {
+            let events = observed.clone();
+            let plugin = NativePlugin::load(
+                "xai-observer",
+                &compile_native_observer(directory.path()),
+                Arc::new(move |call, method, bytes| {
+                    assert_eq!(method, "host.log");
+                    let event = serde_json::from_slice::<Value>(bytes).unwrap();
+                    let request = call.request_context.unwrap();
+                    events.lock().unwrap().push((event, request.request_id));
+                    Ok(br#"{"ok":true,"result":null}"#.to_vec())
+                }),
+            )
+            .unwrap();
+            plugin.rpc::<Value>(CancellationToken::new(), "fixture.registration", &json!({"ok":true,"result":{
+                "schema_version":3,"metadata":{"name":"xai-observer","version":"fixture","author":"fixture","GitHubRepository":"https://github.com/example/fixture"},
+                "capabilities":{"websocket_response_observer":true}
+            }})).await.unwrap();
+            Arc::from([
+                PluginAdapter::register(plugin, CancellationToken::new(), b"{}")
+                    .await
+                    .unwrap(),
+            ])
+        } else {
+            Arc::from([])
+        };
+        coordinator.set_plugins(plugins.clone());
+        let config = Arc::new(Config::parse_yaml(b"api-keys: [native-client-secret]\n").unwrap());
+        let state = Arc::new(PublicState {
+            coordinator: coordinator.clone(),
+            logger: Arc::new(Logger::new(LoggingConfig {
+                request_log: false,
+                commercial_mode: false,
+                error_logs_max_files: 0,
+                logs_max_total_size_mb: 0,
+                directory: directory.path().join("logs"),
+                version: "fixture".into(),
+            })),
+            config: Arc::new(std::sync::RwLock::new(config)),
+            catalogs: Arc::new(Catalogs::embedded().unwrap()),
+            home: None,
+            plugins: Arc::new(std::sync::RwLock::new(plugins)),
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("ws://{}/v1/responses", listener.local_addr().unwrap());
+        let frontend = tokio::spawn(async move {
+            axum::serve(listener, routes(state)).await.unwrap();
+        });
+        let transport = Transport::new(Default::default()).unwrap();
+        let Upgrade::Connected { mut socket, .. } = transport
+            .websocket(
+                TransportRequest {
+                    method: http::Method::GET,
+                    uri: uri.parse().unwrap(),
+                    headers: HeaderMap::from_iter([(
+                        http::header::AUTHORIZATION,
+                        "Bearer native-client-secret".parse().unwrap(),
+                    )]),
+                    ordered_headers: vec![],
+                    body: Bytes::new(),
+                    profile: TransportProfile::Standard,
+                    proxy: ProxyConfig::Direct,
+                    tls: None,
+                    pool: ConnectionPool::Disabled,
+                    timeout: None,
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("public upgrade rejected")
+        };
+        socket.send(wreq::ws::message::Message::text(json!({"type":"response.create","model":"grok-4.6","input":[{"role":"user","content":"old"}]}).to_string())).await.unwrap();
+        downstream_completed(&mut socket).await;
+        assert_eq!(
+            received.recv().await.unwrap().0,
+            if native { "websocket" } else { "http" }
+        );
+        if native {
+            socket
+                .send(wreq::ws::message::Message::text(
+                    json!({"type":"response.create","input":[{"role":"user","content":"reset"}]})
+                        .to_string(),
+                ))
+                .await
+                .unwrap();
+            let reset = downstream_completed(&mut socket).await;
+            let (_, request) = received.recv().await.unwrap();
+            assert!(
+                request.get("previous_response_id").is_none(),
+                "reset acquired a parent: {request}"
+            );
+            assert_eq!(request["input"], json!([{"role":"user","content":"reset"}]));
+            socket.send(wreq::ws::message::Message::text(json!({"type":"response.create","previous_response_id":reset["id"],"input":[{"role":"user","content":"continue"}]}).to_string())).await.unwrap();
+            downstream_completed(&mut socket).await;
+            assert_eq!(
+                received.recv().await.unwrap().1["previous_response_id"],
+                "turn-1"
+            );
+            socket
+                .send(wreq::ws::message::Message::text(
+                    json!({"type":"response.append","input":[{"role":"user","content":"append"}]})
+                        .to_string(),
+                ))
+                .await
+                .unwrap();
+            downstream_completed(&mut socket).await;
+            assert_eq!(
+                received.recv().await.unwrap().1["previous_response_id"],
+                "turn-2"
+            );
+        }
+        socket
+            .send(wreq::ws::message::Message::text(
+                json!({"type":"response.create","input":[{"type":"compaction_trigger"}]})
+                    .to_string(),
+            ))
+            .await
+            .unwrap();
+        let compacted = downstream_completed(&mut socket).await;
+        assert_eq!(compacted["output"][0]["type"], "compaction");
+        assert_eq!(received.recv().await.unwrap().0, "compact");
+        socket.send(wreq::ws::message::Message::text(json!({"type":"response.append","input":[{"role":"user","content":"after compact"}]}).to_string())).await.unwrap();
+        downstream_completed(&mut socket).await;
+        let (route, request) = received.recv().await.unwrap();
+        assert_eq!(route, if native { "websocket" } else { "http" });
+        assert!(request.get("previous_response_id").is_none());
+        let input = request["input"].as_array().unwrap();
+        assert_eq!(
+            input.len(),
+            2,
+            "stale history replayed after compaction: {request}"
+        );
+        assert_eq!(input[0]["type"], "compaction");
+        assert_eq!(input[1]["content"], "after compact");
+        assert!(
+            input
+                .iter()
+                .all(|item| item["type"] != "compaction_trigger")
+        );
+        if native {
+            socket
+                .send(wreq::ws::message::Message::text(
+                    json!({"type":"response.create","input":[{"type":"compaction_trigger"}]})
+                        .to_string(),
+                ))
+                .await
+                .unwrap();
+            downstream_completed(&mut socket).await;
+            assert_eq!(received.recv().await.unwrap().0, "compact");
+            socket.send(wreq::ws::message::Message::text(json!({"type":"response.create","input":[{"role":"user","content":"reset after compact"}]}).to_string())).await.unwrap();
+            downstream_completed(&mut socket).await;
+            let (route, request) = received.recv().await.unwrap();
+            assert_eq!(route, "websocket");
+            assert!(request.get("previous_response_id").is_none());
+            assert_eq!(
+                request["input"],
+                json!([{"role":"user","content":"reset after compact"}])
+            );
+            let observed = observed.lock().unwrap();
+            assert_eq!(observed.len(), 12);
+            for pair in observed.chunks_exact(2) {
+                let [(created, request_id), (completed, completed_id)] = pair else {
+                    unreachable!()
+                };
+                assert_eq!(completed_id, request_id);
+                assert_eq!(created["EventType"], "response.created");
+                assert_eq!(completed["EventType"], "response.completed");
+                for event in [created, completed] {
+                    assert_eq!(event["RequestID"], request_id.to_string());
+                    assert_eq!(event["Provider"], "xai");
+                    assert_eq!(event["AuthID"], "native");
+                    assert_eq!(event["Model"], "grok-4.6");
+                }
+            }
+            let created =
+                json!({"type":"response.created","response":{"id":"turn-0","model":"grok-4.6"}});
+            assert_eq!(
+                STANDARD
+                    .decode(observed[0].0["Payload"].as_str().unwrap())
+                    .unwrap(),
+                created.to_string().as_bytes()
+            );
+        }
+        socket.close(1000, "finished").await.unwrap();
+        coordinator.tasks.shutdown().await.unwrap();
+        frontend.abort();
+        upstream.abort();
     }
 }

@@ -10,6 +10,11 @@ use http::{HeaderMap, Request, StatusCode};
 use oxyproxy_api::{
     config::Config,
     core::{CredentialSnapshot, coordinator::Coordinator},
+    home::{
+        HomeClient, HomeConfig,
+        lifecycle::HomeRuntime,
+        resp::{Connection, Frame},
+    },
     http::public::{search::routes, state::PublicState},
     logging::{Logger, LoggingConfig},
     providers::{ProviderExecutor, codex::CodexProvider},
@@ -23,7 +28,9 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, RwLock},
 };
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 
 struct Wire {
@@ -33,6 +40,7 @@ struct Wire {
 }
 struct Fixture {
     _directory: tempfile::TempDir,
+    base_url: String,
     state: Arc<PublicState>,
     app: Router,
     received: mpsc::UnboundedReceiver<Wire>,
@@ -98,7 +106,7 @@ impl Fixture {
                     proxy_url: "direct".into(),
                     capacity: 8,
                     priority,
-                    models: vec![Arc::from("sol-alias")].into(),
+                    models: vec![Arc::from("vendor/sol-alias")].into(),
                     attributes: BTreeMap::from([
                         ("api_key".into(), format!("upstream-{id}")),
                         ("base_url".into(), base.clone()),
@@ -118,7 +126,7 @@ impl Fixture {
                 id.into(),
                 "codex".into(),
                 vec![Arc::new(ModelInfo {
-                    id: "sol-alias".into(),
+                    id: "vendor/sol-alias".into(),
                     ..Default::default()
                 })]
                 .into(),
@@ -159,6 +167,7 @@ impl Fixture {
             plugins: Arc::new(RwLock::new(Arc::from([]))),
         });
         Self {
+            base_url: base,
             app: routes(state.clone()),
             _directory: directory,
             state,
@@ -294,4 +303,173 @@ async fn search_preserves_no_model_and_upstream_errors() {
         }
     }
     f.state.coordinator.tasks.join().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn home_alpha_search_forwards_query_credentials_and_joined_duplicate_headers() {
+    let mut fixture = Fixture::new().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let authority = listener.local_addr().unwrap().to_string();
+    let peer_stop = CancellationToken::new();
+    let stop = peer_stop.clone();
+    let (dispatch_sender, mut dispatches) = mpsc::unbounded_channel::<Value>();
+    let reply = serde_json::to_vec(&json!({
+        "auth": {
+            "id": "home-search",
+            "provider": "codex",
+            "status": "active",
+            "attributes": {
+                "api_key": "upstream-home",
+                "base_url": fixture.base_url.clone(),
+                "codex_alpha_search": "true"
+            }
+        },
+        "auth_index": "home-search",
+        "model": "gpt-6.1-sol"
+    }))
+    .unwrap();
+    let peer = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            let accepted = tokio::select! {
+                _ = stop.cancelled() => break,
+                accepted = listener.accept() => accepted.unwrap(),
+            };
+            let stop = stop.clone();
+            let sender = dispatch_sender.clone();
+            let reply = reply.clone();
+            connections.spawn(async move {
+                let mut connection = Connection::new(accepted.0);
+                loop {
+                    let frame = tokio::select! {
+                        _ = stop.cancelled() => break,
+                        frame = connection.receive() => match frame {
+                            Ok(frame) => frame,
+                            Err(_) => break,
+                        },
+                    };
+                    let Frame::Array(Some(parts)) = frame else {
+                        break;
+                    };
+                    let parts: Vec<Bytes> = parts
+                        .into_iter()
+                        .map(|part| part.bytes().unwrap().unwrap())
+                        .collect();
+                    let response = match parts[0].as_ref() {
+                        b"PING" => Bytes::from_static(b"+PONG\r\n"),
+                        b"SUBSCRIBE" => {
+                            Bytes::from_static(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nconfig\r\n:1\r\n")
+                        }
+                        b"GET" => {
+                            let body = if parts[1].as_ref() == b"config" {
+                                Bytes::from_static(b"home-scheduler-protocol: 2\n")
+                            } else {
+                                Bytes::from_static(b"{}")
+                            };
+                            Bytes::from(
+                                [
+                                    format!("${}\r\n", body.len()).as_bytes(),
+                                    body.as_ref(),
+                                    b"\r\n",
+                                ]
+                                .concat(),
+                            )
+                        }
+                        b"RPOP" => {
+                            sender
+                                .send(serde_json::from_slice(&parts[1]).unwrap())
+                                .unwrap();
+                            Bytes::from(
+                                [
+                                    format!("${}\r\n", reply.len()).as_bytes(),
+                                    reply.as_ref(),
+                                    b"\r\n",
+                                ]
+                                .concat(),
+                            )
+                        }
+                        _ => Bytes::from_static(b":1\r\n"),
+                    };
+                    if connection.stream.write_all(&response).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        while connections.join_next().await.is_some() {}
+    });
+    let client = HomeClient::new(
+        HomeConfig::new(authority),
+        Arc::new(Transport::new(Default::default()).unwrap()),
+    );
+    let runtime = Arc::new(HomeRuntime::new(client.clone()));
+    let mut ready = runtime.subscribe();
+    let cancel = CancellationToken::new();
+    let running = tokio::spawn({
+        let runtime = runtime.clone();
+        let cancel = cancel.clone();
+        async move {
+            runtime
+                .run(cancel, |_, _| async { Ok(()) }, |_, _| async { Ok(()) })
+                .await
+        }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while ready.borrow().is_none() {
+            ready.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    fixture
+        .state
+        .coordinator
+        .set_home(client.clone(), runtime.releases.clone());
+    fixture.state.logger.set_home(Some(client.clone()));
+    fixture.app = routes(Arc::new(PublicState {
+        coordinator: fixture.state.coordinator.clone(),
+        logger: fixture.state.logger.clone(),
+        config: fixture.state.config.clone(),
+        catalogs: fixture.state.catalogs.clone(),
+        home: Some(runtime),
+        plugins: fixture.state.plugins.clone(),
+    }));
+
+    for (uri, headers, expected) in [
+        (
+            "/v1/alpha/search?key=query-home-key",
+            vec![],
+            ("x-goog-api-key", "query-home-key"),
+        ),
+        (
+            "/v1/alpha/search",
+            vec![("x-api-key", "first-key"), ("x-api-key", "second-key")],
+            ("x-api-key", "first-key, second-key"),
+        ),
+    ] {
+        let mut request = Request::post(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"model":"sol-alias","commands":{}}"#))
+            .unwrap();
+        for (name, value) in headers {
+            request.headers_mut().append(name, value.parse().unwrap());
+        }
+        let response = fixture.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let dispatch = tokio::time::timeout(std::time::Duration::from_secs(3), dispatches.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(dispatch["headers"][expected.0], expected.1);
+        let wire = fixture.wire().await;
+        assert_eq!(wire.path, "/v1/alpha/search");
+        assert_eq!(wire.headers["authorization"], "Bearer upstream-home");
+    }
+
+    cancel.cancel();
+    running.await.unwrap().unwrap();
+    peer_stop.cancel();
+    peer.await.unwrap();
+    fixture.state.coordinator.tasks.shutdown().await.unwrap();
 }

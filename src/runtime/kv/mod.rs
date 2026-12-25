@@ -1,7 +1,9 @@
+mod lifecycle;
 use super::{Result, RuntimeError};
 use bbolt_rs::{
     Bolt, BoltOptions, BucketApi, BucketRwApi, DbApi, DbRwAPI, TxApi, TxRwApi, TxRwRefApi,
 };
+pub use lifecycle::{KvLifecycle, KvStoreHandle, configured_path, resolve_configured_path};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -94,6 +96,26 @@ impl BoltStore {
                     .expect("current timestamp fits nanos")
             }),
         )
+    }
+    pub fn open_in_memory() -> Result<Self> {
+        Self::open_in_memory_with_clock(Arc::new(|| {
+            chrono::Utc::now()
+                .timestamp_nanos_opt()
+                .expect("current timestamp fits nanos")
+        }))
+    }
+    fn open_in_memory_with_clock(now: Arc<dyn Fn() -> i64 + Send + Sync>) -> Result<Self> {
+        let mut db = BoltOptions::builder().build().open_mem().map_err(storage)?;
+        db.update(|mut tx| {
+            tx.create_bucket_if_not_exists(BUCKET)?;
+            Ok(())
+        })
+        .map_err(storage)?;
+        Ok(Self {
+            db: Mutex::new(Some(db)),
+            path: PathBuf::new(),
+            now,
+        })
     }
     pub fn open_with_clock(path: &Path, now: Arc<dyn Fn() -> i64 + Send + Sync>) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -351,6 +373,9 @@ impl BoltStore {
         names
             .iter()
             .map(|name| {
+                if name.trim().is_empty() {
+                    return Ok(None);
+                }
                 bucket
                     .get(key(name)?)
                     .map(|bytes| {

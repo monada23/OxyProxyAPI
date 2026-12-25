@@ -73,7 +73,7 @@ pub fn apply(body: &mut Value, input: PayloadInput<'_>) -> PayloadChanges {
                     path::write(body, &tools_path, Some(Value::Array(filtered))).unwrap_or(false);
             }
         }
-        if path::get(body, &choice_path).is_some_and(|v| choice_is_image(&v)) {
+        if path::get(body, &choice_path).is_some_and(|v| choice_is_image(&v, false)) {
             stripped_choice = path::write(body, &choice_path, None).unwrap_or(false);
             changes.changed |= stripped_choice;
         }
@@ -81,26 +81,7 @@ pub fn apply(body: &mut Value, input: PayloadInput<'_>) -> PayloadChanges {
     let Some(rules) = input.config.get("payload") else {
         return changes;
     };
-    let mut models = Vec::with_capacity(3 + input.source_model_ids.len());
-    for candidate in [
-        input.model.trim(),
-        parse_suffix(input.requested_model.trim()).model,
-        input.requested_model.trim(),
-    ] {
-        if !candidate.is_empty()
-            && !models
-                .iter()
-                .any(|v: &&str| v.eq_ignore_ascii_case(candidate))
-        {
-            models.push(candidate);
-        }
-    }
-    for candidate in input.source_model_ids {
-        let candidate = candidate.trim();
-        if !candidate.is_empty() && !models.contains(&candidate) {
-            models.push(candidate);
-        }
-    }
+    let models = model_candidates(input.model, input.requested_model, input.source_model_ids);
     if models.is_empty() {
         return changes;
     }
@@ -280,7 +261,7 @@ pub fn apply(body: &mut Value, input: PayloadInput<'_>) -> PayloadChanges {
     }
     if let Some(index) = auto_image {
         if !(user_choice
-            && path::get(body, &choice_path).is_some_and(|choice| choice_is_image(&choice)))
+            && path::get(body, &choice_path).is_some_and(|choice| choice_is_image(&choice, true)))
             && incompatible_image(body, &input)
         {
             if path::write(body, &format!("{tools_path}.{index}"), None).unwrap_or(false) {
@@ -356,6 +337,85 @@ fn full(root: &str, name: &str) -> String {
     }
 }
 
+pub(crate) fn model_candidates<'a>(
+    model: &'a str,
+    requested: &'a str,
+    source_ids: &[&'a str],
+) -> Vec<&'a str> {
+    let mut models = Vec::with_capacity(3 + source_ids.len());
+    for candidate in [
+        model.trim(),
+        parse_suffix(requested.trim()).model,
+        requested.trim(),
+    ] {
+        if !candidate.is_empty()
+            && !models
+                .iter()
+                .any(|m: &&str| m.eq_ignore_ascii_case(candidate))
+        {
+            models.push(candidate);
+        }
+    }
+    for candidate in source_ids {
+        let candidate = candidate.trim();
+        if !candidate.is_empty() && !models.contains(&candidate) {
+            models.push(candidate);
+        }
+    }
+    models
+}
+
+pub(crate) fn selectors_match(
+    rule: &Value,
+    models: &[&str],
+    target: &str,
+    source: &str,
+    headers: &HeaderMap,
+) -> bool {
+    rule["models"].as_array().is_some_and(|selectors| {
+        selectors
+            .iter()
+            .any(|selector| matches_selector(selector, models, target, source, headers))
+    })
+}
+
+fn matches_selector(
+    selector: &Value,
+    models: &[&str],
+    target: &str,
+    source: &str,
+    headers: &HeaderMap,
+) -> bool {
+    let name = selector["name"].as_str().unwrap_or("").trim();
+    let protocol_target = selector["protocol"].as_str().unwrap_or("").trim();
+    let protocol_source = selector["from-protocol"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    !name.is_empty()
+        && models
+            .iter()
+            .any(|model| path::glob(name, model.trim(), false))
+        && (protocol_target.is_empty()
+            || target.is_empty()
+            || protocol_target.eq_ignore_ascii_case(target))
+        && (protocol_source.is_empty()
+            || protocol(&protocol_source) == protocol(&source.trim().to_lowercase()))
+        && !selector["headers"].as_object().is_some_and(|conditions| {
+            conditions.iter().any(|(key, pattern)| {
+                !key.trim().is_empty()
+                    && !headers
+                        .get_all(key.trim())
+                        .iter()
+                        .filter_map(|value| value.to_str().ok())
+                        .any(|value| {
+                            path::glob(pattern.as_str().unwrap_or(""), value.trim(), false)
+                        })
+            })
+        })
+}
+
 fn protocol(name: &str) -> &str {
     match name {
         "openai-response" | "openai-responses" | "response" => "responses",
@@ -368,56 +428,13 @@ fn matches_rule(body: &Value, rule: &Value, input: &PayloadInput<'_>, models: &[
         .and_then(Value::as_array)
         .is_some_and(|selectors| {
             selectors.iter().any(|selector| {
-                let name = selector
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim();
-                let target = selector
-                    .get("protocol")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim();
-                let source = selector
-                    .get("from-protocol")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .to_lowercase();
-                if name.is_empty()
-                    || !models
-                        .iter()
-                        .any(|model| path::glob(name, model.trim(), false))
-                    || (!target.is_empty()
-                        && !input.protocol.is_empty()
-                        && !target.eq_ignore_ascii_case(input.protocol))
-                    || (!source.is_empty()
-                        && protocol(&source)
-                            != protocol(&input.source_protocol.trim().to_lowercase()))
-                {
-                    return false;
-                }
-                if selector
-                    .get("headers")
-                    .and_then(Value::as_object)
-                    .is_some_and(|headers| {
-                        headers.iter().any(|(key, pattern)| {
-                            !key.trim().is_empty()
-                                && !input
-                                    .headers
-                                    .get_all(key.trim())
-                                    .iter()
-                                    .filter_map(|v| v.to_str().ok())
-                                    .any(|value| {
-                                        path::glob(
-                                            pattern.as_str().unwrap_or(""),
-                                            value.trim(),
-                                            false,
-                                        )
-                                    })
-                        })
-                    })
-                {
+                if !matches_selector(
+                    selector,
+                    models,
+                    input.protocol,
+                    input.source_protocol,
+                    input.headers,
+                ) {
                     return false;
                 }
                 for (field, negated) in [("match", false), ("not-match", true)] {
@@ -478,7 +495,7 @@ fn equivalent(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn choice_is_image(value: &Value) -> bool {
+fn choice_is_image(value: &Value, include_allowed_tools: bool) -> bool {
     if let Some(value) = value.as_str() {
         return value.trim().eq_ignore_ascii_case("image_generation");
     }
@@ -495,7 +512,7 @@ fn choice_is_image(value: &Value) -> bool {
             .get("name")
             .and_then(Value::as_str)
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("image_generation")),
-        "allowed_tools" => value
+        "allowed_tools" if include_allowed_tools => value
             .get("tools")
             .and_then(Value::as_array)
             .is_some_and(|tools| {

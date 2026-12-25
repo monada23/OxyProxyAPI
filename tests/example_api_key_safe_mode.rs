@@ -300,9 +300,19 @@ mod native {
                 .get("api-keys"),
             Some(&json!(["strong-fixture-key"]))
         );
-        let released = wire(address, "GET", "/v1/models", "");
-        assert!(!released.contains("x-cpa-safe-mode"), "{released}");
-        assert!(!released.contains("unsafe_example_api_key"));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let released = loop {
+            let response = wire(address, "GET", "/v1/models", "");
+            if !response.contains("x-cpa-safe-mode") {
+                break response;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "configuration did not reload: {response}"
+            );
+            std::thread::yield_now();
+        };
+        assert!(released.starts_with("HTTP/1.1 401 "), "{released}");
         let panel = wire(address, "GET", "/management.html", "");
         assert!(panel.contains("native fixture management"), "{panel}");
         assert!(

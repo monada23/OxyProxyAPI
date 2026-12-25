@@ -9,6 +9,7 @@ use super::{
     cli::{self, CliOptions},
     command_line::{CommandLine, HostConfigSummary},
     credentials::Credentials,
+    discovery::advertiser,
     discovery::{self, DiscoveryOptions},
     modes::{self, CommandMode},
     oauth::OAuthManager,
@@ -157,7 +158,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         )
         .await
     };
-    let commands = CommandLine::register(bootstrap.adapters(), stop.child_token()).await;
+    let mut commands = CommandLine::register(&bootstrap.adapters(), stop.child_token()).await;
     let mut options = match CliOptions::parse(arguments.iter().cloned(), commands.flag_specs()) {
         Ok(options) => options,
         Err(error) => {
@@ -206,7 +207,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         let environment = Environment::load(&cwd);
         match run_configured(
             &options,
-            &commands,
+            &mut commands,
             &args,
             bootstrap,
             &cwd,
@@ -246,7 +247,7 @@ async fn signal(stop: CancellationToken) {
 }
 async fn run_configured(
     options: &CliOptions,
-    commands: &CommandLine,
+    commands: &mut CommandLine,
     args: &[String],
     bootstrap: Arc<bootstrap::BootstrapPlugins>,
     cwd: &Path,
@@ -254,18 +255,13 @@ async fn run_configured(
     stop: &CancellationToken,
 ) -> Result<i32> {
     let transport = Arc::new(Transport::new(TransportConfig::default()).map_err(invalid)?);
-    let config_path = PathBuf::from(options.string("config"));
+    let mut config_path = PathBuf::from(options.string("config"));
     let jwt = if options.string("home-jwt").trim().is_empty() {
         env.lookup("HOME_JWT").unwrap_or_default()
     } else {
         options.string("home-jwt").trim().to_owned()
     };
     let cloud = env.0.get("DEPLOY").is_some_and(|value| value == "cloud");
-    let seed = match std::fs::read(cwd.join("config.example.yaml")) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
     let mut home_settings = None;
     let mut home_initial_config = None;
     let mut bootstrap_home = None;
@@ -276,6 +272,18 @@ async fn run_configured(
         config_path.clone(),
         |name| env.0.get(name).cloned(),
     );
+    let seed = if matches!(
+        &backend,
+        BackendConfig::Postgres { .. } | BackendConfig::S3 { .. } | BackendConfig::Git { .. }
+    ) {
+        match std::fs::read(cwd.join("config.example.yaml")) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        None
+    };
     let config = if !jwt.is_empty() {
         let claims = certificate::EnrollmentClaims::parse(&jwt).map_err(invalid)?;
         let mut settings = tokio::time::timeout(
@@ -337,11 +345,12 @@ async fn run_configured(
             None => None,
         }
     };
+    let config_unavailable = config.is_none();
     let config_missing = config.as_ref().is_none_or(|config| config.port() == 0);
     let mut config = config.unwrap_or(Config::parse_yaml(b"{}\n").map_err(invalid)?);
     let auth_dir = match (&backend, &authority) {
         (BackendConfig::Local { .. }, _) | (_, None) => env.resolve_auth_dir(config.auth_dir())?,
-        (_, Some(authority)) => authority.auth_dir().to_path_buf(),
+        (_, Some(authority)) => authority.auth_dir(),
     };
     config.value["auth-dir"] = json!(auth_dir.to_string_lossy());
     if matches!(backend, BackendConfig::Local { .. }) {
@@ -358,25 +367,16 @@ async fn run_configured(
         .await?
         .map(Arc::new);
     }
+    if let Some(authority) = &authority {
+        config_path = authority.config_path().to_path_buf();
+    }
     let mut credentials = authority
         .as_ref()
         .map(|authority| Credentials::open_with_authority(authority.clone()).map(Arc::new))
         .transpose()?;
-    let host = HostConfigSummary {
-        auth_dir: auth_dir.to_string_lossy().into_owned(),
-        proxy_url: config.value["proxy-url"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
-        force_model_prefix: config.value["force-model-prefix"]
-            .as_bool()
-            .unwrap_or(false),
-        oauth_model_alias: serde_json::from_value(config.value["oauth-model-alias"].clone()).ok(),
-        excluded_models: serde_json::from_value(config.value["oauth-excluded-models"].clone()).ok(),
-    };
     let mut application = None;
     if commands.has_triggered(options) {
-        let app = if cloud && config_missing {
+        let app = if cloud && config_unavailable {
             None
         } else {
             drop(credentials.take());
@@ -391,6 +391,7 @@ async fn run_configured(
                     home_initial_config: home_initial_config.take(),
                     bootstrap_plugins: Some(bootstrap.clone()),
                     local_model: options.boolean("local-model"),
+                    writable_path: env.lookup("WRITABLE_PATH").map(PathBuf::from),
                     ..Default::default()
                 },
             )
@@ -401,12 +402,28 @@ async fn run_configured(
             let app = opened?;
             Some(app)
         };
+        bootstrap.close();
+        let plugins = app.as_ref().map_or_else(
+            || Arc::from([]),
+            |app| {
+                app.plugins
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+            },
+        );
+        let accepted_config = app
+            .as_ref()
+            .map(|app| app.config.read().unwrap_or_else(|e| e.into_inner()).clone());
+        let config = accepted_config.as_deref().unwrap_or(&config);
+        let host = HostConfigSummary::from_config(&config.value, &auth_dir.to_string_lossy());
         let result = commands
             .execute(
+                &plugins,
                 options,
                 args.first().map(String::as_str).unwrap_or_default(),
                 args.get(1..).unwrap_or_default(),
-                options.string("config"),
+                config_path.to_string_lossy().as_ref(),
                 &host,
                 app.as_ref()
                     .map_or(credentials.as_deref(), |app| app.credentials.as_deref()),
@@ -419,8 +436,10 @@ async fn run_configured(
             client.close();
         }
         if result.handled {
-            if let Some(app) = app {
-                app.shutdown().await?;
+            if let Some(app) = app
+                && let Err(error) = app.shutdown().await
+            {
+                eprintln!("{error}");
             }
             return Ok(result.exit_code);
         }
@@ -431,7 +450,7 @@ async fn run_configured(
         let result = if let Some(app) = application.take() {
             let result = run_builtin(
                 options,
-                mode,
+                mode.clone(),
                 &config,
                 app.credentials.clone(),
                 app.transport.clone(),
@@ -441,17 +460,25 @@ async fn run_configured(
             app.shutdown().await?;
             result
         } else {
-            run_builtin(options, mode, &config, credentials, transport, stop).await
+            run_builtin(options, mode.clone(), &config, credentials, transport, stop).await
         };
         if let Some(client) = bootstrap_home.take() {
             client.close();
         }
         if let Err(error) = result {
             eprintln!("{error}");
+            return Ok(if callback_bind_conflict(mode, &error) {
+                13
+            } else {
+                0
+            });
         }
         return Ok(0);
     }
     if cloud && config_missing {
+        if let Some(app) = application.take() {
+            app.shutdown().await?;
+        }
         if let Some(client) = bootstrap_home.take() {
             client.close();
         }
@@ -489,6 +516,7 @@ async fn run_configured(
                 home_initial_config,
                 bootstrap_plugins: Some(bootstrap.clone()),
                 local_model: options.boolean("local-model"),
+                writable_path: env.lookup("WRITABLE_PATH").map(PathBuf::from),
                 ..Default::default()
             },
         )
@@ -496,6 +524,7 @@ async fn run_configured(
         if let Some(client) = bootstrap_home.take() {
             client.close();
         }
+        bootstrap.close();
         let app = opened?;
         drop(bootstrap);
         app
@@ -566,6 +595,10 @@ async fn run_builtin(
     println!("Authentication saved to {}", credential.file_name);
     Ok(())
 }
+fn callback_bind_conflict(mode: CommandMode, error: &RuntimeError) -> bool {
+    matches!(mode, CommandMode::SiwcBind | CommandMode::BrowserLogin(_))
+        && matches!(error, RuntimeError::Io(error) if error.kind() == std::io::ErrorKind::AddrInUse)
+}
 pub fn management_base_url(options: &CliOptions, config: &Config) -> String {
     if !options.string("management-base-url").trim().is_empty() {
         return options.string("management-base-url").trim().into();
@@ -605,7 +638,10 @@ async fn serve_application(
         options.boolean("standalone"),
         false,
         app.home.is_some()
-            || config.get("home.enabled").and_then(Value::as_bool).unwrap_or(false),
+            || config
+                .get("home.enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
     );
     let password = if standalone && options.string("password").is_empty() {
         Some(format!(
@@ -626,7 +662,7 @@ async fn serve_application(
     ));
     let frontend =
         frontend::Frontend::new(app.config.clone(), app.transport.clone(), config_path, env);
-    let router = super::http::router(
+    let mut router = super::http::router(
         app.clone(),
         redis.clone(),
         password.clone(),
@@ -634,6 +670,22 @@ async fn serve_application(
     )
     .await?
     .merge(frontend.routes());
+    let serving_stop = stop.child_token();
+    let keep_alive = if !standalone {
+        if let Some(password) = password.as_ref() {
+            let (routes, task) =
+                super::http::keep_alive_router(password.clone().into(), serving_stop.clone());
+            router = router.merge(routes.layer(axum::middleware::from_fn_with_state(
+                app.clone(),
+                super::http::home_gate,
+            )));
+            Some(task)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let router = super::http::finish_router(router, app.config.clone(), safe_mode_enabled);
     let listener = tokio::net::TcpListener::bind((
         if config.host().is_empty() {
@@ -644,47 +696,89 @@ async fn serve_application(
         config.port(),
     ))
     .await?;
-    let serving_stop = stop.child_token();
+    let endpoint = listener.local_addr()?;
+    let advertiser = advertiser::spawn(
+        endpoint,
+        config.clone(),
+        app.config.clone(),
+        serving_stop.child_token(),
+        env,
+        app.config_changed.clone(),
+    );
     let updater = tokio::spawn(frontend.updater(serving_stop.child_token()));
-    let result = if standalone {
-        let server = tokio::spawn(super::server::serve(
-            listener,
-            app.config.clone(),
-            router,
-            redis,
-            serving_stop.clone(),
-        ));
-        let client = Arc::new(ManagementClient::new(
-            format!("http://127.0.0.1:{}", config.port()),
-            password.unwrap_or_default(),
-            app.transport.clone(),
-        ));
-        let ready=async {let mut backoff=Duration::from_millis(100);for _ in 0..30 {if client.supports_v8().await.is_ok(){return Ok(());}tokio::select!{_=serving_stop.cancelled()=>return Err(invalid("embedded server stopped")),_=tokio::time::sleep(backoff)=>{}}backoff=(backoff.mul_f64(1.5)).min(Duration::from_secs(1));}Err(invalid("TUI error: embedded server is not ready"))}.await;
-        let result = match ready {
-            Ok(()) => tui::run_mode(
-                client,
-                serving_stop.child_token(),
-                true,
-                log_hook.as_ref().map(|(hook, _)| hook.clone()),
-            ).await,
-            Err(error) => Err(error),
-        };
-        serving_stop.cancel();
-        let finished = server.await?;
-        result.and(finished)
-    } else {
-        super::server::serve(
-            listener,
-            app.config.clone(),
-            router,
-            redis,
-            serving_stop.clone(),
-        )
-        .await
+    let serving = async {
+        if standalone {
+            let server = tokio::spawn(super::server::serve(
+                listener,
+                config.clone(),
+                app.config.clone(),
+                router,
+                redis,
+                serving_stop.clone(),
+            ));
+            let client = Arc::new(ManagementClient::new(
+                format!("http://127.0.0.1:{}", config.port()),
+                password.unwrap_or_default(),
+                app.transport.clone(),
+            ));
+            let ready=async {let mut backoff=Duration::from_millis(100);for _ in 0..30 {if client.supports_v8().await.is_ok(){return Ok(());}tokio::select!{_=serving_stop.cancelled()=>return Err(invalid("embedded server stopped")),_=tokio::time::sleep(backoff)=>{}}backoff=(backoff.mul_f64(1.5)).min(Duration::from_secs(1));}Err(invalid("TUI error: embedded server is not ready"))}.await;
+            let result = match ready {
+                Ok(()) => {
+                    tui::run_mode(
+                        client,
+                        serving_stop.child_token(),
+                        true,
+                        log_hook.as_ref().map(|(hook, _)| hook.clone()),
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            serving_stop.cancel();
+            let finished = server.await?;
+            result.and(finished)
+        } else {
+            super::server::serve(
+                listener,
+                config.clone(),
+                app.config.clone(),
+                router,
+                redis,
+                serving_stop.clone(),
+            )
+            .await
+        }
+    };
+    tokio::pin!(serving);
+    let result = tokio::select! {
+        result = &mut serving => result,
+        _ = app.stop.cancelled() => {
+            serving_stop.cancel();
+            serving.await
+        }
     };
     serving_stop.cancel();
     let _ = updater.await;
+    let _ = advertiser.await;
+    if let Some(keep_alive) = keep_alive {
+        let _ = keep_alive.await;
+    }
     result
+}
+fn duration_text(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    if seconds >= 60 {
+        format!("{}m{}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+fn discovery_scan_message(service: &str, timeout: Duration) -> String {
+    format!(
+        "Scanning LAN for AI Gateways ({service})... (timeout {})",
+        duration_text(timeout)
+    )
 }
 fn discover_usage() -> String {
     "Usage of discover:\n  -config string\n    Configure File Path\n  -exclude value\n    Comma-separated interface names to skip\n  -include value\n    Comma-separated interface names to scan\n  -json\n    Output in JSON format\n  -service-type string\n    DNS-SD service type (default _ai-gateway._tcp)\n  -timeout int\n    Discovery timeout in seconds (default 3)\n".into()
@@ -694,7 +788,12 @@ async fn run_discovery(options: &CliOptions) -> i32 {
     let mut include = options.interface_list(if sub { "include" } else { "discover-include" });
     let mut exclude = options.interface_list(if sub { "exclude" } else { "discover-exclude" });
     if include.is_empty() && exclude.is_empty() {
-        if let Ok(bytes) = std::fs::read(options.string("config")) {
+        let path = options.string("config");
+        if let Ok(bytes) = std::fs::read(if path.trim().is_empty() {
+            "config.yaml"
+        } else {
+            path.trim()
+        }) {
             if let Ok(config) = Config::document_value(&bytes) {
                 let list = |key: &str| -> Vec<String> {
                     let values = config.pointer(&format!("/discovery/interfaces/{key}"));
@@ -737,10 +836,7 @@ async fn run_discovery(options: &CliOptions) -> i32 {
     .to_owned();
     let json = options.boolean(if sub { "json" } else { "discover-json" });
     if !json {
-        println!(
-            "Scanning LAN for AI Gateways ({service})... (timeout {}s)",
-            timeout.as_secs()
-        );
+        println!("{}", discovery_scan_message(&service, timeout));
     }
     let result = tokio::task::spawn_blocking(move || {
         discovery::browse(&DiscoveryOptions {
@@ -774,7 +870,8 @@ async fn run_discovery(options: &CliOptions) -> i32 {
             };
             if json {
                 let _ = write_discovery_json(
-                    &json!({"error":error,"gateways":[]}), &mut std::io::stdout(),
+                    &json!({"error":error,"gateways":[]}),
+                    &mut std::io::stdout(),
                 );
             } else {
                 eprintln!("Error scanning LAN: {error}");
@@ -924,12 +1021,7 @@ fn sanitize_terminal(value: &str) -> String {
         .collect()
 }
 fn display_addresses(item: &discovery::DiscoveredService) -> Vec<String> {
-    let usable = |ip: &&std::net::IpAddr| {
-        !ip.is_loopback()
-            && !ip.is_unspecified()
-            && !ip.is_multicast()
-            && **ip != std::net::Ipv4Addr::BROADCAST
-    };
+    let usable = |ip: &&std::net::IpAddr| discovery::usable_address(ip);
     let ipv4: Vec<_> = item
         .ipv4
         .iter()
@@ -984,6 +1076,55 @@ fn invalid(error: impl std::fmt::Display) -> RuntimeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn application_cancellation_stops_the_listener_without_an_external_signal() {
+        let directory = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let path = directory.path().join("config.yaml");
+        let bytes = format!(
+            "host: 127.0.0.1\nport: {}\nauth-dir: {}\ndiscovery: {{enabled: false}}\nremote-management: {{disable-control-panel: true}}\n",
+            address.port(),
+            directory.path().join("auth").display()
+        );
+        std::fs::write(&path, &bytes).unwrap();
+        let app = Application::open(
+            Config::parse_yaml(bytes.as_bytes()).unwrap(),
+            super::super::backends::BackendConfig::Local {
+                auth_dir: directory.path().join("auth"),
+                config_path: path.clone(),
+            },
+            ApplicationOptions {
+                local_model: true,
+                log_directory: Some(directory.path().join("logs")),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let options = CliOptions::parse(Vec::new(), &BTreeMap::new()).unwrap();
+        let stop = CancellationToken::new();
+        app.stop.cancel();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            serve_application(
+                app.clone(),
+                &options,
+                &path,
+                &Environment(BTreeMap::new()),
+                &stop,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let released = tokio::net::TcpListener::bind(address).await.unwrap();
+        assert_eq!(released.local_addr().unwrap(), address);
+        app.shutdown().await.unwrap();
+    }
 
     #[test]
     fn discovery_json_preserves_pretty_results_and_go_string_escaping() {
@@ -998,11 +1139,20 @@ mod tests {
 
         output.clear();
         write_discovery_json(
-            &json!({"error": "write udp source->destination", "gateways": []}), &mut output,
-        ).unwrap();
+            &json!({"error": "write udp source->destination", "gateways": []}),
+            &mut output,
+        )
+        .unwrap();
         assert_eq!(
             output,
             b"{\n  \"error\": \"write udp source-\\u003edestination\",\n  \"gateways\": []\n}\n"
+        );
+    }
+    #[test]
+    fn discovery_duration_matches_go_minute_boundary_text() {
+        assert_eq!(
+            discovery_scan_message("_ai-gateway._tcp", Duration::from_secs(60)),
+            "Scanning LAN for AI Gateways (_ai-gateway._tcp)... (timeout 1m0s)"
         );
     }
 }

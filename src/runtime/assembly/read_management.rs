@@ -8,7 +8,7 @@ use bytes::Bytes;
 use http::{HeaderMap, Method, StatusCode, Uri};
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -72,18 +72,18 @@ impl Application {
             return None;
         }
         let publication = self.publication.lock().await;
-        let mut seen = HashSet::new();
-        let mut models = Vec::new();
-        for plugin in &publication.loaded {
-            if let Some(entries) = plugin.models.get(&provider) {
-                for model in entries.iter() {
-                    if !model.id.trim().is_empty() && seen.insert(model.id.to_string()) {
-                        models.push((**model).clone());
-                    }
-                }
-            }
-        }
-        (!models.is_empty()).then_some(models)
+        publication
+            .plugin_model_catalogs
+            .get(&provider)
+            .filter(|models| !models.is_empty())
+            .map(|models| {
+                let mut seen = BTreeSet::new();
+                models
+                    .iter()
+                    .filter(|model| seen.insert(model.id.as_ref()))
+                    .map(|model| (**model).clone())
+                    .collect()
+            })
     }
 
     pub(crate) fn local_model_catalogs(&self) -> bool {
@@ -93,12 +93,18 @@ impl Application {
     pub(crate) fn start_model_catalog_updater(self: &Arc<Self>, local_model: bool) {
         let app = Arc::downgrade(self);
         let stop = self.tasks.service_stop.clone();
+        let changed = self.catalog_changed.clone();
         self.tasks.spawn_service(async move {
+            let mut configured_sources = [None, None, None];
             let Some(application) = app.upgrade() else {
                 return Ok(());
             };
             if let (_, Some(error)) = application
-                .refresh_catalogs(local_model, stop.child_token())
+                .refresh_catalogs(
+                    local_model,
+                    stop.child_token(),
+                    Some(&mut configured_sources),
+                )
                 .await
             {
                 if !stop.is_cancelled() {
@@ -113,17 +119,21 @@ impl Application {
             loop {
                 tokio::select! {
                     _ = stop.cancelled() => return Ok(()),
-                    _ = interval.tick() => {
-                        let Some(application) = app.upgrade() else {
-                            return Ok(());
-                        };
-                        if let (_, Some(error)) = application
-                            .refresh_catalogs(local_model, stop.child_token())
-                            .await
-                        {
-                            tracing::warn!(%error, "model catalog refresh failed");
-                        }
-                    }
+                    _ = interval.tick() => (),
+                    _ = changed.notified() => (),
+                }
+                let Some(application) = app.upgrade() else {
+                    return Ok(());
+                };
+                if let (_, Some(error)) = application
+                    .refresh_catalogs(
+                        local_model,
+                        stop.child_token(),
+                        Some(&mut configured_sources),
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "model catalog refresh failed");
                 }
             }
         });
@@ -133,7 +143,7 @@ impl Application {
         &self,
         local_model: bool,
     ) -> (CatalogRefreshResult, Option<String>) {
-        self.refresh_catalogs(local_model, CancellationToken::new())
+        self.refresh_catalogs(local_model, CancellationToken::new(), None)
             .await
     }
 
@@ -141,50 +151,58 @@ impl Application {
         &self,
         local_model: bool,
         stop: CancellationToken,
+        configured_sources: Option<&mut [Option<CancellationToken>; 3]>,
     ) -> (CatalogRefreshResult, Option<String>) {
         let _refresh = self.catalog_refresh.lock().await;
-        let sources = {
-            let config = self
-                .config
-                .read()
-                .unwrap_or_else(|error| error.into_inner());
-            CatalogSources {
-                catalog: config.value["models"]["catalog"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                codex_catalog: config.value["models"]["codex-catalog"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                devin_catalog: config.value["models"]["devin-catalog"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-            }
+        let (sources, source_stops) = {
+            let state = self.publication.lock().await;
+            let sources = CatalogSources {
+                catalog: state.catalog_sources["catalog"].0.clone(),
+                codex_catalog: state.catalog_sources["codex-catalog"].0.clone(),
+                devin_catalog: state.catalog_sources["devin-catalog"].0.clone(),
+            };
+            let stops = ["catalog", "codex-catalog", "devin-catalog"]
+                .map(|key| state.catalog_sources[key].1.clone());
+            (sources, stops)
         };
         if let Err(error) = validate_catalog_sources(&sources) {
             return (CatalogRefreshResult::default(), Some(error));
         }
         let sources = effective_catalog_sources(sources, local_model, self.home.is_some());
+        let publish_embedded = match configured_sources {
+            Some(previous) => std::array::from_fn(|index| {
+                let changed = previous[index]
+                    .as_ref()
+                    .is_none_or(CancellationToken::is_cancelled);
+                previous[index] = Some(source_stops[index].clone());
+                changed
+            }),
+            None => [false; 3],
+        };
         let (general, codex, devin) = tokio::join!(
             self.refresh_catalog(
                 "catalog",
                 &sources.catalog,
                 CATALOG_URLS,
-                stop.child_token()
+                stop.child_token(),
+                source_stops[0].clone(),
+                publish_embedded[0],
             ),
             self.refresh_catalog(
                 "codex-catalog",
                 &sources.codex_catalog,
                 CODEX_CATALOG_URLS,
                 stop.child_token(),
+                source_stops[1].clone(),
+                publish_embedded[1],
             ),
             self.refresh_catalog(
                 "devin-catalog",
                 &sources.devin_catalog,
                 DEVIN_CATALOG_URLS,
                 stop.child_token(),
+                source_stops[2].clone(),
+                publish_embedded[2],
             ),
         );
         let mut changed = Vec::new();
@@ -222,8 +240,11 @@ impl Application {
         configured: &str,
         fallbacks: &[&str],
         stop: CancellationToken,
+        source_stop: CancellationToken,
+        publish_embedded: bool,
     ) -> (CatalogStatus, Option<String>) {
-        if configured == "disabled" || configured == "embed" {
+        // Source changes restore embedded catalogs; explicit refreshes only read external sources.
+        if configured == "disabled" || (configured == "embed" && !publish_embedded) {
             return (
                 CatalogStatus {
                     source: if configured.is_empty() {
@@ -245,9 +266,13 @@ impl Application {
         let mut source = candidates.first().copied().unwrap_or_default().to_owned();
         for candidate in candidates {
             source = candidate.to_owned();
-            let data = match self.read_catalog_source(candidate, stop.clone()).await {
+            let read = tokio::select! {
+                _ = source_stop.cancelled() => Err("model catalog source changed during refresh".to_owned()),
+                data = self.read_catalog_source(key, candidate, stop.clone()) => data,
+            };
+            let data = match read {
                 Ok(data) => data,
-                Err(_) if !stop.is_cancelled() => continue,
+                Err(_) if !stop.is_cancelled() && !source_stop.is_cancelled() => continue,
                 Err(error) => {
                     return (
                         CatalogStatus {
@@ -259,6 +284,18 @@ impl Application {
                     );
                 }
             };
+            let mut state = self.publication.lock().await;
+            if source_stop.is_cancelled() || stop.is_cancelled() {
+                let error = "model catalog source changed during refresh".to_owned();
+                return (
+                    CatalogStatus {
+                        source,
+                        error: error.clone(),
+                        ..Default::default()
+                    },
+                    Some(error),
+                );
+            }
             let changed_providers = match key {
                 "catalog" => self.catalogs.publish_general(&data),
                 "codex-catalog" => self
@@ -279,6 +316,25 @@ impl Application {
                     .map_err(Into::into),
             };
             if let Ok(changed_providers) = changed_providers {
+                state
+                    .pending_catalog_providers
+                    .extend(changed_providers.iter().cloned());
+                let providers: Vec<_> = state.pending_catalog_providers.iter().cloned().collect();
+                if let Err(error) = self
+                    .refresh_catalog_registrations(&mut state, &providers)
+                    .await
+                {
+                    let error = error.to_string();
+                    return (
+                        CatalogStatus {
+                            source,
+                            error: error.clone(),
+                            ..Default::default()
+                        },
+                        Some(error),
+                    );
+                }
+                state.pending_catalog_providers.clear();
                 return (
                     CatalogStatus {
                         source,
@@ -305,11 +361,114 @@ impl Application {
         )
     }
 
+    async fn refresh_catalog_registrations(
+        &self,
+        state: &mut super::Publication,
+        providers: &[String],
+    ) -> crate::runtime::Result<()> {
+        let config = self
+            .config
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let mut registration_errors = Vec::new();
+        for original in self.scheduler.credentials() {
+            let provider = original.provider.as_ref();
+            let affected = providers.iter().any(|changed| {
+                changed == provider
+                    || (matches!(
+                        changed.as_str(),
+                        "kimi" | "kimi-ai" | "kimi.ai" | "kimi.com"
+                    ) && matches!(provider, "kimi" | "kimi-ai" | "kimi.ai" | "kimi.com"))
+            });
+            if !affected || original.disabled || original.status.as_ref() == "disabled" {
+                continue;
+            }
+            loop {
+                let Some(current) = self.scheduler.credential(&original.id) else {
+                    break;
+                };
+                if current.disabled || current.status.as_ref() == "disabled" {
+                    break;
+                }
+                let mut updated = (*current).clone();
+                let models = match self.plugin_models(state, &mut updated, &config.value).await {
+                    Ok(Some(models)) => models,
+                    Ok(None) => {
+                        if let Some(models) = state.plugin_executor_models.get(&updated.id) {
+                            models.clone()
+                        } else {
+                            let mut models =
+                                super::credential_models(&self.catalogs, &config.value, &updated)
+                                    .to_vec();
+                            if let Some(additions) =
+                                state.plugin_static_models.get(updated.provider.as_ref())
+                            {
+                                models.extend(
+                                    super::publish_credential_models(
+                                        additions.to_vec(),
+                                        &config.value,
+                                        &updated,
+                                        false,
+                                    )
+                                    .iter()
+                                    .cloned(),
+                                );
+                            }
+                            let mut unique = BTreeMap::new();
+                            for model in models {
+                                unique.entry(model.id.clone()).or_insert(model);
+                            }
+                            unique.into_values().collect::<Vec<_>>().into()
+                        }
+                    }
+                    Err(error) => {
+                        registration_errors.push(format!("{}: {error}", current.id));
+                        break;
+                    }
+                };
+                updated.models = models.iter().map(|model| model.id.clone()).collect();
+                let updated = match self.scheduler.update_model_registration(&current, updated) {
+                    Ok(updated) => updated,
+                    Err(crate::scheduler::SelectionError::StaleUpdate) => continue,
+                    Err(error) => return Err(super::invalid(error)),
+                };
+                if models.is_empty() {
+                    self.registry.unregister(&updated.id);
+                    state.epochs.remove(&updated.id);
+                } else {
+                    let epoch = self.registry.register(
+                        updated.id.clone(),
+                        updated.provider.clone(),
+                        models,
+                    );
+                    state.epochs.insert(updated.id.clone(), epoch);
+                }
+                state.credentials.insert(updated.id.clone(), updated);
+                break;
+            }
+        }
+        self.scheduler.project_registry();
+        if registration_errors.is_empty() {
+            Ok(())
+        } else {
+            Err(super::invalid(registration_errors.join("\n")))
+        }
+    }
+
     async fn read_catalog_source(
         &self,
+        key: &str,
         source: &str,
         stop: CancellationToken,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Bytes, String> {
+        if source == "embed" {
+            return Ok(Bytes::from_static(match key {
+                "catalog" => include_bytes!("../../registry/models/models.json"),
+                "codex-catalog" => include_bytes!("../../registry/models/codex_client_models.json"),
+                _ => include_bytes!("../../registry/models/devin_models.json"),
+            }));
+        }
         if Path::new(source).is_absolute() {
             let file = tokio::select! {
                 _ = stop.cancelled() => return Err("model catalog refresh cancelled".into()),
@@ -326,7 +485,7 @@ impl Application {
             return if bytes.len() > MAX_CATALOG_BYTES {
                 Err("catalog exceeds size limit".into())
             } else {
-                Ok(bytes)
+                Ok(Bytes::from(bytes))
             };
         }
 
@@ -369,7 +528,6 @@ impl Application {
         tokio::select! {
             _ = stop.cancelled() => Err("model catalog refresh cancelled".into()),
             bytes = to_bytes(response.body, MAX_CATALOG_BYTES) => bytes
-                .map(|bytes| bytes.to_vec())
                 .map_err(|_| "catalog exceeds size limit".to_owned()),
         }
     }

@@ -170,4 +170,3 @@ impl Drop for ObservedBody {
         }
     }
 }
-

@@ -558,14 +558,23 @@ pub struct PrefixMatch {
     pub cross_account: bool,
     pub generation: u64,
 }
+#[derive(Clone, Debug)]
+pub(crate) struct LatestSessionBinding {
+    pub(crate) auth_id: Arc<str>,
+    pub(crate) cross_account: bool,
+    pub(crate) ambiguous: bool,
+    pub(crate) generation: u64,
+}
 struct Group {
     fingerprints: Vec<String>,
     tails: Vec<String>,
     prefixes: Vec<[u8; 32]>,
     environment: String,
     matched: PrefixMatch,
+    last_auth_id: Option<Arc<str>>,
     expires: Instant,
     access: u64,
+    unbound_access: u64,
 }
 #[derive(Default)]
 struct Namespace {
@@ -615,6 +624,16 @@ impl PrefixMatcher {
             ttl
         };
     }
+    pub(crate) fn clear(&mut self) {
+        self.generation += 1;
+        self.release_floor = self.generation;
+        self.namespaces.clear();
+        self.order.clear();
+        self.groups = 0;
+        self.prefixes = 0;
+        self.released.clear();
+        self.released_order.clear();
+    }
     pub(super) fn session_bindings<'a>(
         &'a self,
         model: &'a str,
@@ -640,6 +659,72 @@ impl PrefixMatcher {
                         || group.matched.bound_session_id.as_ref() == session)
             })
             .map(|group| &group.matched.credential_id)
+    }
+    pub(crate) fn peek_latest_session_binding(
+        &self,
+        namespace: &str,
+        session_id: &str,
+        now: Instant,
+    ) -> Option<LatestSessionBinding> {
+        if namespace.is_empty() || session_id.is_empty() {
+            return None;
+        }
+        let ns = self.namespaces.get(namespace)?;
+        let mut by_auth: HashMap<&str, &Group> = HashMap::new();
+        let mut latest_unbound_access = 0;
+        let mut cross_account = false;
+        for group in ns.groups.values().filter(|group| {
+            group.expires > now
+                && (group.matched.session_id.as_ref() == session_id
+                    || group.matched.bound_session_id.as_ref() == session_id)
+        }) {
+            cross_account |= group.matched.cross_account;
+            let auth_id = group.matched.credential_id.as_ref();
+            if auth_id.is_empty() {
+                latest_unbound_access = latest_unbound_access.max(group.unbound_access);
+                continue;
+            }
+            if auth_id == "home-pending" {
+                continue;
+            }
+            let replace = by_auth.get(auth_id).is_none_or(|previous| {
+                (group.access, group.expires) > (previous.access, previous.expires)
+            });
+            if replace {
+                by_auth.insert(auth_id, group);
+            }
+        }
+        if by_auth.is_empty() {
+            return None;
+        }
+        cross_account |= by_auth.len() > 1;
+        let mut latest: Option<&Group> = None;
+        let mut ambiguous = false;
+        for group in by_auth.values().copied() {
+            match latest {
+                Some(previous)
+                    if (group.access, group.expires) < (previous.access, previous.expires) => {}
+                Some(previous)
+                    if (group.access, group.expires) == (previous.access, previous.expires) =>
+                {
+                    ambiguous = true;
+                }
+                _ => {
+                    latest = Some(group);
+                    ambiguous = false;
+                }
+            }
+        }
+        let latest = latest?;
+        if latest_unbound_access > latest.access {
+            return None;
+        }
+        Some(LatestSessionBinding {
+            auth_id: Arc::clone(&latest.matched.credential_id),
+            cross_account,
+            ambiguous,
+            generation: latest.matched.generation,
+        })
     }
     pub fn prepare(turns: &[CanonicalTurn]) -> (Vec<String>, usize, Vec<String>, String) {
         let minimum = turns
@@ -951,11 +1036,27 @@ impl PrefixMatcher {
                 }
             })
         };
+        let last_auth_id = existing
+            .filter(|(_, group)| group.expires > now)
+            .and_then(|(_, group)| group.last_auth_id.clone())
+            .or_else(|| {
+                (!matched.credential_id.is_empty()
+                    && matched.credential_id.as_ref() != "home-pending")
+                    .then(|| Arc::clone(&matched.credential_id))
+            });
         if let Some(preferred) = preferred {
             matched.session_id = preferred;
         }
-        matched.cross_account |=
-            !matched.credential_id.is_empty() && matched.credential_id != credential;
+        let real_auth = !credential.is_empty() && credential.as_ref() != "home-pending";
+        matched.cross_account |= real_auth
+            && last_auth_id
+                .as_ref()
+                .is_some_and(|previous| *previous != credential);
+        let last_auth_id = if real_auth {
+            Some(Arc::clone(&credential))
+        } else {
+            last_auth_id
+        };
         matched.credential_id = credential;
         self.generation += 1;
         matched.generation = self.generation;
@@ -992,8 +1093,10 @@ impl PrefixMatcher {
                 prefixes,
                 environment,
                 matched: matched.clone(),
+                last_auth_id,
                 expires: now + self.ttl,
                 access: id,
+                unbound_access: 0,
             },
         );
         self.order.insert(id, (namespace, id));
@@ -1007,6 +1110,195 @@ impl PrefixMatcher {
             self.remove_group(&ns, id);
         }
         Some(matched)
+    }
+    pub(crate) fn touch(
+        &mut self,
+        namespace: Arc<str>,
+        fingerprints: &[String],
+        minimum: usize,
+        tails: &[String],
+        environment: &str,
+        auth_id: Arc<str>,
+        preferred: Option<Arc<str>>,
+        observed_generation: u64,
+        now: Instant,
+    ) -> bool {
+        if minimum == 0
+            || minimum > fingerprints.len()
+            || auth_id.is_empty()
+            || auth_id.as_ref() == "home-pending"
+            || self
+                .released
+                .get(auth_id.as_ref())
+                .copied()
+                .unwrap_or(self.release_floor)
+                > observed_generation
+            || preferred.as_ref().is_some_and(|id| {
+                self.released
+                    .get(id.as_ref())
+                    .copied()
+                    .unwrap_or(self.release_floor)
+                    > observed_generation
+            })
+        {
+            return false;
+        }
+        let Some(sequence) = rolling_prefixes(fingerprints).last().copied() else {
+            return false;
+        };
+        let existing = self.namespaces.get(namespace.as_ref()).and_then(|ns| {
+            ns.sequences
+                .get(&sequence)
+                .and_then(|id| ns.groups.get(id).map(|group| (*id, group)))
+                .filter(|(_, group)| group.expires > now && group.fingerprints == fingerprints)
+        });
+        let Some((id, group)) = existing else {
+            return self
+                .bind(
+                    namespace,
+                    fingerprints.to_vec(),
+                    minimum,
+                    tails.to_vec(),
+                    environment.to_owned(),
+                    auth_id,
+                    preferred,
+                    observed_generation,
+                    now,
+                )
+                .is_some();
+        };
+        if group.access > observed_generation
+            && !group.matched.credential_id.is_empty()
+            && group.matched.credential_id.as_ref() != "home-pending"
+            && group.matched.credential_id != auth_id
+        {
+            return false;
+        }
+        self.generation += 1;
+        let group = self
+            .namespaces
+            .get_mut(namespace.as_ref())
+            .unwrap()
+            .groups
+            .get_mut(&id)
+            .unwrap();
+        self.order.remove(&group.access);
+        group.matched.cross_account |= group
+            .last_auth_id
+            .as_ref()
+            .is_some_and(|previous| *previous != auth_id);
+        group.last_auth_id = Some(Arc::clone(&auth_id));
+        group.matched.credential_id = auth_id;
+        if let Some(preferred) = preferred {
+            group.matched.session_id = preferred;
+        }
+        group.matched.generation = self.generation;
+        group.access = self.generation;
+        group.unbound_access = 0;
+        group.expires = now + self.ttl;
+        self.order.insert(group.access, (namespace, id));
+        true
+    }
+    pub(crate) fn mark_cross_account(
+        &mut self,
+        namespace: &str,
+        fingerprints: &[String],
+        session_id: &str,
+    ) -> bool {
+        let Some(ns) = self.namespaces.get_mut(namespace) else {
+            return false;
+        };
+        let sequence_session = rolling_prefixes(fingerprints)
+            .last()
+            .and_then(|sequence| ns.sequences.get(sequence))
+            .and_then(|id| ns.groups.get(id))
+            .filter(|group| group.fingerprints == fingerprints)
+            .map(|group| Arc::clone(&group.matched.session_id));
+        let mut marked = false;
+        for group in ns.groups.values_mut() {
+            if (!session_id.is_empty()
+                && (group.matched.session_id.as_ref() == session_id
+                    || group.matched.bound_session_id.as_ref() == session_id))
+                || sequence_session.as_ref().is_some_and(|session| {
+                    group.matched.session_id == *session
+                        || group.matched.bound_session_id == *session
+                })
+            {
+                group.matched.cross_account = true;
+                marked = true;
+            }
+        }
+        marked
+    }
+    pub(crate) fn unbind_session_before(
+        &mut self,
+        namespace: &str,
+        session_id: &str,
+        auth_id: &str,
+        max_generation: u64,
+    ) -> bool {
+        if namespace.is_empty()
+            || session_id.is_empty()
+            || auth_id.is_empty()
+            || auth_id == "home-pending"
+        {
+            return false;
+        }
+        let Some(ns) = self.namespaces.get_mut(namespace) else {
+            return false;
+        };
+        let mut cleared_auth = None;
+        let mut unbound = false;
+        for group in ns.groups.values_mut() {
+            if group.access <= max_generation
+                && group.matched.credential_id.as_ref() == auth_id
+                && (group.matched.session_id.as_ref() == session_id
+                    || group.matched.bound_session_id.as_ref() == session_id)
+            {
+                if !unbound {
+                    self.generation += 1;
+                }
+                group.last_auth_id = Some(Arc::clone(&group.matched.credential_id));
+                group.matched.credential_id =
+                    Arc::clone(cleared_auth.get_or_insert_with(|| Arc::from("")));
+                // Keep access ordering for stale failures; fence keepalives at the unbind time.
+                group.unbound_access = self.generation;
+                unbound = true;
+            }
+        }
+        unbound
+    }
+    pub fn remove_attempt(
+        &mut self,
+        namespace: &str,
+        fingerprints: &[String],
+        credential: &str,
+        generation: u64,
+    ) -> bool {
+        let Some(sequence) = rolling_prefixes(fingerprints).last().copied() else {
+            return false;
+        };
+        let Some(id) = self
+            .namespaces
+            .get(namespace)
+            .and_then(|ns| ns.sequences.get(&sequence))
+            .copied()
+        else {
+            return false;
+        };
+        let matches = self
+            .namespaces
+            .get(namespace)
+            .and_then(|ns| ns.groups.get(&id))
+            .is_some_and(|group| {
+                group.matched.credential_id.as_ref() == credential
+                    && group.access <= generation
+                    && group.fingerprints == fingerprints
+            });
+        if matches {
+            self.remove_group(namespace, id);
+        }
+        matches
     }
     fn remove_group(&mut self, namespace: &str, id: u64) {
         let Some(ns) = self.namespaces.get_mut(namespace) else {
@@ -1128,4 +1420,335 @@ fn session_id(namespace: &str, prefix: &str) -> Arc<str> {
     hash.update(b"\0");
     hash.update(prefix.as_bytes());
     Arc::from(format!("lcp:v1:{}", hex(&hash.finalize())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latest_session_binding_tracks_owner_without_refreshing() {
+        let now = Instant::now();
+        let mut matcher = PrefixMatcher::new(Duration::from_secs(60));
+        let namespace: Arc<str> = Arc::from("lcp:v1::home::model::caller");
+        for (fingerprint, auth) in [("first", "account-a"), ("second", "account-b")] {
+            let observed = matcher.generation;
+            matcher
+                .bind(
+                    Arc::clone(&namespace),
+                    vec![fingerprint.into()],
+                    1,
+                    vec![],
+                    String::new(),
+                    Arc::from(auth),
+                    Some(Arc::from("session")),
+                    observed,
+                    now,
+                )
+                .unwrap();
+        }
+        let generation = matcher.generation;
+        for _ in 0..2 {
+            let latest = matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .unwrap();
+            assert_eq!(latest.auth_id.as_ref(), "account-b");
+            assert_eq!((latest.cross_account, latest.ambiguous), (true, false));
+            assert_eq!(latest.generation, generation);
+            assert_eq!(matcher.generation, generation);
+        }
+        let latest = matcher
+            .peek_latest_session_binding(&namespace, "session", now + Duration::from_secs(59))
+            .unwrap();
+        assert_eq!(latest.auth_id.as_ref(), "account-b");
+        assert_eq!(
+            matcher.namespaces[&namespace]
+                .groups
+                .values()
+                .map(|group| group.expires)
+                .max(),
+            Some(now + Duration::from_secs(60))
+        );
+    }
+
+    fn bind_sequence(
+        matcher: &mut PrefixMatcher,
+        namespace: &Arc<str>,
+        fingerprints: &[String],
+        auth: &str,
+        now: Instant,
+    ) -> PrefixMatch {
+        matcher
+            .bind(
+                Arc::clone(namespace),
+                fingerprints.to_vec(),
+                1,
+                vec![],
+                String::new(),
+                Arc::from(auth),
+                Some(Arc::from("session")),
+                matcher.generation,
+                now,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn exact_hit_failure_preserves_sibling_session_binding() {
+        let now = Instant::now();
+        let mut matcher = PrefixMatcher::default();
+        let namespace = Arc::from("home");
+        let shorter = vec!["root".into()];
+        let longer = vec!["root".into(), "reply".into()];
+        bind_sequence(&mut matcher, &namespace, &shorter, "account-a", now);
+        bind_sequence(&mut matcher, &namespace, &longer, "account-a", now);
+        let attempt = matcher
+            .lookup(&namespace, &longer, 1, &[], "", now)
+            .unwrap();
+
+        // Mirror the result consumer: only unbind the session if exact removal failed.
+        if !matcher.remove_attempt(
+            &namespace,
+            &longer,
+            &attempt.credential_id,
+            attempt.generation,
+        ) {
+            matcher.unbind_session_before(
+                &namespace,
+                &attempt.bound_session_id,
+                &attempt.credential_id,
+                attempt.generation,
+            );
+        }
+
+        let latest = matcher
+            .peek_latest_session_binding(&namespace, "session", now)
+            .unwrap();
+        assert_eq!(latest.auth_id.as_ref(), "account-a");
+        let sibling = matcher.peek(&namespace, &shorter, 1, &[], "", now).unwrap();
+        assert_eq!(sibling.credential_id.as_ref(), "account-a");
+        assert_eq!(sibling.session_id.as_ref(), "session");
+        assert_eq!(matcher.groups, 1);
+    }
+
+    #[test]
+    fn newer_access_preserves_binding_from_stale_failure() {
+        let now = Instant::now();
+        let mut matcher = PrefixMatcher::default();
+        let namespace = Arc::from("home");
+        let fingerprints = vec!["root".into()];
+        bind_sequence(&mut matcher, &namespace, &fingerprints, "account-a", now);
+        let stale = matcher
+            .lookup(&namespace, &fingerprints, 1, &[], "", now)
+            .unwrap();
+        let current = matcher
+            .lookup(&namespace, &fingerprints, 1, &[], "", now)
+            .unwrap();
+        assert!(!matcher.remove_attempt(&namespace, &fingerprints, "account-a", stale.generation,));
+        assert!(!matcher.unbind_session_before(
+            &namespace,
+            "session",
+            "account-a",
+            stale.generation,
+        ));
+        assert!(!matcher.remove_attempt(
+            &namespace,
+            &fingerprints,
+            "account-b",
+            current.generation,
+        ));
+        assert_eq!(
+            matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .unwrap()
+                .auth_id
+                .as_ref(),
+            "account-a"
+        );
+        assert!(
+            matcher.remove_attempt(&namespace, &fingerprints, "account-a", current.generation,)
+        );
+    }
+
+    #[test]
+    fn fresh_unbind_fences_intervening_completion_until_new_success() {
+        let now = Instant::now();
+        let mut matcher = PrefixMatcher::default();
+        let namespace = Arc::from("home");
+        let shorter = vec!["root".into()];
+        let longer = vec!["root".into(), "reply".into()];
+        let extension = vec!["root".into(), "reply".into(), "extension".into()];
+        bind_sequence(&mut matcher, &namespace, &shorter, "account-a", now);
+        bind_sequence(&mut matcher, &namespace, &longer, "account-a", now);
+        let shorter_attempt = matcher.generation;
+        let attempt = matcher
+            .lookup(&namespace, &extension, 1, &[], "", now)
+            .unwrap();
+        assert!(matcher.touch(
+            Arc::clone(&namespace),
+            &shorter,
+            1,
+            &[],
+            "",
+            Arc::from("account-b"),
+            Some(Arc::from("session")),
+            shorter_attempt,
+            now,
+        ));
+        assert_eq!(
+            matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .unwrap()
+                .auth_id
+                .as_ref(),
+            "account-b"
+        );
+        assert!(!matcher.remove_attempt(&namespace, &extension, "account-a", attempt.generation,));
+        assert!(matcher.unbind_session_before(
+            &namespace,
+            &attempt.bound_session_id,
+            "account-a",
+            attempt.generation,
+        ));
+        assert!(
+            matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .is_none()
+        );
+        let lineage = matcher.peek(&namespace, &longer, 1, &[], "", now).unwrap();
+        assert!(lineage.credential_id.is_empty());
+        assert_eq!(lineage.session_id.as_ref(), "session");
+        assert!(matcher.touch(
+            Arc::clone(&namespace),
+            &shorter,
+            1,
+            &[],
+            "",
+            Arc::from("account-b"),
+            Some(Arc::from("session")),
+            matcher.generation,
+            now,
+        ));
+        assert_eq!(
+            matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .unwrap()
+                .auth_id
+                .as_ref(),
+            "account-b"
+        );
+    }
+
+    #[test]
+    fn clear_fences_old_results_without_resetting_generation() {
+        let now = Instant::now();
+        let mut matcher = PrefixMatcher::default();
+        let namespace = Arc::from("home");
+        let fingerprints = vec!["root".into()];
+        matcher.invalidate("account-a");
+        let stale = bind_sequence(&mut matcher, &namespace, &fingerprints, "account-a", now);
+        matcher.clear();
+        assert!(matcher.generation > stale.generation);
+        assert!(
+            matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .is_none()
+        );
+        assert!(!matcher.touch(
+            Arc::clone(&namespace),
+            &fingerprints,
+            1,
+            &[],
+            "",
+            Arc::from("account-a"),
+            Some(Arc::from("session")),
+            stale.generation,
+            now,
+        ));
+        assert!(
+            matcher
+                .bind(
+                    Arc::clone(&namespace),
+                    fingerprints.clone(),
+                    1,
+                    vec![],
+                    String::new(),
+                    Arc::from("account-b"),
+                    Some(Arc::from("session")),
+                    stale.generation,
+                    now,
+                )
+                .is_none()
+        );
+        bind_sequence(&mut matcher, &namespace, &fingerprints, "account-a", now);
+        assert!(!matcher.remove_attempt(&namespace, &fingerprints, "account-a", stale.generation,));
+        assert_eq!(
+            matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .unwrap()
+                .auth_id
+                .as_ref(),
+            "account-a"
+        );
+    }
+
+    #[test]
+    fn cross_account_marking_reaches_sequence_and_session_without_refresh() {
+        let now = Instant::now();
+        let mut matcher = PrefixMatcher::default();
+        let namespace = Arc::from("home");
+        let first = vec!["first".into()];
+        let sibling = vec!["sibling".into()];
+        let unrelated = vec!["unrelated".into()];
+        bind_sequence(&mut matcher, &namespace, &first, "account-b", now);
+        bind_sequence(&mut matcher, &namespace, &sibling, "account-b", now);
+        matcher
+            .bind(
+                Arc::clone(&namespace),
+                unrelated.clone(),
+                1,
+                vec![],
+                String::new(),
+                Arc::from("account-c"),
+                Some(Arc::from("other-session")),
+                matcher.generation,
+                now,
+            )
+            .unwrap();
+        let generation = matcher.generation;
+        assert!(matcher.mark_cross_account(&namespace, &first, "session"));
+        for sequence in [&first, &sibling] {
+            assert!(
+                matcher
+                    .peek(&namespace, sequence, 1, &[], "", now)
+                    .unwrap()
+                    .cross_account
+            );
+            assert!(
+                matcher
+                    .peek(
+                        &namespace,
+                        sequence,
+                        1,
+                        &[],
+                        "",
+                        now + Duration::from_secs(3600)
+                    )
+                    .is_none()
+            );
+        }
+        assert!(
+            !matcher
+                .peek(&namespace, &unrelated, 1, &[], "", now)
+                .unwrap()
+                .cross_account
+        );
+        assert!(
+            matcher
+                .peek_latest_session_binding(&namespace, "session", now)
+                .unwrap()
+                .cross_account
+        );
+        assert_eq!(matcher.generation, generation);
+    }
 }

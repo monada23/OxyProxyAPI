@@ -48,7 +48,7 @@ static char *field(const char *input, const char *name) {
 
 static int call(const char *method, const uint8_t *request, size_t len, buffer *out) {
     if (!strcmp(method, "plugin.register"))
-        return reply(out, "{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"nested-scope\"},\"capabilities\":{\"executor\":true,\"request_lifecycle_plugin\":true}}}");
+        return reply(out, "{\"ok\":true,\"result\":{\"schema_version\":11,\"metadata\":{\"name\":\"nested-scope\",\"version\":\"fixture\",\"author\":\"fixture\",\"githubrepository\":\"https://example.invalid/fixture\"},\"capabilities\":{\"executor\":true,\"executor_input_formats\":[\"codex\",\"openai\"],\"executor_output_formats\":[\"codex\",\"openai\"],\"request_lifecycle_plugin\":true}}}");
     if (!strcmp(method, "request.complete")) {
         atomic_fetch_add(&completed, 1);
         return reply(out, "{\"ok\":true,\"result\":null}");
@@ -58,6 +58,47 @@ static int call(const char *method, const uint8_t *request, size_t len, buffer *
         snprintf(json, sizeof(json), "{\"ok\":true,\"result\":{\"executions\":%u,\"completed\":%u,\"freed\":%u}}",
                  atomic_load(&executions), atomic_load(&completed), atomic_load(&freed));
         return reply(out, json);
+    }
+    if (!strcmp(method, "fixture.host_call")) {
+        char *input = malloc(len + 1); if (!input) return 1;
+        memcpy(input, request, len); input[len] = 0;
+        char *method = field(input, "host_method");
+        buffer result = {0};
+        int rc = method ? host->call(host->host_ctx, method, request, len, &result) : 1;
+        if (!rc && result.ptr) {
+            out->ptr = malloc(result.len); out->len = result.len;
+            if (!out->ptr) rc = 1; else memcpy(out->ptr, result.ptr, result.len);
+        }
+        if (result.ptr) host->free_buffer(result.ptr, result.len);
+        free(method); free(input); return rc;
+    }
+    if (!strcmp(method, "executor.execute_stream")) {
+        char *input = malloc(len + 1); if (!input) return 1;
+        memcpy(input, request, len); input[len] = 0;
+        char *id = field(input, "stream_id"); free(input);
+        if (!id) return 1;
+        const char *chunks[] = {"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"nested-stream\"}}]}\n\n", "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"};
+        static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (size_t n = 0; n < 2; n++) {
+            char encoded[512], event[768]; size_t length = strlen(chunks[n]), j = 0;
+            for (size_t i = 0; i < length; i += 3) {
+                uint32_t value = (uint8_t)chunks[n][i] << 16;
+                if (i + 1 < length) value |= (uint8_t)chunks[n][i + 1] << 8;
+                if (i + 2 < length) value |= (uint8_t)chunks[n][i + 2];
+                encoded[j++] = alphabet[value >> 18]; encoded[j++] = alphabet[(value >> 12) & 63];
+                encoded[j++] = i + 1 < length ? alphabet[(value >> 6) & 63] : '=';
+                encoded[j++] = i + 2 < length ? alphabet[value & 63] : '=';
+            }
+            encoded[j] = 0;
+            snprintf(event, sizeof(event), "{\"stream_id\":\"%s\",\"payload\":\"%s\"}", id, encoded);
+            buffer result = {0}; int rc = host->call(host->host_ctx, "host.stream.emit", (const uint8_t *)event, strlen(event), &result);
+            if (result.ptr) host->free_buffer(result.ptr, result.len);
+            if (rc) { free(id); return rc; }
+        }
+        char event[128]; snprintf(event, sizeof(event), "{\"stream_id\":\"%s\"}", id); free(id);
+        buffer result = {0}; int rc = host->call(host->host_ctx, "host.stream.close", (const uint8_t *)event, strlen(event), &result);
+        if (result.ptr) host->free_buffer(result.ptr, result.len);
+        return rc ? rc : reply(out, "{\"ok\":true,\"result\":{}}");
     }
     if (strcmp(method, "executor.execute")) return 1;
 

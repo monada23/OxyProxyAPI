@@ -529,6 +529,9 @@ mod tests {
                 caller_scope: Arc::from(""),
                 client_key_hash: (!caller.is_empty())
                     .then(|| Sha256::digest(caller.as_bytes()).into()),
+                http_log: None,
+                plugin_nested_execution: None,
+                antigravity_credits: false,
                 request_capture: None,
             };
             assert_eq!(

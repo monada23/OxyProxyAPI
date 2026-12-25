@@ -6,7 +6,6 @@ use crate::{
     registry::catalog::Catalogs,
 };
 use http::{HeaderValue, Method};
-use http_body_util::BodyExt;
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicUsize, Ordering},
@@ -30,6 +29,9 @@ async fn state() -> Arc<super::super::request::PreparedState> {
         translation_hooks: None,
         caller_scope: "".into(),
         client_key_hash: None,
+        http_log: None,
+        plugin_nested_execution: None,
+        antigravity_credits: false,
         request_capture: None,
     });
     let mut credential = CredentialSnapshot::default();
@@ -232,4 +234,83 @@ fn patch_diagnostics_never_copy_tool_text_ids_or_errors() {
     assert!(diagnostic.contains("shape=raw_patch") && diagnostic.contains("invalid_character"));
     assert!(!diagnostic.contains("PRIVATE"));
     assert!(!error.message.contains("PRIVATE"));
+}
+
+#[test]
+fn quota_errors_use_whitespace_padded_reset_signals() {
+    let reset = chrono::Utc::now() + chrono::Duration::hours(1);
+    let mut credential = CredentialSnapshot::default();
+    credential.metadata.insert(
+        "quota_signals".into(),
+        json!({"weekly_quota_reset_at": format!("  {}  ", reset.to_rfc3339())}),
+    );
+    for model_cooling in [false, true] {
+        let error = status_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            HeaderMap::new(),
+            Bytes::from_static(b"Your weekly usage quota has been exhausted."),
+            &credential,
+            model_cooling,
+        );
+        assert_eq!(error.credential_scoped, !model_cooling);
+        let delay = error.retry_after.unwrap();
+        assert!(delay > std::time::Duration::from_secs(3500));
+        assert!(delay <= std::time::Duration::from_secs(3600));
+    }
+}
+
+#[tokio::test]
+async fn generation_limits_and_temperature_reach_the_native_request() {
+    let context = state().await.context.clone();
+    let credential = CredentialSnapshot {
+        attributes: BTreeMap::from([("api_key".into(), "private-key".into())]),
+        ..Default::default()
+    };
+    for (generation, max) in [
+        (json!({"max_output_tokens": 0}), 64000),
+        (json!({"max_output_tokens": 42}), 42),
+    ] {
+        let payload = Bytes::from(json!({"input": [{"type":"user_input","content":[{"type":"text","text":"hi"}]}], "generation_config": generation, "max_tokens":1,"temperature":0.5}).to_string());
+        let request = ExecutionRequest {
+            model: Arc::from("devin/swe-2"),
+            payload,
+            original_payload: Bytes::from_static(br#"{"input":[]}"#),
+            source_format: Arc::from("interactions"),
+            response_format: Arc::from("interactions"),
+            stream: false,
+            operation: Arc::from("generate"),
+            method: Method::POST,
+            path: Arc::from("/v1/chat/completions"),
+            headers: HeaderMap::new(),
+            query: Vec::new(),
+            metadata: BTreeMap::new(),
+            proxy_override: None,
+        };
+        let catalogs = Catalogs::embedded().unwrap();
+        let prepared = super::super::request::prepare(
+            request.clone(),
+            Arc::new(credential.clone()),
+            context.clone(),
+            &json!({}),
+            &catalogs,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let Some(PreparedState::Devin(prepared)) = prepared.state else {
+            panic!("expected Devin request")
+        };
+        let (_, native) = super::super::native_payload::finalize(
+            &prepared.wire_payload,
+            &json!({}),
+            &request,
+            &context.requested_model,
+            &credential,
+            &json!({}),
+            &catalogs,
+        )
+        .unwrap();
+        assert_eq!(native["completion_config"]["max_tokens"], max);
+        assert_eq!(native["completion_config"]["temperature"], 0.5);
+    }
 }

@@ -74,6 +74,7 @@ fn replay<'a>(
     target: Provider,
     native_meta: bool,
     router: bool,
+    keep_foreign: bool,
 ) -> Option<Cow<'a, str>> {
     if raw.is_empty() || raw.trim() != raw {
         return None;
@@ -138,7 +139,7 @@ fn replay<'a>(
         }
         return Some(Cow::Borrowed(payload));
     }
-    (detect(raw) == Provider::Unknown).then_some(Cow::Borrowed(raw))
+    (keep_foreign && detect(raw) == Provider::Unknown).then_some(Cow::Borrowed(raw))
 }
 
 pub(super) fn sanitize(body: &mut Value, model: &str, requested_model: &str, base: &str) {
@@ -170,7 +171,90 @@ pub(super) fn sanitize(body: &mut Value, model: &str, requested_model: &str, bas
         };
         let normalized = content
             .as_str()
-            .and_then(|raw| replay(raw, target, native_meta, router));
+            .and_then(|raw| replay(raw, target, native_meta, router, true));
+        match normalized {
+            Some(Cow::Borrowed(normalized)) if content.as_str() == Some(normalized) => {}
+            Some(normalized) => item["encrypted_content"] = Value::String(normalized.into_owned()),
+            None => {
+                item.as_object_mut().unwrap().remove("encrypted_content");
+            }
+        }
+    }
+}
+
+pub(crate) fn sanitize_codex(
+    body: &mut Value,
+    model: &str,
+    requested_model: &str,
+    base: &str,
+    is_compat: bool,
+) {
+    let mut target = signature::provider_for_model(model);
+    if target == Provider::Unknown {
+        let requested = signature::provider_for_model(requested_model);
+        if matches!(requested, Provider::Meta | Provider::Grok | Provider::Gpt) {
+            target = requested;
+        }
+    }
+    let host = url::Url::parse(base.trim())
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+    let native_meta = !base.trim().is_empty()
+        && (host.is_empty() || host == "api.meta.ai" || host.ends_with(".meta.ai"));
+    let router = host == "openrouter.ai" || host.ends_with(".openrouter.ai");
+    for item in body
+        .get_mut("input")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if item.get("type").and_then(Value::as_str).map(str::trim) != Some("reasoning") {
+            continue;
+        }
+        if !is_compat
+            && item
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|parts| !parts.is_empty())
+        {
+            if item.get("summary").is_none_or(|summary| {
+                summary.is_null()
+                    || summary.as_str().is_some_and(|text| text.trim().is_empty())
+                    || summary.as_array().is_some_and(|parts| {
+                        parts.iter().all(|part| {
+                            part.get("text")
+                                .and_then(Value::as_str)
+                                .is_none_or(|text| text.trim().is_empty())
+                        })
+                    })
+            }) {
+                let summary = item["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|part| {
+                        matches!(
+                            part["type"].as_str(),
+                            Some("reasoning_text" | "text" | "summary_text")
+                        )
+                    })
+                    .filter_map(|part| part["text"].as_str())
+                    .filter(|text| !text.trim().is_empty())
+                    .map(|text| serde_json::json!({"type":"summary_text","text":text}))
+                    .collect::<Vec<_>>();
+                if !summary.is_empty() {
+                    item["summary"] = Value::Array(summary);
+                }
+            }
+            item["content"] = Value::Array(Vec::new());
+        }
+        let Some(content) = item.get("encrypted_content") else {
+            continue;
+        };
+        let normalized = content
+            .as_str()
+            .and_then(|raw| replay(raw, target, native_meta, router, is_compat));
         match normalized {
             Some(Cow::Borrowed(normalized)) if content.as_str() == Some(normalized) => {}
             Some(normalized) => item["encrypted_content"] = Value::String(normalized.into_owned()),

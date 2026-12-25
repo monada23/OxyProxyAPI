@@ -58,23 +58,67 @@ fn semantic(original: &str, max: usize) -> String {
         out.into()
     }
 }
-fn rewrite(value: &mut Value, names: &BTreeMap<String, String>) {
-    match value {
-        Value::Object(map) => {
-            for key in ["name", "tool_name"] {
-                if let Some(Value::String(name)) = map.get_mut(key) {
-                    if let Some(alias) = names.get(name) {
-                        *name = alias.clone();
-                    }
+fn rewrite_name(value: &mut Value, path: &str, names: &BTreeMap<String, String>) {
+    if let Some(Value::String(name)) = value.pointer_mut(path) {
+        if let Some(alias) = names.get(name) {
+            *name = alias.clone();
+        }
+    }
+}
+fn rewrite_reference(value: &mut Value, names: &BTreeMap<String, String>) {
+    if value["type"] == "tool_reference" {
+        rewrite_name(value, "/tool_name", names);
+    }
+}
+fn rewrite_block(value: &mut Value, names: &BTreeMap<String, String>, request: bool) {
+    match value["type"].as_str().unwrap_or("") {
+        "tool_use" => rewrite_name(value, "/name", names),
+        "tool_reference" => rewrite_reference(value, names),
+        "tool_result" => {
+            if let Some(parts) = value.get_mut("content").and_then(Value::as_array_mut) {
+                for part in parts {
+                    rewrite_reference(part, names);
                 }
             }
-            for v in map.values_mut() {
-                rewrite(v, names);
+        }
+        "tool_search_tool_result" => {
+            if let Some(parts) = value
+                .pointer_mut("/content/tool_references")
+                .and_then(Value::as_array_mut)
+            {
+                for part in parts {
+                    rewrite_reference(part, names);
+                }
             }
         }
-        Value::Array(values) => {
-            for v in values {
-                rewrite(v, names);
+        "tool_addition" | "tool_removal" if request => {
+            if value["tool"]["type"] == "tool_reference" {
+                rewrite_name(value, "/tool/name", names);
+            } else if value["type"] == "tool_addition" && value["tool"]["type"] == "tool_definition"
+            {
+                let ty = value["tool"]["definition"]["type"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim();
+                if ![
+                    "advisor_",
+                    "agent_toolset_",
+                    "bash_",
+                    "code_execution_",
+                    "computer_",
+                    "memory_",
+                    "text_editor_",
+                    "tool_search_tool_",
+                    "web_fetch_",
+                    "web_search_",
+                ]
+                .iter()
+                .any(|prefix| {
+                    ty.get(..prefix.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+                }) {
+                    rewrite_name(value, "/tool/definition/name", names);
+                }
             }
         }
         _ => {}
@@ -114,38 +158,43 @@ pub fn remap(body: &mut Value, secret: &str) -> BTreeMap<String, String> {
             }
         }
     }
-    if let Some(tools) = body["tools"].as_array_mut() {
+    if let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) {
         for tool in tools {
             if names.contains_key(tool["name"].as_str().unwrap_or("")) {
                 tool.as_object_mut().unwrap().remove("type");
             }
+            rewrite_name(tool, "/name", &names);
         }
     }
-    rewrite(body, &names);
+    if body["tool_choice"]["type"] == "tool" {
+        rewrite_name(body, "/tool_choice/name", &names);
+    }
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        for message in messages {
+            if let Some(parts) = message.get_mut("content").and_then(Value::as_array_mut) {
+                for part in parts {
+                    rewrite_block(part, &names, true);
+                }
+            }
+        }
+    }
     names
         .into_iter()
         .map(|(name, alias)| (alias, name))
         .collect()
 }
 pub fn restore(value: &mut Value, names: &BTreeMap<String, String>) {
-    rewrite(value, names);
-}
-pub fn restore_map(original: &[u8], translated: &[u8]) -> BTreeMap<String, String> {
-    let (Ok(original), Ok(translated)) = (
-        serde_json::from_slice::<Value>(original),
-        serde_json::from_slice::<Value>(translated),
-    ) else {
-        return BTreeMap::new();
-    };
-    original["tools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .zip(translated["tools"].as_array().into_iter().flatten())
-        .filter_map(|(a, b)| {
-            let a = a["name"].as_str()?;
-            let b = b["name"].as_str()?;
-            (a != b).then(|| (b.to_owned(), a.to_owned()))
-        })
-        .collect()
+    if let Some(parts) = value.get_mut("content").and_then(Value::as_array_mut) {
+        for part in parts {
+            rewrite_block(part, names, false);
+        }
+    }
+    if let Some(block) = value.get_mut("content_block") {
+        if matches!(
+            block["type"].as_str(),
+            Some("tool_use" | "tool_reference" | "tool_search_tool_result")
+        ) {
+            rewrite_block(block, names, false);
+        }
+    }
 }

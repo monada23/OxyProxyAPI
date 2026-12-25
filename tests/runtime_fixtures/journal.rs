@@ -112,8 +112,7 @@ async fn authoritative_git_journal_survives_disposable_mirror_and_never_replays(
     let mirrored_receipt = second.read(&key).await.unwrap().unwrap();
     assert_eq!(mirrored_receipt, receipt);
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&mirrored_receipt)
-            .unwrap()["value"]["refresh_token"],
+        serde_json::from_slice::<serde_json::Value>(&mirrored_receipt).unwrap()["value"]["refresh_token"],
         "rotated"
     );
     assert!(journal.complete(&key, b"{}").await.is_err());
@@ -138,7 +137,10 @@ async fn authoritative_git_journal_survives_disposable_mirror_and_never_replays(
         repo.find_reference(&receipt_ref).unwrap().target(),
         Some(receipt_oid)
     );
-    assert_eq!(repo.find_commit(receipt_oid).unwrap().message_bytes(), receipt);
+    assert_eq!(
+        repo.find_commit(receipt_oid).unwrap().message_bytes(),
+        receipt
+    );
     let mirror = git2::Repository::open(root.path().join("two")).unwrap();
     assert_eq!(
         mirror.find_reference(&receipt_ref).unwrap().target(),

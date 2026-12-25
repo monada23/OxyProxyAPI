@@ -6,6 +6,8 @@ mod operations;
 pub mod release;
 pub mod resp;
 
+#[cfg(test)]
+mod tests;
 use crate::transport::{ProxyConfig, TlsConfig, Transport, TransportStream};
 use bytes::Bytes;
 use resp::{Connection, Frame};
@@ -70,12 +72,21 @@ impl HomeConfig {
             tls: None,
             use_target_server_name: false,
             operation_timeout: Duration::from_secs(3),
-            heartbeat_timeout: Duration::from_secs(20),
+            heartbeat_timeout: Duration::from_secs(3),
             lifecycle_revision: 0,
             cluster_discovery: true,
             pool_size: 10,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct LifecycleSettings {
+    revision: i64,
+    heartbeat_timeout: Duration,
+    cancel_bound: Duration,
+    release_interval: Duration,
+    release_max_backoff: Duration,
 }
 
 struct Pool {
@@ -114,6 +125,8 @@ pub struct HomeClient {
     cas_unsupported: AtomicBool,
     scheduler_protocol: AtomicI64,
     copilot_decisions: AtomicBool,
+    lifecycle: Mutex<Option<LifecycleSettings>>,
+    lifecycle_changed: Notify,
     executions: Arc<ExecutionLifetime>,
     close: CancellationToken,
     pub cluster: Mutex<cluster::ClusterState>,
@@ -138,6 +151,8 @@ impl HomeClient {
             cas_unsupported: AtomicBool::new(false),
             scheduler_protocol: AtomicI64::new(0),
             copilot_decisions: AtomicBool::new(false),
+            lifecycle: Mutex::new(None),
+            lifecycle_changed: Notify::new(),
             executions: Arc::new(ExecutionLifetime::default()),
             close: CancellationToken::new(),
             cluster: Mutex::new(cluster::ClusterState::default()),
@@ -151,6 +166,11 @@ impl HomeClient {
         let mut next = Self::new(config, self.transport.clone());
         let mutable = Arc::get_mut(&mut next).expect("new client is uniquely owned");
         mutable.instance_id = self.instance_id.clone();
+        *mutable
+            .lifecycle
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner()) =
+            *self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
         // Safe takeovers retain execution ownership and cumulative release state.
         if !self.executions.cancel.is_cancelled() {
             mutable.executions = self.executions.clone();
@@ -172,6 +192,21 @@ impl HomeClient {
             .clone();
         next
     }
+    pub(crate) fn shares_execution_lifetime(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.executions, &other.executions)
+    }
+    pub(super) fn lifecycle_settings(&self) -> LifecycleSettings {
+        self.lifecycle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or(LifecycleSettings {
+                revision: self.config.lifecycle_revision,
+                heartbeat_timeout: self.config.heartbeat_timeout,
+                cancel_bound: Duration::from_secs(5),
+                release_interval: Duration::from_millis(250),
+                release_max_backoff: Duration::from_secs(2),
+            })
+    }
     pub fn heartbeat_ok(&self) -> bool {
         self.heartbeat_ok.load(Ordering::Acquire)
     }
@@ -182,11 +217,17 @@ impl HomeClient {
         self.copilot_decisions.load(Ordering::Acquire)
     }
     pub fn fence_dispatch(&self) {
-        let _pending = self.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner());
+        let _pending = self
+            .pending_dispatches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         self.dispatch_fenced.store(true, Ordering::Release);
     }
     pub(crate) fn pending_dispatch(&self) -> PendingDispatch<'_> {
-        *self.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        *self
+            .pending_dispatches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) += 1;
         PendingDispatch(self)
     }
     pub(crate) async fn wait_pending(&self) {
@@ -194,7 +235,12 @@ impl HomeClient {
             let changed = self.pending_changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if *self.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner()) == 0 {
+            if *self
+                .pending_dispatches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                == 0
+            {
                 return;
             }
             changed.await;
@@ -204,19 +250,32 @@ impl HomeClient {
         self.executions.cancel.child_token()
     }
     pub(crate) fn track_execution(&self, cancel: &CancellationToken) -> Result<HomeExecutionGuard> {
-        let mut state = self.executions.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self
+            .executions
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if self.executions.cancel.is_cancelled() {
             return Err(HomeError::Cancelled);
         }
-        state.next = state.next.checked_add(1)
+        state.next = state
+            .next
+            .checked_add(1)
             .ok_or_else(|| HomeError::Protocol("Home execution sequence overflow".into()))?;
         let id = state.next;
         state.active.insert(id, cancel.clone());
-        Ok(HomeExecutionGuard { lifetime: self.executions.clone(), id })
+        Ok(HomeExecutionGuard {
+            lifetime: self.executions.clone(),
+            id,
+        })
     }
     pub(crate) async fn cancel_executions(&self) {
         {
-            let state = self.executions.state.lock().unwrap_or_else(|e| e.into_inner());
+            let state = self
+                .executions
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             self.executions.cancel.cancel();
             for cancel in state.active.values() {
                 cancel.cancel();
@@ -226,7 +285,14 @@ impl HomeClient {
             let changed = self.executions.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if self.executions.state.lock().unwrap_or_else(|e| e.into_inner()).active.is_empty() {
+            if self
+                .executions
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active
+                .is_empty()
+            {
                 return;
             }
             changed.await;
@@ -325,6 +391,68 @@ impl HomeClient {
     fn update_capabilities(&self, raw: &[u8]) -> Result<()> {
         let config = crate::config::Config::parse_yaml(raw)
             .map_err(|error| HomeError::Protocol(error.to_string()))?;
+        let document = crate::config::Config::document_value(raw)
+            .map_err(|error| HomeError::Protocol(error.to_string()))?;
+        let present = document
+            .pointer("/credentials/concurrency")
+            .or_else(|| document.get("credential-concurrency"));
+        let concurrency = &config.value["credential-concurrency"];
+        let invalid =
+            || HomeError::Protocol("invalid credential concurrency lifecycle config".into());
+        let revision = concurrency["lifecycle-config-revision"]
+            .as_i64()
+            .ok_or_else(invalid)?;
+        let revision_present = present
+            .and_then(|value| value.get("lifecycle-config-revision"))
+            .is_some();
+        if revision < 0
+            || (revision_present && revision == 0)
+            || concurrency["observation-barrier-revision"]
+                .as_i64()
+                .is_none_or(|value| value < 0)
+        {
+            return Err(invalid());
+        }
+        let duration = |field: &str| -> Result<Duration> {
+            concurrency[field]
+                .as_i64()
+                .filter(|value| *value > 0)
+                .map(|value| Duration::from_nanos(value as u64))
+                .ok_or_else(invalid)
+        };
+        let mut settings = LifecycleSettings {
+            revision: if revision_present {
+                revision
+            } else {
+                self.config.lifecycle_revision
+            },
+            heartbeat_timeout: duration("cpa-heartbeat-timeout")?,
+            cancel_bound: duration("cpa-cancel-bound")?,
+            release_interval: duration("release-flush-interval")?,
+            release_max_backoff: duration("release-max-backoff")?,
+        };
+        duration("reclaim-grace")?;
+        duration("cleanup-interval")?;
+        let retry_min = duration("busy-retry-min")?;
+        let retry_max = duration("busy-retry-max")?;
+        if settings.release_max_backoff < settings.release_interval
+            || retry_max < retry_min
+            || retry_min.as_nanos() % 1_000_000 != 0
+            || retry_max.as_nanos() % 1_000_000 != 0
+            || concurrency["max-limit"]
+                .as_i64()
+                .is_none_or(|value| !(1..=1_000_000).contains(&value))
+        {
+            return Err(invalid());
+        }
+        if present
+            .and_then(|value| value.get("cpa-heartbeat-timeout"))
+            .is_none()
+        {
+            settings.heartbeat_timeout = self.config.heartbeat_timeout;
+        }
+        *self.lifecycle.lock().unwrap_or_else(|e| e.into_inner()) = Some(settings);
+        self.lifecycle_changed.notify_one();
         self.scheduler_protocol.store(
             config.value["home-scheduler-protocol"]
                 .as_i64()
@@ -382,16 +510,26 @@ impl HomeClient {
             return Err(HomeError::Fenced);
         }
         let request = serde_json::to_vec(request)?;
-        let mut connection = tokio::time::timeout(self.config.operation_timeout, self.connect())
+        let preflight = async {
+            let mut connection =
+                tokio::time::timeout(self.config.operation_timeout, self.connect())
+                    .await
+                    .map_err(|_| HomeError::Timeout)??;
+            tokio::time::timeout(
+                self.config.operation_timeout,
+                connection.command(&[b"PING"]),
+            )
             .await
-            .map_err(|_| HomeError::Timeout)??;
-        tokio::time::timeout(
-            self.config.operation_timeout,
-            connection.command(&[b"PING"]),
-        )
-        .await
-        .map_err(|_| HomeError::Timeout)??
-        .bytes()?;
+            .map_err(|_| HomeError::Timeout)??
+            .bytes()?;
+            Ok::<_, HomeError>(connection)
+        };
+        let mut connection = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(HomeError::Cancelled),
+            _ = self.close.cancelled() => return Err(HomeError::Fenced),
+            result = preflight => result?,
+        };
         if self.dispatch_fenced.load(Ordering::Acquire) {
             return Err(HomeError::Fenced);
         }
@@ -584,9 +722,10 @@ impl HomeClient {
         let config = self.get_config(&cancel).await?;
         apply(config).await?;
         let mut subscription = self.connect().await?;
-        let revision = self.config.lifecycle_revision.to_string();
+        let settings = self.lifecycle_settings();
+        let revision = settings.revision.to_string();
         let mut args = vec![b"SUBSCRIBE".as_slice(), b"config".as_slice()];
-        if self.config.lifecycle_revision > 0 {
+        if settings.revision > 0 {
             args.push(revision.as_bytes());
             if !self.legacy_membership.load(Ordering::Acquire) {
                 if self.takeover.load(Ordering::Acquire) {
@@ -596,16 +735,22 @@ impl HomeClient {
             }
         }
         subscription.send(&args).await?;
-        let ack = tokio::time::timeout(self.config.heartbeat_timeout, subscription.receive())
+        let ack = tokio::time::timeout(settings.heartbeat_timeout, subscription.receive())
             .await
             .map_err(|_| HomeError::Timeout)??;
+        if let Frame::Error(bytes) = &ack {
+            return Err(HomeError::Server(
+                String::from_utf8_lossy(bytes).into_owned(),
+            ));
+        }
         if !matches!(&ack,Frame::Array(Some(values)) if values.len() == 3 && values[0].clone().bytes()?.is_some_and(|bytes| bytes.as_ref()==b"subscribe") && values[1].clone().bytes()?.is_some_and(|bytes| bytes.as_ref()==b"config") && values[2] == Frame::Integer(1))
         {
             return Err(HomeError::Protocol(
                 "invalid config subscription ACK".into(),
             ));
         }
-        if self.config.lifecycle_revision > 0 {
+        let heartbeat_started = tokio::time::Instant::now();
+        if settings.revision > 0 {
             self.takeover.store(true, Ordering::Release);
         }
         self.command_pool.clear();
@@ -625,14 +770,16 @@ impl HomeClient {
         let applying_stop = CancellationToken::new();
         let disconnected = applying_stop.clone();
         let reader = tokio::spawn(async move {
-            let mut deadline = tokio::time::Instant::now() + client.config.heartbeat_timeout;
+            let mut last_heartbeat = heartbeat_started;
             let mut sampler = latency::SubscriptionSampler::new(&client.config.authority);
             let mut sample_at = tokio::time::Instant::now() + latency::sample_delay();
             let receiving = async {
                 loop {
+                    let deadline = last_heartbeat + client.lifecycle_settings().heartbeat_timeout;
                     let frame = tokio::select! {
                         _ = receive_stop.cancelled() => return Ok(()),
                         _ = client.close.cancelled() => return Err(HomeError::Fenced),
+                        _ = client.lifecycle_changed.notified() => continue,
                         result = tokio::time::timeout_at(deadline,subscription.receive()) => result.map_err(|_| HomeError::Timeout)??,
                         _ = tokio::time::sleep_until(sample_at) => {let token=sampler.begin(&client);subscription.send(&[b"PING",token.as_bytes()]).await?;sample_at=tokio::time::Instant::now()+latency::sample_delay();continue;},
                     };
@@ -654,8 +801,7 @@ impl HomeClient {
                         if kind.as_deref() == Some(b"pong".as_slice()) && values.len() == 2 {
                             let payload = values[1].clone().bytes()?.unwrap_or_default();
                             if payload.is_empty() {
-                                deadline =
-                                    tokio::time::Instant::now() + client.config.heartbeat_timeout;
+                                last_heartbeat = tokio::time::Instant::now();
                             } else if payload.starts_with(b"home-rtt/") {
                                 sampler.pong(&client, &String::from_utf8_lossy(&payload));
                                 continue;
@@ -791,6 +937,12 @@ impl DispatchRequest {
         };
         self.session_id = self.session_id.trim().into();
         self.parent_session_id = self.parent_session_id.trim().into();
+        self.node_kind = self
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("x-node-kind"))
+            .map(|(_, value)| value.trim().to_owned())
+            .unwrap_or_default();
         self.retry_round = self.retry_round.map(|round| round.max(0));
         let mut seen = HashSet::new();
         self.session_aliases = self
@@ -838,7 +990,12 @@ pub(crate) struct HomeExecutionGuard {
 }
 impl Drop for HomeExecutionGuard {
     fn drop(&mut self) {
-        self.lifetime.state.lock().unwrap_or_else(|e| e.into_inner()).active.remove(&self.id);
+        self.lifetime
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .remove(&self.id);
         self.lifetime.changed.notify_waiters();
     }
 }
@@ -846,7 +1003,11 @@ impl Drop for HomeExecutionGuard {
 pub(crate) struct PendingDispatch<'a>(&'a HomeClient);
 impl Drop for PendingDispatch<'_> {
     fn drop(&mut self) {
-        *self.0.pending_dispatches.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        *self
+            .0
+            .pending_dispatches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) -= 1;
         self.0.pending_changed.notify_waiters();
     }
 }

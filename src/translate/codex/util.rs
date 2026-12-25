@@ -22,6 +22,8 @@ pub fn error(message: impl Into<String>) -> ExecutionError {
         transient_rate_limit: false,
         accepted: false,
         replay: Default::default(),
+        home_request_retry: None,
+        home_scheduler_rejected: false,
     }
 }
 pub fn s(v: &Value) -> &str {
@@ -221,6 +223,9 @@ pub struct SseDecoder {
 impl SseDecoder {
     pub fn push(&mut self, bytes: &[u8]) {
         self.buffer.extend_from_slice(bytes)
+    }
+    pub fn buffered(&self) -> &[u8] {
+        &self.buffer
     }
     pub fn next_frame(&mut self) -> Option<Bytes> {
         let mut offset = 0;
